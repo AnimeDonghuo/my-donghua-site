@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.animedonghuo.twa'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.animedonghuo.twa"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        // TWA configuration
+        manifestPlaceholders = [
+            hostName: "animedonghuo.com",
+            defaultUrl: "https://animedonghuo.com",
+            launcherName: "Anime Donghuo",
+            assetStatements: '[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "android_app", "package_name": "com.animedonghuo.twa", "sha256_cert_fingerprints": ["14:6D:E9:7D:0F:5C:30:22:98:88:89:15:32:86:77:E5:60:A2:05:43:8B:54:15:BD:86:BF:B4:42:0E:C3:FA:E3"] } }]'
+        ]
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+    implementation 'androidx.browser:browser:1.8.0'
+}

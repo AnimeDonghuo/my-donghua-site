@@ -2,32 +2,172 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { isAdmin } from "@/lib/auth";
-export const runtime="nodejs";
+import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+
+export const runtime = "nodejs";
+
+function slugify(text) {
+  return String(text || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, "")
+    .replace(/[\s_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export async function GET(request) {
- if (!await isAdmin(request)) return NextResponse.json({error:"Unauthorized"},{status:401});
- try { await connectDB(); const rows=await Series.find().sort({updatedAt:-1}).lean(); return NextResponse.json(rows); }
- catch(e){ return NextResponse.json({error:e.message},{status:500}); }
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const rows = await Series.find().sort({ updatedAt: -1 }).lean();
+    return NextResponse.json(rows);
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
 }
+
 export async function POST(request) {
- if (!await isAdmin(request)) return NextResponse.json({error:"Unauthorized"},{status:401});
- try {
-  await connectDB(); const body=await request.json(); delete body._id; delete body.__v;
-  const doc=await Series.create(body); return NextResponse.json(doc,{status:201});
- } catch(e){ return NextResponse.json({error:e.code===11000?"That slug already exists":e.message},{status:400}); }
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const body = await request.json();
+    delete body._id;
+    delete body.__v;
+
+    if (!body.title || !body.title.trim()) {
+      return NextResponse.json({ error: "Title is required" }, { status: 400 });
+    }
+
+    if (!body.slug || !body.slug.trim()) {
+      body.slug = slugify(body.title);
+    } else {
+      body.slug = slugify(body.slug);
+    }
+
+    // Default contentType fallback
+    if (!body.contentType) {
+      body.contentType = body.type === "Movie" ? "movie" : "series";
+    }
+
+    const doc = await Series.create(body);
+
+    // Optional Telegram Announcement
+    if (body.announceTelegram) {
+      try {
+        const config = await getTelegramConfig();
+        if (config.isConfigured) {
+          const isMovie = doc.contentType === "movie";
+          const firstEp = doc.episodes?.[0];
+          await sendTelegramAnnouncement({
+            title: doc.title,
+            season: doc.totalSeasons || 1,
+            episodeNumber: isMovie ? null : (firstEp?.number || 1),
+            totalEpisodes: doc.episodes?.length || 1,
+            subtitle: doc.subtitle || "English",
+            quality: doc.quality || "4K",
+            posterUrl: doc.cover,
+            contentType: doc.contentType,
+            seriesSlug: doc.slug,
+          });
+        }
+      } catch (tgErr) {
+        console.error("Auto Telegram announcement on create failed:", tgErr.message);
+      }
+    }
+
+    return NextResponse.json(doc, { status: 201 });
+  } catch (e) {
+    return NextResponse.json(
+      { error: e.code === 11000 ? "A series or movie with that slug already exists" : e.message },
+      { status: 400 }
+    );
+  }
 }
+
 export async function PUT(request) {
- if (!await isAdmin(request)) return NextResponse.json({error:"Unauthorized"},{status:401});
- try {
-  await connectDB(); const body=await request.json(); const {slug,...updates}=body;
-  if(!slug) return NextResponse.json({error:"slug is required"},{status:400});
-  delete updates._id; delete updates.__v;
-  const doc=await Series.findOneAndUpdate({slug},updates,{new:true,runValidators:true});
-  if(!doc) return NextResponse.json({error:"Series not found"},{status:404});
-  return NextResponse.json(doc);
- } catch(e){ return NextResponse.json({error:e.message},{status:400}); }
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const body = await request.json();
+    const { slug, ...updates } = body;
+    if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
+
+    delete updates._id;
+    delete updates.__v;
+
+    const doc = await Series.findOneAndUpdate({ slug }, updates, {
+      new: true,
+      runValidators: true,
+    });
+
+    if (!doc) return NextResponse.json({ error: "Series or movie not found" }, { status: 404 });
+
+    // Optional Telegram Announcement on update
+    if (body.announceTelegram) {
+      try {
+        const isMovie = doc.contentType === "movie";
+        const latestEp = doc.episodes?.[doc.episodes.length - 1];
+        await sendTelegramAnnouncement({
+          title: doc.title,
+          season: latestEp?.season || doc.totalSeasons || 1,
+          episodeNumber: isMovie ? null : latestEp?.number,
+          totalEpisodes: doc.episodes?.length || 1,
+          subtitle: latestEp?.subtitle || doc.subtitle || "English",
+          quality: latestEp?.quality || doc.quality || "4K",
+          posterUrl: doc.cover,
+          contentType: doc.contentType,
+          seriesSlug: doc.slug,
+        });
+      } catch (tgErr) {
+        console.error("Auto Telegram announcement on update failed:", tgErr.message);
+      }
+    }
+
+    return NextResponse.json(doc);
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 400 });
+  }
 }
+
+export async function PATCH(request) {
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const { slug, featured, published, status } = await request.json();
+    if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
+
+    const updates = {};
+    if (featured !== undefined) updates.featured = Boolean(featured);
+    if (published !== undefined) updates.published = Boolean(published);
+    if (status !== undefined) updates.status = status;
+
+    const doc = await Series.findOneAndUpdate({ slug }, updates, { new: true });
+    if (!doc) return NextResponse.json({ error: "Item not found" }, { status: 404 });
+    return NextResponse.json(doc);
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 400 });
+  }
+}
+
 export async function DELETE(request) {
- if (!await isAdmin(request)) return NextResponse.json({error:"Unauthorized"},{status:401});
- try { await connectDB(); const {slug}=await request.json(); await Series.deleteOne({slug}); return NextResponse.json({ok:true}); }
- catch(e){ return NextResponse.json({error:e.message},{status:400}); }
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const { slug } = await request.json();
+    if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
+    const result = await Series.deleteOne({ slug });
+    return NextResponse.json({ ok: true, deletedCount: result.deletedCount });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 400 });
+  }
 }

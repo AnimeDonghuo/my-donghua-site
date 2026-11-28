@@ -1,0 +1,126 @@
+import { NextResponse } from "next/server";
+import { isAdmin } from "@/lib/auth";
+import { connectDB } from "@/lib/db";
+import Series from "@/models/Series";
+import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+
+export const runtime = "nodejs";
+
+export async function POST(request) {
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    await connectDB();
+    const body = await request.json();
+    const { seriesSlug, episode, announce = false } = body;
+
+    if (!seriesSlug || !episode || episode.number === undefined) {
+      return NextResponse.json(
+        { error: "seriesSlug and episode with number are required" },
+        { status: 400 }
+      );
+    }
+
+    const series = await Series.findOne({ slug: seriesSlug });
+    if (!series) return NextResponse.json({ error: "Series not found" }, { status: 404 });
+
+    const epNum = Number(episode.number);
+    const existingIndex = series.episodes.findIndex((e) => e.number === epNum);
+
+    const episodeData = {
+      number: epNum,
+      season: Number(episode.season) || 1,
+      title: episode.title || `Episode ${epNum}`,
+      releasedAt: episode.releasedAt || "Today",
+      subtitle: episode.subtitle || "English",
+      quality: episode.quality || "4K",
+      synopsis: episode.synopsis || "",
+      servers: Array.isArray(episode.servers) ? episode.servers : [],
+      downloadServers: Array.isArray(episode.downloadServers) ? episode.downloadServers : [],
+      telegramAnnounced: false,
+    };
+
+    if (existingIndex >= 0) {
+      series.episodes[existingIndex] = episodeData;
+    } else {
+      series.episodes.push(episodeData);
+    }
+
+    series.episodes.sort((a, b) => a.number - b.number);
+    await series.save();
+
+    let telegramResult = null;
+    if (announce) {
+      try {
+        const config = await getTelegramConfig();
+        if (config.isConfigured) {
+          telegramResult = await sendTelegramAnnouncement({
+            title: series.title,
+            season: episodeData.season,
+            episodeNumber: episodeData.number,
+            totalEpisodes: series.episodes.length,
+            subtitle: episodeData.subtitle,
+            quality: episodeData.quality,
+            posterUrl: series.cover,
+            contentType: "series",
+            seriesSlug: series.slug,
+          });
+
+          if (telegramResult.success) {
+            const ep = series.episodes.find((e) => e.number === epNum);
+            if (ep) {
+              ep.telegramAnnounced = true;
+              ep.telegramMessageId = telegramResult.messageId;
+              await series.save();
+            }
+          }
+        }
+      } catch (tgErr) {
+        console.error("Auto Telegram announcement failed:", tgErr.message);
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      message: `Episode ${epNum} saved successfully.`,
+      episodes: series.episodes,
+      telegram: telegramResult,
+    });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+export async function DELETE(request) {
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    await connectDB();
+    const { seriesSlug, episodeNumber } = await request.json();
+
+    if (!seriesSlug || episodeNumber === undefined) {
+      return NextResponse.json(
+        { error: "seriesSlug and episodeNumber are required" },
+        { status: 400 }
+      );
+    }
+
+    const series = await Series.findOne({ slug: seriesSlug });
+    if (!series) return NextResponse.json({ error: "Series not found" }, { status: 404 });
+
+    series.episodes = series.episodes.filter((e) => e.number !== Number(episodeNumber));
+    await series.save();
+
+    return NextResponse.json({
+      ok: true,
+      message: `Episode ${episodeNumber} removed.`,
+      episodes: series.episodes,
+    });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}

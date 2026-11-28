@@ -1,7 +1,313 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSeriesBySlug } from "@/data/catalog";
-export default async function SeriesPage({params}) {
- const {slug}=await params; const series=await getSeriesBySlug(slug); if(!series)return notFound();
- return <div className="space-y-8"><div className="flex flex-col gap-6 rounded-xl border border-zinc-800 bg-zinc-900 p-6 md:flex-row"><img src={series.cover} alt={series.title} className="mx-auto h-72 w-52 shrink-0 rounded-lg object-cover shadow-lg md:mx-0"/><div className="flex flex-col justify-between space-y-4"><div><h1 className="text-2xl font-extrabold sm:text-3xl">{series.title}</h1><p className="text-sm text-zinc-400">{series.altTitle}</p><div className="mt-3 flex flex-wrap gap-2">{(series.genres||[]).map(g=><span key={g} className="rounded bg-zinc-800 px-2.5 py-1 text-xs text-amber-400">{g}</span>)}</div><p className="mt-4 text-sm leading-relaxed text-zinc-300">{series.synopsis}</p></div><div className="grid grid-cols-2 gap-2 border-t border-zinc-800 pt-4 text-xs text-zinc-400 sm:grid-cols-4"><div>Status: {series.status}</div><div>Studio: {series.studio}</div><div>Released: {series.releaseYear}</div><div>Rating: ★ {series.rating}</div></div></div></div><section className="rounded-xl border border-zinc-800 bg-zinc-900 p-6"><h2 className="mb-4 text-lg font-bold uppercase">Episodes ({series.episodes.length})</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-6">{series.episodes.map(ep=><Link key={ep.number} href={`/watch/${series.slug}/${ep.number}`} className="rounded-lg border border-zinc-700 bg-zinc-800/80 p-3 text-center hover:border-amber-500"><div className="text-sm font-bold">Episode {ep.number}</div><div className="mt-0.5 truncate text-[11px]">{ep.title}</div></Link>)}</div></section></div>;
+import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
+import DownloadPanel from "@/components/DownloadPanel";
+
+export async function generateMetadata({ params }) {
+  const { slug } = await params;
+  const series = await getSeriesBySlug(slug);
+  if (!series) return { title: "Content Not Found — Anime Donghuo" };
+  return {
+    title: `${series.title} — Anime Donghuo`,
+    description: series.synopsis?.substring(0, 160) || `Watch ${series.title} in 4K Ultra HD on Anime Donghuo.`,
+  };
+}
+
+export default async function SeriesDetailsPage({ params }) {
+  const { slug } = await params;
+  const series = await getSeriesBySlug(slug);
+  if (!series) return notFound();
+
+  const isMovie = series.contentType === "movie" || series.type === "Movie";
+  const allCatalog = await getSeriesCatalog();
+  const related = allCatalog
+    .filter((s) => s.slug !== series.slug && s.genres?.some((g) => series.genres?.includes(g)))
+    .slice(0, 6);
+
+  // Group episodes by season if multiple seasons
+  const episodes = series.episodes || [];
+  const seasonsMap = {};
+  episodes.forEach((ep) => {
+    const s = ep.season || 1;
+    if (!seasonsMap[s]) seasonsMap[s] = [];
+    seasonsMap[s].push(ep);
+  });
+  const seasons = Object.keys(seasonsMap).map(Number).sort((a, b) => a - b);
+  const activeSeason = seasons.length > 0 ? seasons[0] : 1;
+
+  const firstEp = episodes[0];
+  const latestEp = episodes[episodes.length - 1];
+
+  return (
+    <div className="space-y-10">
+      {/* Top Breadcrumb */}
+      <nav className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
+        <Link href="/" className="hover:text-white transition">Home</Link>
+        <span>/</span>
+        <Link href={isMovie ? "/movies" : "/?status=Ongoing"} className="hover:text-white transition">
+          {isMovie ? "Movies" : "Series"}
+        </Link>
+        <span>/</span>
+        <span className="text-orange-400 truncate max-w-xs">{series.title}</span>
+      </nav>
+
+      {/* Hero Header with Cinematic Backdrop */}
+      <section className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+        {/* Backdrop Banner */}
+        <div className="absolute inset-0 z-0">
+          <img
+            src={series.banner || series.cover}
+            alt={series.title}
+            className="h-full w-full object-cover opacity-20 blur-sm brightness-50"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/80 to-zinc-950/40" />
+        </div>
+
+        {/* Content Details */}
+        <div className="relative z-10 flex flex-col gap-8 p-6 sm:p-10 md:flex-row">
+          {/* Poster Card */}
+          <div className="mx-auto w-48 shrink-0 sm:w-60 md:mx-0">
+            <div className="relative aspect-[3/4] overflow-hidden rounded-2xl border-2 border-zinc-700 bg-zinc-900 shadow-2xl">
+              <img
+                src={series.cover || "https://placehold.co/300x400/1a1a1a/orange?text=Poster"}
+                alt={series.title}
+                className="h-full w-full object-cover"
+              />
+              <span className="absolute top-3 left-3 rounded-md bg-zinc-950/90 px-2 py-0.5 text-xs font-black text-amber-400 border border-zinc-700">
+                ★ {series.rating || "9.5"}
+              </span>
+              <span className="absolute top-3 right-3 rounded-md bg-orange-600 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
+                {isMovie ? "Movie" : "3D"}
+              </span>
+            </div>
+
+            {/* Quick Watch Buttons under poster */}
+            <div className="mt-4 space-y-2">
+              {isMovie ? (
+                <Link
+                  href={`/watch/${series.slug}/1`}
+                  className="block w-full text-center rounded-xl bg-gradient-to-r from-orange-600 to-red-600 py-3 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
+                >
+                  ▶ Stream Movie Now
+                </Link>
+              ) : latestEp ? (
+                <Link
+                  href={`/watch/${series.slug}/${latestEp.number}`}
+                  className="block w-full text-center rounded-xl bg-gradient-to-r from-orange-600 to-red-600 py-3 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
+                >
+                  ▶ Watch Latest (Ep {latestEp.number})
+                </Link>
+              ) : null}
+
+              {firstEp && !isMovie && (
+                <Link
+                  href={`/watch/${series.slug}/${firstEp.number}`}
+                  className="block w-full text-center rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-bold text-zinc-300 hover:bg-zinc-800 transition"
+                >
+                  Start from Ep {firstEp.number}
+                </Link>
+              )}
+            </div>
+          </div>
+
+          {/* Text & Meta Details */}
+          <div className="flex flex-1 flex-col justify-between space-y-6">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs font-bold text-orange-400">
+                  {series.type || "3D Donghua"}
+                </span>
+                <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs font-bold text-zinc-300">
+                  {series.status}
+                </span>
+                <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400">
+                  {series.releaseYear || "2026"}
+                </span>
+                <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400">
+                  Sub: {series.subtitle || "English"}
+                </span>
+              </div>
+
+              <h1 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
+                {series.title}
+              </h1>
+
+              {series.altTitle && (
+                <p className="text-sm font-semibold text-orange-400">
+                  {series.altTitle}
+                </p>
+              )}
+
+              {/* Genres */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {(series.genres || []).map((genre) => (
+                  <Link
+                    key={genre}
+                    href={`/?genre=${encodeURIComponent(genre)}`}
+                    className="rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-1 text-xs font-semibold text-zinc-300 hover:border-orange-500 hover:text-orange-400 transition"
+                  >
+                    {genre}
+                  </Link>
+                ))}
+              </div>
+
+              {/* Synopsis */}
+              <div className="space-y-1 pt-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Story Synopsis
+                </h3>
+                <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
+                  {series.synopsis || "No detailed synopsis available."}
+                </p>
+              </div>
+            </div>
+
+            {/* Quick Specs Grid */}
+            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-900/60 p-4 text-xs sm:grid-cols-4">
+              <div>
+                <span className="text-zinc-500 block">Studio:</span>
+                <span className="font-bold text-zinc-200">{series.studio || "Original Studio"}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block">Quality:</span>
+                <span className="font-bold text-orange-400">{series.quality || "4K Ultra HD"}</span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block">Episodes:</span>
+                <span className="font-bold text-zinc-200">
+                  {isMovie ? "Feature Film" : `${episodes.length} Episodes`}
+                </span>
+              </div>
+              <div>
+                <span className="text-zinc-500 block">Seasons:</span>
+                <span className="font-bold text-zinc-200">{series.totalSeasons || 1} Season(s)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* MOVIE DOWNLOAD PANEL (If content is a Movie) */}
+      {isMovie && (
+        <DownloadPanel
+          title={series.title}
+          season={1}
+          episodeNumber={null}
+          subtitle={series.subtitle || "English"}
+          downloadServers={series.downloadServers || []}
+          contentType="movie"
+        />
+      )}
+
+      {/* EPISODES SECTION (For Series) */}
+      {!isMovie && (
+        <section className="rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-8 shadow-xl space-y-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800 pb-4">
+            <div>
+              <h2 className="text-lg font-black uppercase tracking-tight text-white">
+                Episodes ({episodes.length})
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Choose an episode to stream or download in high quality.
+              </p>
+            </div>
+
+            {seasons.length > 1 && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-zinc-400">Season:</span>
+                <div className="flex gap-1.5">
+                  {seasons.map((s) => (
+                    <span
+                      key={s}
+                      className="rounded-lg bg-orange-600 px-3 py-1 text-xs font-bold text-white shadow"
+                    >
+                      Season {s}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Episode Cards Grid */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {episodes.map((ep) => (
+              <Link
+                key={ep.number}
+                href={`/watch/${series.slug}/${ep.number}`}
+                className="group flex flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/90 p-3.5 transition hover:border-orange-500 hover:bg-zinc-800/80 shadow-md"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400 group-hover:bg-orange-600 group-hover:text-white transition">
+                      EP {ep.number}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 font-bold">
+                      {ep.quality || "4K"}
+                    </span>
+                  </div>
+                  <h3 className="mt-2 line-clamp-1 text-xs font-bold text-white group-hover:text-orange-400 transition" title={ep.title}>
+                    {ep.title || `Episode ${ep.number}`}
+                  </h3>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
+                  <span>{ep.releasedAt || "Available"}</span>
+                  <span className="font-bold text-orange-400">▶ Stream</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          {episodes.length === 0 && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-xs text-zinc-400">
+              No episodes have been uploaded for this series yet. Check back soon or join our Telegram channel.
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Related Donghua Recommendations */}
+      {related.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+            <h2 className="text-base font-black uppercase tracking-tight text-white">
+              You May Also Like
+            </h2>
+            <Link href="/" className="text-xs font-bold text-orange-400 hover:underline">
+              Explore More →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-6">
+            {related.map((item) => (
+              <Link
+                key={item.slug}
+                href={`/series/${item.slug}`}
+                className="group overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 transition hover:border-orange-500 shadow-md"
+              >
+                <div className="relative aspect-[3/4] overflow-hidden bg-zinc-900">
+                  <img
+                    src={item.cover}
+                    alt={item.title}
+                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                    loading="lazy"
+                  />
+                  <span className="absolute bottom-2 left-2 rounded bg-zinc-950/90 px-1.5 py-0.5 text-[10px] font-bold text-orange-400">
+                    ★ {item.rating || "9.0"}
+                  </span>
+                </div>
+                <div className="p-2.5">
+                  <h3 className="truncate text-xs font-bold text-white group-hover:text-orange-400 transition">
+                    {item.title}
+                  </h3>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">{item.status}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }

@@ -1,0 +1,6 @@
+<resources>
+    <color name="colorPrimary">#09090b</color>
+    <color name="colorPrimaryDark">#09090b</color>
+    <color name="colorAccent">#ea580c</color>
+    <color name="navigationBarColor">#09090b</color>
+</resources>

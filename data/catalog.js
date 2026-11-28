@@ -1,19 +1,268 @@
-export const SERIES_CATALOG = [
-  { slug:"chronicles-of-jade-peak", title:"Chronicles of Jade Peak", altTitle:"Yu Feng Ji", cover:"https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&q=80", banner:"https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1400&q=80", status:"Ongoing", type:"3D Original", releaseYear:2026, studio:"Your Studio Name", genres:["Action","Cultivation","Fantasy"], rating:"9.4", featured:true, synopsis:"An original 3D animated journey following a young disciple ascending the nine trials of Jade Peak to restore a shattered spiritual meridian.", episodes:[{number:1,title:"Awakening at the Summit",releasedAt:"2 days ago",servers:[{name:"Server 1 (YouTube)",embedUrl:"https://www.youtube.com/embed/dQw4w9WgXcQ"},{name:"Server 2 (Vimeo)",embedUrl:"https://player.vimeo.com/video/76979871"}]},{number:2,title:"Trial of the Azure Flame",releasedAt:"1 hour ago",servers:[{name:"Server 1 (YouTube)",embedUrl:"https://www.youtube.com/embed/dQw4w9WgXcQ"},{name:"Server 2 (Dailymotion)",embedUrl:"https://www.dailymotion.com/embed/video/x84sh87"}]}]},
-  { slug:"cyber-lantern-2099", title:"Cyber Lantern 2099", altTitle:"Neon Realm", cover:"https://images.unsplash.com/photo-1542751371-adc38448a05e?w=600&q=80", banner:"https://images.unsplash.com/photo-1515630278258-407f66498911?w=1400&q=80", status:"Completed", type:"2D Original", releaseYear:2025, studio:"Your Studio Name", genres:["Sci-Fi","Action","Mystery"], rating:"8.9", featured:false, synopsis:"In a rain-drenched neo-metropolis, an independent courier uncovers an encrypted memory core tied to the city's vanished founder.", episodes:[{number:1,title:"Rain Over Sector 9",releasedAt:"1 week ago",servers:[{name:"Server 1 (YouTube)",embedUrl:"https://www.youtube.com/embed/dQw4w9WgXcQ"}]}]}
-];
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
-export async function getSeriesCatalog() {
- try { await connectDB(); const docs=await Series.find().lean(); if(docs.length) return docs.map(({_id,...x})=>x); }
- catch(e) { console.error("MongoDB catalog read failed:",e.message); }
- return SERIES_CATALOG;
+
+export const SERIES_CATALOG = [
+  {
+    slug: "battle-through-the-heavens-season-5",
+    title: "Battle Through the Heavens Season 5",
+    altTitle: "Doupo Cangqiong: Nian Fan",
+    cover: "https://images.unsplash.com/photo-1578632767115-351597cf2477?w=600&q=80",
+    banner: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1400&q=80",
+    status: "Ongoing",
+    contentType: "series",
+    type: "3D Donghua",
+    releaseYear: 2026,
+    studio: "Motion Magic",
+    genres: ["Action", "Cultivation", "Fantasy", "Martial Arts"],
+    rating: "9.8",
+    featured: true,
+    subtitle: "English",
+    quality: "4K",
+    totalSeasons: 5,
+    synopsis:
+      "Xiao Yan continues his relentless ascent across the Dou Qi continent, battling through the Jia Nan Academy to awaken higher realm Heavenly Flames and protect his clan from ancient adversaries.",
+    episodes: [
+      {
+        number: 105,
+        season: 5,
+        title: "The Heavenly Flame Climax",
+        releasedAt: "Today",
+        subtitle: "English",
+        quality: "4K",
+        servers: [
+          { name: "Server 1 (Fast HD)", embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+          { name: "Server 2 (StreamVIP)", embedUrl: "https://player.vimeo.com/video/76979871" },
+        ],
+        downloadServers: [
+          {
+            name: "Telegram Channel",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "4K",
+            type: "telegram",
+            format: "MKV",
+            size: "1.2 GB",
+          },
+          {
+            name: "Direct Fast Download [1080p]",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "1080p",
+            type: "direct",
+            format: "MP4",
+            size: "650 MB",
+          },
+          {
+            name: "Direct Download [720p]",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "720p",
+            type: "direct",
+            format: "MP4",
+            size: "350 MB",
+          },
+        ],
+      },
+      {
+        number: 104,
+        season: 5,
+        title: "Tribulation of the Fallen Heart Flame",
+        releasedAt: "1 week ago",
+        subtitle: "English",
+        quality: "4K",
+        servers: [
+          { name: "Server 1 (Fast HD)", embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+        ],
+        downloadServers: [
+          {
+            name: "Telegram Channel",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "4K",
+            type: "telegram",
+            format: "MKV",
+            size: "1.1 GB",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "perfect-world",
+    title: "Perfect World",
+    altTitle: "Wanmei Shijie",
+    cover: "https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&q=80",
+    banner: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1400&q=80",
+    status: "Ongoing",
+    contentType: "series",
+    type: "3D Donghua",
+    releaseYear: 2026,
+    studio: "Foch Film",
+    genres: ["Action", "Adventure", "Cultivation", "Supernatural"],
+    rating: "9.6",
+    featured: false,
+    subtitle: "English",
+    quality: "4K",
+    totalSeasons: 1,
+    synopsis:
+      "Born into a unique world where supreme beings and deities clash, a born supreme child is betrayed and stripped of his heavenly bone, yet rises with unparalleled determination to master primal dao.",
+    episodes: [
+      {
+        number: 168,
+        season: 1,
+        title: "Clash of Sovereign Bloodlines",
+        releasedAt: "2 days ago",
+        subtitle: "English",
+        quality: "4K",
+        servers: [
+          { name: "Server 1 (Fast HD)", embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+        ],
+        downloadServers: [
+          {
+            name: "Telegram Channel [4K]",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "4K",
+            type: "telegram",
+            format: "MKV",
+            size: "1.4 GB",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "renegade-immortal",
+    title: "Renegade Immortal",
+    altTitle: "Xian Ni",
+    cover: "https://images.unsplash.com/photo-1563089145-599997674d42?w=600&q=80",
+    banner: "https://images.unsplash.com/photo-1515630278258-407f66498911?w=1400&q=80",
+    status: "Ongoing",
+    contentType: "series",
+    type: "3D Donghua",
+    releaseYear: 2025,
+    studio: "Build Dream",
+    genres: ["Action", "Dark Fantasy", "Cultivation"],
+    rating: "9.7",
+    featured: false,
+    subtitle: "English",
+    quality: "4K",
+    totalSeasons: 1,
+    synopsis:
+      "Wang Lin is a sensible boy who joins a cultivation sect to bring honor to his family, only to realize the brutal law of the jungle where strength dictates survival and mercy spells doom.",
+    episodes: [
+      {
+        number: 56,
+        season: 1,
+        title: "Domain of Slaughter",
+        releasedAt: "3 days ago",
+        subtitle: "English",
+        quality: "4K",
+        servers: [
+          { name: "Server 1 (Fast HD)", embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+        ],
+        downloadServers: [
+          {
+            name: "Telegram Link",
+            url: "https://t.me/AnimeDonghuo",
+            quality: "4K",
+            type: "telegram",
+            format: "MKV",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    slug: "shrouding-the-heavens-the-origin-movie",
+    title: "Shrouding the Heavens: The Origin",
+    altTitle: "Zhe Tian Movie",
+    cover: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&q=80",
+    banner: "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1400&q=80",
+    status: "Completed",
+    contentType: "movie",
+    type: "Movie",
+    releaseYear: 2025,
+    studio: "Sparkly Key",
+    genres: ["Fantasy", "Action", "Cultivation", "Sci-Fi"],
+    rating: "9.3",
+    featured: false,
+    subtitle: "English",
+    quality: "4K",
+    synopsis:
+      "A cinematic feature film uncovering the bronze dragon coffin mystery traversing the cosmos to the ancient Big Dipper constellation.",
+    streamingServers: [
+      { name: "Movie Server 1 (4K Ultra)", embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" },
+      { name: "Movie Server 2 (1080p)", embedUrl: "https://player.vimeo.com/video/76979871" },
+    ],
+    downloadServers: [
+      {
+        name: "Telegram 4K Movie File",
+        url: "https://t.me/AnimeDonghuo",
+        quality: "4K",
+        type: "telegram",
+        format: "MKV",
+        size: "3.2 GB",
+      },
+      {
+        name: "Direct Download 1080p",
+        url: "https://t.me/AnimeDonghuo",
+        quality: "1080p",
+        type: "direct",
+        format: "MP4",
+        size: "1.8 GB",
+      },
+    ],
+    episodes: [],
+  },
+];
+
+export async function getSeriesCatalog(filter = {}) {
+  try {
+    const conn = await connectDB();
+    if (conn) {
+      const query = { published: { $ne: false }, ...filter };
+      const docs = await Series.find(query).sort({ updatedAt: -1 }).lean();
+      if (docs && docs.length > 0) {
+        return docs.map(({ _id, __v, ...x }) => x);
+      }
+    }
+  } catch (e) {
+    console.error("MongoDB catalog read error:", e.message);
+  }
+  return SERIES_CATALOG;
 }
+
 export async function getSeriesBySlug(slug) {
- const all=await getSeriesCatalog(); return all.find(s=>s.slug===slug)||null;
+  try {
+    const conn = await connectDB();
+    if (conn) {
+      const doc = await Series.findOne({ slug }).lean();
+      if (doc) {
+        const { _id, __v, ...cleaned } = doc;
+        return cleaned;
+      }
+    }
+  } catch (e) {
+    console.error("MongoDB getSeriesBySlug error:", e.message);
+  }
+  return SERIES_CATALOG.find((s) => s.slug === slug) || null;
 }
+
 export async function getLatestEpisodes() {
- const all=await getSeriesCatalog(); const list=[];
- all.forEach(series=>series.episodes.forEach(ep=>list.push({seriesSlug:series.slug,seriesTitle:series.title,cover:series.cover,type:series.type,status:series.status,...ep})));
- return list.reverse();
+  const all = await getSeriesCatalog({ contentType: { $ne: "movie" } });
+  const list = [];
+  all.forEach((series) => {
+    (series.episodes || []).forEach((ep) => {
+      list.push({
+        seriesSlug: series.slug,
+        seriesTitle: series.title,
+        cover: series.cover,
+        type: series.type,
+        status: series.status,
+        ...ep,
+      });
+    });
+  });
+  return list.reverse();
+}
+
+export async function getAllMovies() {
+  const all = await getSeriesCatalog();
+  return all.filter((item) => item.contentType === "movie" || item.type === "Movie");
 }

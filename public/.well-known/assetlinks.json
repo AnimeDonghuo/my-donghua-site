@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.animedonghuo.twa",
+      "sha256_cert_fingerprints": [
+        "14:6D:E9:7D:0F:5C:30:22:98:88:89:15:32:86:77:E5:60:A2:05:43:8B:54:15:BD:86:BF:B4:42:0E:C3:FA:E3"
+      ]
+    }
+  }
+]

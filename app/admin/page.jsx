@@ -1,23 +1,2186 @@
 "use client";
-import {useEffect,useState} from "react";
-const blank={slug:"",title:"",altTitle:"",cover:"",banner:"",status:"Ongoing",type:"3D Original",releaseYear:new Date().getFullYear(),studio:"",genres:[],rating:"",featured:false,synopsis:"",episodes:[]};
-export default function AdminPage(){
- const [password,setPassword]=useState(""); const [logged,setLogged]=useState(false);
- const [rows,setRows]=useState([]); const [draft,setDraft]=useState(JSON.stringify(blank,null,2));
- const [message,setMessage]=useState(""); const [busy,setBusy]=useState(false);
- async function load(){const r=await fetch("/api/admin/series"); if(r.ok)setRows(await r.json()); else if(r.status===401)setLogged(false);}
- useEffect(()=>{if(logged)load()},[logged]);
- async function login(e){e.preventDefault();setBusy(true);setMessage("");const r=await fetch("/api/admin/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();setBusy(false);if(r.ok){setLogged(true);setPassword("");}else setMessage(d.error||"Login failed");}
- async function save(method){setBusy(true);setMessage("");try{const obj=JSON.parse(draft);const r=await fetch("/api/admin/series",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(obj)});const d=await r.json();if(!r.ok)throw Error(d.error);setMessage(method==="POST"?"Series created":"Series updated");await load();}catch(e){setMessage(e.message)}finally{setBusy(false)}}
- async function del(slug){if(!confirm(`Delete ${slug}?`))return;const r=await fetch("/api/admin/series",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug})});const d=await r.json();setMessage(d.error||"Deleted");await load();}
- async function seed(){const r=await fetch("/api/admin/seed",{method:"POST"});const d=await r.json();setMessage(d.message||d.error);await load();}
- async function logout(){await fetch("/api/admin/logout",{method:"POST"});setLogged(false);setRows([]);}
- const input="w-full rounded border border-zinc-700 bg-zinc-900 p-3 text-sm text-white";
- return <main className="mx-auto max-w-6xl space-y-6 p-4 text-white">
- <header className="flex items-center justify-between"><div><h1 className="text-2xl font-bold text-amber-400">Donghua Admin</h1><p className="text-sm text-zinc-400">Manage series and episodes</p></div>{logged&&<button onClick={logout} className="rounded bg-zinc-800 px-4 py-2">Logout</button>}</header>
- {!logged?<form onSubmit={login} className="mx-auto mt-16 max-w-md space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6"><h2 className="text-lg font-bold">Admin Login</h2><input className={input} type="password" placeholder="Admin password" value={password} onChange={e=>setPassword(e.target.value)} required/><button disabled={busy} className="w-full rounded bg-amber-500 p-3 font-bold text-black">{busy?"Please wait":"Login"}</button></form>:
- <div className="grid gap-6 lg:grid-cols-2"><section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4"><div className="flex items-center justify-between"><h2 className="font-bold">Series ({rows.length})</h2><button onClick={seed} className="rounded bg-zinc-700 px-3 py-2 text-xs">Import original sample data</button></div>{rows.map(s=><div key={s.slug} className="flex items-center justify-between gap-2 border-b border-zinc-800 py-3"><div className="min-w-0"><p className="truncate font-semibold">{s.title}</p><p className="text-xs text-zinc-400">{s.slug} · {s.episodes?.length||0} episodes</p></div><div className="flex gap-2"><button onClick={()=>setDraft(JSON.stringify({...s,_id:undefined,__v:undefined},null,2))} className="rounded bg-zinc-700 px-3 py-2 text-xs">Edit</button><button onClick={()=>del(s.slug)} className="rounded bg-red-900 px-3 py-2 text-xs">Delete</button></div></div>)}</section>
- <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4"><h2 className="font-bold">Create / Edit Series</h2><p className="text-xs text-zinc-400">Edit the JSON. Episodes and multiple video servers are managed inside the episodes array.</p><textarea spellCheck="false" className={`${input} min-h-[430px] font-mono text-xs`} value={draft} onChange={e=>setDraft(e.target.value)}/><div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>save("POST")} className="rounded bg-amber-500 px-4 py-2 font-bold text-black">Create new</button><button disabled={busy} onClick={()=>save("PUT")} className="rounded bg-emerald-700 px-4 py-2 font-bold">Save edit</button><button onClick={()=>setDraft(JSON.stringify(blank,null,2))} className="rounded bg-zinc-700 px-4 py-2">Clear</button></div></section></div>}
- {message&&<p className="rounded bg-zinc-800 p-3 text-sm">{message}</p>}
- </main>
+
+import { useState, useEffect, useId } from "react";
+
+const BLANK_FORM = {
+  contentType: "series",
+  title: "",
+  altTitle: "",
+  slug: "",
+  cover: "",
+  banner: "",
+  status: "Ongoing",
+  type: "3D Donghua",
+  releaseYear: new Date().getFullYear(),
+  studio: "",
+  genres: ["Action", "Cultivation", "Fantasy"],
+  rating: "9.5",
+  featured: false,
+  published: true,
+  subtitle: "English",
+  quality: "4K",
+  totalSeasons: 1,
+  synopsis: "",
+  streamingServers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
+  downloadServers: [{ name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "" }],
+  announceTelegram: false,
+};
+
+const BLANK_EPISODE = {
+  number: 1,
+  season: 1,
+  title: "",
+  releasedAt: "Today",
+  subtitle: "English",
+  quality: "4K",
+  servers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
+  downloadServers: [{ name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "1.2 GB" }],
+  announce: false,
+};
+
+function slugify(text) {
+  return String(text || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, "")
+    .replace(/[\s_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export default function AdminPage() {
+  const [logged, setLogged] = useState(false);
+  const [password, setPassword] = useState("");
+  const [activeTab, setActiveTab] = useState("overview"); // overview, content, add, episodes, telegram, settings
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState({ text: "", type: "" });
+
+  // Data states
+  const [stats, setStats] = useState(null);
+  const [seriesList, setSeriesList] = useState([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterType, setFilterType] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+
+  // Form states
+  const [form, setForm] = useState(BLANK_FORM);
+  const [isEditing, setIsEditing] = useState(false);
+  const [genreInput, setGenreInput] = useState("Action, Cultivation, Fantasy");
+
+  // Metadata import states
+  const [importProvider, setImportProvider] = useState("anilist");
+  const [importQuery, setImportQuery] = useState("");
+  const [importResults, setImportResults] = useState([]);
+  const [importLoading, setImportLoading] = useState(false);
+
+  // Episode manager states
+  const [selectedSeriesSlug, setSelectedSeriesSlug] = useState("");
+  const [currentEpisodeForm, setCurrentEpisodeForm] = useState(BLANK_EPISODE);
+  const [editingEpIndex, setEditingEpIndex] = useState(-1);
+
+  // Telegram states
+  const [tgConfig, setTgConfig] = useState(null);
+  const [tgBotToken, setTgBotToken] = useState("");
+  const [tgChannelId, setTgChannelId] = useState("");
+  const [tgAutoAnnounce, setTgAutoAnnounce] = useState(true);
+  const [tgDefaultSub, setTgDefaultSub] = useState("English");
+  const [tgApkUrl, setTgApkUrl] = useState("");
+  const [tgCommandInput, setTgCommandInput] = useState("");
+
+  // Site settings states
+  const [siteSettings, setSiteSettings] = useState({
+    siteName: "Anime Donghuo",
+    siteUrl: "https://animedonghuo.com",
+    description: "",
+    contactEmail: "contact@animedonghuo.com",
+    telegramChannelUrl: "https://t.me/AnimeDonghuo",
+    apkDownloadUrl: "/app",
+    hasPublishKey: false,
+  });
+
+  const notify = (text, type = "info") => {
+    setMessage({ text, type });
+    setTimeout(() => setMessage({ text: "", type: "" }), 6000);
+  };
+
+  // Load all initial admin data
+  async function loadData() {
+    try {
+      const [rStats, rSeries, rTg, rSite] = await Promise.all([
+        fetch("/api/admin/stats"),
+        fetch("/api/admin/series"),
+        fetch("/api/admin/telegram"),
+        fetch("/api/admin/settings"),
+      ]);
+
+      if (rSeries.status === 401) {
+        setLogged(false);
+        return;
+      }
+
+      setLogged(true);
+
+      if (rStats.ok) setStats(await rStats.json());
+      if (rSeries.ok) {
+        const rows = await rSeries.json();
+        setSeriesList(rows);
+        if (rows.length > 0 && !selectedSeriesSlug) {
+          setSelectedSeriesSlug(rows[0].slug);
+        }
+      }
+      if (rTg.ok) {
+        const tgData = await rTg.json();
+        setTgConfig(tgData);
+        setTgChannelId(tgData.channelId || "");
+        setTgAutoAnnounce(tgData.autoAnnounce !== false);
+        setTgDefaultSub(tgData.defaultSubtitle || "English");
+        setTgApkUrl(tgData.apkUrl || "");
+      }
+      if (rSite.ok) {
+        setSiteSettings(await rSite.json());
+      }
+    } catch (e) {
+      console.error("Data load error:", e);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  // Auth functions
+  async function handleLogin(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+      setBusy(false);
+      if (res.ok) {
+        setPassword("");
+        setLogged(true);
+        notify("Welcome to Anime Donghuo Admin Dashboard!", "success");
+        await loadData();
+      } else {
+        notify(data.error || "Login failed", "error");
+      }
+    } catch (e) {
+      setBusy(false);
+      notify(e.message, "error");
+    }
+  }
+
+  async function handleLogout() {
+    await fetch("/api/admin/logout", { method: "POST" });
+    setLogged(false);
+    notify("Logged out successfully");
+  }
+
+  // Content form actions
+  function handleTitleChange(val) {
+    setForm((prev) => {
+      const updated = { ...prev, title: val };
+      if (!isEditing) {
+        updated.slug = slugify(val);
+      }
+      return updated;
+    });
+  }
+
+  function startEdit(item) {
+    setIsEditing(true);
+    setForm({
+      ...BLANK_FORM,
+      ...item,
+      streamingServers: item.streamingServers?.length ? item.streamingServers : BLANK_FORM.streamingServers,
+      downloadServers: item.downloadServers?.length ? item.downloadServers : BLANK_FORM.downloadServers,
+      announceTelegram: false,
+    });
+    setGenreInput((item.genres || []).join(", "));
+    setActiveTab("add");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetForm() {
+    setIsEditing(false);
+    setForm(BLANK_FORM);
+    setGenreInput("Action, Cultivation, Fantasy");
+  }
+
+  async function handleSaveContent(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const genres = genreInput.split(",").map((g) => g.trim()).filter(Boolean);
+      const payload = {
+        ...form,
+        genres,
+        slug: slugify(form.slug || form.title),
+      };
+
+      const method = isEditing ? "PUT" : "POST";
+      const res = await fetch("/api/admin/series", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      setBusy(false);
+
+      if (!res.ok) throw new Error(data.error || "Failed to save content");
+
+      notify(isEditing ? "Content updated successfully!" : "Content created successfully!", "success");
+      resetForm();
+      await loadData();
+      setActiveTab("content");
+    } catch (err) {
+      setBusy(false);
+      notify(err.message, "error");
+    }
+  }
+
+  async function handleDelete(slug, title) {
+    if (!confirm(`Are you sure you want to permanently delete "${title}"? This cannot be undone.`)) return;
+    try {
+      const res = await fetch("/api/admin/series", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Delete failed");
+      notify(`"${title}" was deleted.`, "success");
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  }
+
+  async function handleTogglePatch(slug, field, value) {
+    try {
+      const res = await fetch("/api/admin/series", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, [field]: value }),
+      });
+      if (res.ok) {
+        await loadData();
+        notify(`Updated ${field}`, "success");
+      }
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  }
+
+  // Metadata Import
+  async function handleImportSearch(e) {
+    e.preventDefault();
+    if (!importQuery.trim()) return;
+    setImportLoading(true);
+    try {
+      const res = await fetch(`/api/admin/import?provider=${importProvider}&q=${encodeURIComponent(importQuery.trim())}`);
+      const data = await res.json();
+      setImportLoading(false);
+      if (res.ok) {
+        setImportResults(data.results || []);
+        if (!data.results?.length) notify("No anime or Donghua found matching your query.", "info");
+      } else {
+        notify(data.error || "Import search failed", "error");
+      }
+    } catch (e) {
+      setImportLoading(false);
+      notify(e.message, "error");
+    }
+  }
+
+  function applyImportResult(item) {
+    setForm((prev) => ({
+      ...prev,
+      title: item.title || prev.title,
+      altTitle: item.altTitle || prev.altTitle,
+      slug: slugify(item.title || prev.title),
+      synopsis: item.synopsis || prev.synopsis,
+      cover: item.cover || prev.cover,
+      banner: item.banner || prev.banner,
+      genres: item.genres?.length ? item.genres : prev.genres,
+      releaseYear: item.releaseYear || prev.releaseYear,
+      studio: item.studio || prev.studio,
+      rating: item.rating || prev.rating,
+      contentType: item.contentType || prev.contentType,
+      type: item.type || prev.type,
+      status: item.status || prev.status,
+    }));
+    setGenreInput((item.genres || []).join(", "));
+    setImportResults([]);
+    notify(`Imported metadata for "${item.title}". You can now review and publish!`, "success");
+  }
+
+  // Episode management
+  const selectedSeries = seriesList.find((s) => s.slug === selectedSeriesSlug);
+
+  function startAddEpisode() {
+    setEditingEpIndex(-1);
+    const nextEpNum = (selectedSeries?.episodes?.length || 0) + 1;
+    setCurrentEpisodeForm({
+      ...BLANK_EPISODE,
+      number: nextEpNum,
+      season: selectedSeries?.totalSeasons || 1,
+      title: `Episode ${nextEpNum}`,
+      subtitle: selectedSeries?.subtitle || "English",
+      quality: selectedSeries?.quality || "4K",
+      servers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
+      downloadServers: [
+        { name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "1.2 GB" },
+        { name: "Direct Fast Download [1080p]", url: "https://t.me/AnimeDonghuo", quality: "1080p", type: "direct", format: "MP4", size: "650 MB" },
+      ],
+      announce: tgAutoAnnounce,
+    });
+  }
+
+  function startEditEpisode(ep, idx) {
+    setEditingEpIndex(idx);
+    setCurrentEpisodeForm({
+      ...BLANK_EPISODE,
+      ...ep,
+      servers: ep.servers?.length ? ep.servers : BLANK_EPISODE.servers,
+      downloadServers: ep.downloadServers?.length ? ep.downloadServers : BLANK_EPISODE.downloadServers,
+      announce: false,
+    });
+  }
+
+  async function handleSaveEpisode(e) {
+    e.preventDefault();
+    if (!selectedSeriesSlug) return notify("Please select a series first", "error");
+    setBusy(true);
+
+    try {
+      const res = await fetch("/api/admin/episodes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          seriesSlug: selectedSeriesSlug,
+          episode: currentEpisodeForm,
+          announce: currentEpisodeForm.announce,
+        }),
+      });
+
+      const data = await res.json();
+      setBusy(false);
+
+      if (!res.ok) throw new Error(data.error || "Failed to save episode");
+
+      notify(`Episode ${currentEpisodeForm.number} saved successfully!`, "success");
+      await loadData();
+      startAddEpisode();
+    } catch (e) {
+      setBusy(false);
+      notify(e.message, "error");
+    }
+  }
+
+  async function handleDeleteEpisode(number) {
+    if (!confirm(`Delete Episode ${number} from ${selectedSeries?.title}?`)) return;
+    try {
+      const res = await fetch("/api/admin/episodes", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seriesSlug: selectedSeriesSlug, episodeNumber: number }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to delete episode");
+      notify(`Episode ${number} deleted.`, "success");
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  }
+
+  // Telegram settings actions
+  async function handleSaveTgSettings(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/telegram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_settings",
+          botToken: tgBotToken,
+          channelId: tgChannelId,
+          autoAnnounce: tgAutoAnnounce,
+          defaultSubtitle: tgDefaultSub,
+          apkUrl: tgApkUrl,
+        }),
+      });
+      const data = await res.json();
+      setBusy(false);
+      if (res.ok) {
+        notify("Telegram settings saved successfully!", "success");
+        await loadData();
+      } else {
+        notify(data.error || "Failed to save Telegram settings", "error");
+      }
+    } catch (e) {
+      setBusy(false);
+      notify(e.message, "error");
+    }
+  }
+
+  async function handleTestTg() {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/telegram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "test",
+          botToken: tgBotToken || undefined,
+          channelId: tgChannelId || undefined,
+        }),
+      });
+      const data = await res.json();
+      setBusy(false);
+      if (data.ok) {
+        notify(`Telegram Connection OK! Bot: @${data.bot?.username}`, "success");
+      } else {
+        notify(`Telegram test failed: ${data.error}`, "error");
+      }
+    } catch (e) {
+      setBusy(false);
+      notify(e.message, "error");
+    }
+  }
+
+  async function handleTgCommand(cmd) {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/admin/telegram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "command", command: cmd }),
+      });
+      const data = await res.json();
+      setBusy(false);
+      if (res.ok) {
+        setTgDefaultSub(data.defaultSubtitle);
+        notify(data.message, "success");
+        await loadData();
+      } else {
+        notify(data.error, "error");
+      }
+    } catch (e) {
+      setBusy(false);
+      notify(e.message, "error");
+    }
+  }
+
+  // Filter content
+  const filteredList = seriesList.filter((item) => {
+    const q = searchQuery.toLowerCase();
+    const matchQ =
+      !q ||
+      item.title.toLowerCase().includes(q) ||
+      item.altTitle?.toLowerCase().includes(q) ||
+      item.slug.toLowerCase().includes(q) ||
+      item.genres?.some((g) => g.toLowerCase().includes(q));
+
+    const matchType =
+      filterType === "all" ||
+      (filterType === "movies" && (item.contentType === "movie" || item.type === "Movie")) ||
+      (filterType === "series" && item.contentType !== "movie" && item.type !== "Movie");
+
+    const matchStatus = filterStatus === "all" || item.status === filterStatus;
+
+    return matchQ && matchType && matchStatus;
+  });
+
+  const inputClass =
+    "w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500 transition";
+  const labelClass = "block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5";
+
+  // Login view
+  if (!logged) {
+    return (
+      <main className="flex min-h-[75vh] items-center justify-center p-4 text-white">
+        <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-8 shadow-2xl">
+          <div className="mb-6 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-orange-600 font-black text-black">
+              AD
+            </div>
+            <h1 className="text-2xl font-black tracking-tight text-white">
+              ANIME <span className="text-orange-500">DONGHUO</span>
+            </h1>
+            <p className="mt-1 text-xs text-zinc-400">Admin Control Center</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-5">
+            <div>
+              <label className={labelClass}>Admin Password</label>
+              <input
+                type="password"
+                className={inputClass}
+                placeholder="Enter secure admin password..."
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full rounded-lg bg-gradient-to-r from-orange-600 to-red-600 py-3 text-sm font-bold text-white shadow-lg shadow-orange-600/30 transition hover:from-orange-500 hover:to-red-500 disabled:opacity-50"
+            >
+              {busy ? "Authenticating..." : "Unlock Dashboard"}
+            </button>
+          </form>
+
+          {message.text && (
+            <div
+              className={`mt-4 rounded-lg p-3 text-xs font-semibold ${
+                message.type === "error" ? "bg-red-950/80 text-red-300 border border-red-800" : "bg-emerald-950/80 text-emerald-300 border border-emerald-800"
+              }`}
+            >
+              {message.text}
+            </div>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  // Dashboard view
+  return (
+    <main className="mx-auto max-w-7xl space-y-6 text-zinc-100">
+      {/* Top Bar */}
+      <header className="flex flex-col gap-4 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 shadow-lg sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <span className="rounded-md bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-1 text-xs font-black text-white">
+              ADMIN
+            </span>
+            <h1 className="text-2xl font-black tracking-tight text-white">
+              ANIME <span className="text-orange-500">DONGHUO</span>
+            </h1>
+          </div>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Professional Streaming & Content Management System
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => {
+              resetForm();
+              setActiveTab("add");
+            }}
+            className="flex items-center gap-1.5 rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-orange-500 shadow-md shadow-orange-600/20"
+          >
+            <span>+</span> Add Content
+          </button>
+          <button
+            onClick={loadData}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 transition"
+          >
+            ↻ Refresh
+          </button>
+          <button
+            onClick={handleLogout}
+            className="rounded-lg border border-red-900/50 bg-red-950/40 px-3 py-2 text-xs font-semibold text-red-400 hover:bg-red-900/60 transition"
+          >
+            Logout
+          </button>
+        </div>
+      </header>
+
+      {/* Navigation Tabs */}
+      <nav className="flex overflow-x-auto border-b border-zinc-800 bg-zinc-950/60 p-1.5 rounded-xl gap-1">
+        {[
+          { id: "overview", label: "📊 Overview" },
+          { id: "content", label: `🎬 Content (${seriesList.length})` },
+          { id: "add", label: isEditing ? "✏️ Edit Content" : "➕ Add Content" },
+          { id: "episodes", label: "🎞️ Episode Manager" },
+          { id: "telegram", label: "✈️ Telegram Bot" },
+          { id: "settings", label: "⚙️ Site & API" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`whitespace-nowrap rounded-lg px-4 py-2 text-xs font-bold transition ${
+              activeTab === tab.id
+                ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow"
+                : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* Notification Toast */}
+      {message.text && (
+        <div
+          className={`flex items-center justify-between rounded-xl p-4 text-sm font-semibold transition ${
+            message.type === "error"
+              ? "border border-red-800 bg-red-950/90 text-red-200"
+              : message.type === "success"
+              ? "border border-emerald-800 bg-emerald-950/90 text-emerald-200"
+              : "border border-orange-800 bg-orange-950/90 text-orange-200"
+          }`}
+        >
+          <span>{message.text}</span>
+          <button onClick={() => setMessage({ text: "", type: "" })} className="text-zinc-400 hover:text-white">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* TAB 1: OVERVIEW */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          {/* Stats Grid */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { label: "Total Series", val: stats?.totalSeries ?? 0, color: "text-orange-400" },
+              { label: "Total Movies", val: stats?.totalMovies ?? 0, color: "text-red-400" },
+              { label: "Total Episodes", val: stats?.totalEpisodes ?? 0, color: "text-amber-400" },
+              { label: "Ongoing", val: stats?.ongoingCount ?? 0, color: "text-emerald-400" },
+              { label: "Completed", val: stats?.completedCount ?? 0, color: "text-blue-400" },
+              { label: "Upcoming", val: stats?.upcomingCount ?? 0, color: "text-purple-400" },
+            ].map((s) => (
+              <div key={s.label} className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-center">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{s.label}</p>
+                <p className={`mt-1 text-2xl font-black ${s.color}`}>{s.val}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Quick Actions & Telegram Status */}
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-orange-400">
+                ⚡ Quick Actions
+              </h2>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => {
+                    resetForm();
+                    setForm((p) => ({ ...p, contentType: "series", type: "3D Donghua" }));
+                    setActiveTab("add");
+                  }}
+                  className="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 text-left hover:border-orange-500 transition"
+                >
+                  <p className="font-bold text-sm text-white">+ New Series</p>
+                  <p className="text-xs text-zinc-400">Create multi-episode Donghua</p>
+                </button>
+                <button
+                  onClick={() => {
+                    resetForm();
+                    setForm((p) => ({ ...p, contentType: "movie", type: "Movie", status: "Completed" }));
+                    setActiveTab("add");
+                  }}
+                  className="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 text-left hover:border-red-500 transition"
+                >
+                  <p className="font-bold text-sm text-white">+ New Movie</p>
+                  <p className="text-xs text-zinc-400">Standalone feature Donghua</p>
+                </button>
+                <button
+                  onClick={() => setActiveTab("episodes")}
+                  className="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 text-left hover:border-amber-500 transition"
+                >
+                  <p className="font-bold text-sm text-white">🎞️ Manage Episodes</p>
+                  <p className="text-xs text-zinc-400">Add servers & downloads</p>
+                </button>
+                <button
+                  onClick={() => setActiveTab("telegram")}
+                  className="rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 text-left hover:border-blue-500 transition"
+                >
+                  <p className="font-bold text-sm text-white">✈️ Telegram Channel</p>
+                  <p className="text-xs text-zinc-400">Broadcasts & settings</p>
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-orange-400">
+                🔔 Recent Activity & Status
+              </h2>
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between rounded-lg bg-zinc-900 p-3">
+                  <span className="text-zinc-400">Telegram Bot:</span>
+                  <span className={`font-bold ${tgConfig?.hasBotToken ? "text-emerald-400" : "text-amber-400"}`}>
+                    {tgConfig?.hasBotToken ? "● Connected" : "○ Not Configured"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-zinc-900 p-3">
+                  <span className="text-zinc-400">Telegram Channel:</span>
+                  <span className="font-mono text-zinc-200">{tgConfig?.channelId || "Not set"}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-zinc-900 p-3">
+                  <span className="text-zinc-400">Default Subtitle Setting:</span>
+                  <span className="font-bold text-orange-400">{tgConfig?.defaultSubtitle || "English"}</span>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-zinc-900 p-3">
+                  <span className="text-zinc-400">Auto-Announcements:</span>
+                  <span className="font-bold text-zinc-200">{tgConfig?.autoAnnounce ? "Enabled" : "Disabled"}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Entries */}
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-orange-400">
+              ⏱️ Recently Updated Content
+            </h2>
+            <div className="divide-y divide-zinc-800/80">
+              {(stats?.recentPosts || []).map((p) => (
+                <div key={p.slug} className="flex items-center justify-between py-3">
+                  <div>
+                    <p className="font-semibold text-sm text-white">{p.title}</p>
+                    <p className="text-xs text-zinc-400">
+                      {p.contentType === "movie" ? "Movie" : `${p.episodesCount} episodes`} · {p.status}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        const item = seriesList.find((s) => s.slug === p.slug);
+                        if (item) startEdit(item);
+                      }}
+                      className="rounded bg-zinc-800 px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+                    >
+                      Edit
+                    </button>
+                    {p.contentType !== "movie" && (
+                      <button
+                        onClick={() => {
+                          setSelectedSeriesSlug(p.slug);
+                          setActiveTab("episodes");
+                        }}
+                        className="rounded bg-orange-600/80 px-2.5 py-1 text-xs font-semibold text-white hover:bg-orange-600"
+                      >
+                        Episodes
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: CONTENT MANAGEMENT */}
+      {activeTab === "content" && (
+        <div className="space-y-4">
+          {/* Search & Filter Bar */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex-1">
+              <input
+                type="text"
+                placeholder="Search series or movie by title, genre, slug..."
+                className={inputClass}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <div className="flex gap-2">
+              <select
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value)}
+              >
+                <option value="all">All Types</option>
+                <option value="series">Series Only</option>
+                <option value="movies">Movies Only</option>
+              </select>
+              <select
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+              >
+                <option value="all">All Status</option>
+                <option value="Ongoing">Ongoing</option>
+                <option value="Completed">Completed</option>
+                <option value="Upcoming">Upcoming</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Content Cards Grid */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredList.map((item) => {
+              const isMovie = item.contentType === "movie" || item.type === "Movie";
+              return (
+                <div
+                  key={item.slug}
+                  className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-md transition hover:border-zinc-700"
+                >
+                  <div className="flex gap-4 p-4">
+                    <img
+                      src={item.cover || "https://placehold.co/120x160/1a1a1a/orange?text=Poster"}
+                      alt={item.title}
+                      className="h-28 w-20 shrink-0 rounded-lg object-cover bg-zinc-900 border border-zinc-800"
+                      onError={(e) => {
+                        e.target.src = "https://placehold.co/120x160/1a1a1a/orange?text=Poster";
+                      }}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            isMovie ? "bg-red-950 text-red-400 border border-red-800" : "bg-orange-950 text-orange-400 border border-orange-800"
+                          }`}
+                        >
+                          {isMovie ? "MOVIE" : "SERIES"}
+                        </span>
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          {item.status}
+                        </span>
+                        {item.featured && (
+                          <span className="rounded bg-amber-500/20 text-amber-400 px-1.5 py-0.5 text-[10px] font-bold">
+                            ★ Featured
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="mt-1.5 truncate text-sm font-bold text-white" title={item.title}>
+                        {item.title}
+                      </h3>
+                      <p className="truncate text-xs text-zinc-400">{item.altTitle || item.slug}</p>
+                      <p className="mt-2 text-xs text-zinc-400">
+                        {isMovie ? `Year: ${item.releaseYear}` : `${item.episodes?.length || 0} Episodes · S${item.totalSeasons || 1}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Actions footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-1 border-t border-zinc-800/80 bg-zinc-900/50 p-2.5 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleTogglePatch(item.slug, "published", item.published === false)}
+                        className={`rounded px-2 py-1 font-semibold ${
+                          item.published !== false
+                            ? "bg-emerald-950 text-emerald-400 border border-emerald-800"
+                            : "bg-zinc-800 text-zinc-400"
+                        }`}
+                        title="Toggle visibility"
+                      >
+                        {item.published !== false ? "Published" : "Hidden"}
+                      </button>
+                      <button
+                        onClick={() => handleTogglePatch(item.slug, "featured", !item.featured)}
+                        className={`rounded px-2 py-1 font-semibold ${
+                          item.featured
+                            ? "bg-amber-950 text-amber-300 border border-amber-800"
+                            : "bg-zinc-800 text-zinc-400"
+                        }`}
+                        title="Toggle featured"
+                      >
+                        {item.featured ? "Featured" : "Regular"}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {!isMovie && (
+                        <button
+                          onClick={() => {
+                            setSelectedSeriesSlug(item.slug);
+                            setActiveTab("episodes");
+                          }}
+                          className="rounded bg-orange-600/80 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-600"
+                        >
+                          Episodes
+                        </button>
+                      )}
+                      <button
+                        onClick={() => startEdit(item)}
+                        className="rounded bg-zinc-800 px-2 py-1 font-semibold text-zinc-200 hover:bg-zinc-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(item.slug, item.title)}
+                        className="rounded bg-red-950/80 px-2 py-1 font-semibold text-red-400 hover:bg-red-900"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {filteredList.length === 0 && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-12 text-center text-zinc-400">
+              No series or movies found matching your filters.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: ADD / EDIT CONTENT FORM + METADATA IMPORTER */}
+      {activeTab === "add" && (
+        <div className="space-y-6">
+          {/* Metadata Importer Box */}
+          <div className="rounded-2xl border border-orange-950/60 bg-gradient-to-br from-zinc-950 to-orange-950/20 p-5 shadow-lg">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-orange-400">
+                  ⚡ Auto-Import Metadata (AniList / MyAnimeList)
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Search any Donghua or anime title to automatically fill title, poster, banner, genres, and synopsis.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setImportProvider("anilist")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    importProvider === "anilist"
+                      ? "bg-blue-600 text-white"
+                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
+                  }`}
+                >
+                  AniList
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportProvider("mal")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    importProvider === "mal"
+                      ? "bg-purple-600 text-white"
+                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
+                  }`}
+                >
+                  MyAnimeList
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleImportSearch} className="mt-4 flex gap-2">
+              <input
+                type="text"
+                placeholder={`Search ${importProvider === "anilist" ? "AniList" : "MyAnimeList"} (e.g. Battle Through the Heavens, Perfect World)...`}
+                className={inputClass}
+                value={importQuery}
+                onChange={(e) => setImportQuery(e.target.value)}
+              />
+              <button
+                type="submit"
+                disabled={importLoading}
+                className="whitespace-nowrap rounded-lg bg-orange-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+              >
+                {importLoading ? "Searching..." : "Search & Fetch"}
+              </button>
+            </form>
+
+            {/* Results Grid */}
+            {importResults.length > 0 && (
+              <div className="mt-4 grid gap-3 max-h-96 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+                {importResults.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex gap-3 rounded-xl border border-zinc-800 bg-zinc-900/90 p-3 items-center justify-between"
+                  >
+                    <img
+                      src={item.cover}
+                      alt={item.title}
+                      className="h-16 w-12 rounded object-cover shrink-0 bg-zinc-800"
+                      onError={(e) => (e.target.src = "https://placehold.co/80x120/1a1a1a/orange?text=No+Img")}
+                    />
+                    <div className="flex-1 min-w-0 text-left">
+                      <p className="truncate text-xs font-bold text-white">{item.title}</p>
+                      <p className="text-[11px] text-zinc-400">
+                        {item.releaseYear} · {item.type} · ★ {item.rating}
+                      </p>
+                      <p className="truncate text-[10px] text-zinc-500">
+                        {(item.genres || []).slice(0, 3).join(", ")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => applyImportResult(item)}
+                      className="shrink-0 rounded bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-500"
+                    >
+                      Use This
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Form */}
+          <form onSubmit={handleSaveContent} className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-6">
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+              <div>
+                <h2 className="text-lg font-black text-white">
+                  {isEditing ? `Edit: ${form.title}` : "Create New Donghua Entry"}
+                </h2>
+                <p className="text-xs text-zinc-400">Fill standard fields with live image previews.</p>
+              </div>
+
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            {/* Content Type Selector */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Content Type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, contentType: "series", type: "3D Donghua" }))}
+                    className={`rounded-lg py-2.5 text-xs font-bold border transition ${
+                      form.contentType === "series"
+                        ? "border-orange-500 bg-orange-950/60 text-orange-400"
+                        : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                    }`}
+                  >
+                    📺 Series (Episodes)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, contentType: "movie", type: "Movie", status: "Completed" }))}
+                    className={`rounded-lg py-2.5 text-xs font-bold border transition ${
+                      form.contentType === "movie"
+                        ? "border-red-500 bg-red-950/60 text-red-400"
+                        : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                    }`}
+                  >
+                    🎬 Standalone Movie
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className={labelClass}>Status</label>
+                <select
+                  className={inputClass}
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                >
+                  <option value="Ongoing">Ongoing</option>
+                  <option value="Completed">Completed</option>
+                  <option value="Upcoming">Upcoming</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Titles & Slug */}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className={labelClass}>Donghua Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Battle Through the Heavens Season 5"
+                  className={inputClass}
+                  value={form.title}
+                  onChange={(e) => handleTitleChange(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>URL Slug *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. battle-through-the-heavens-season-5"
+                  className={inputClass}
+                  value={form.slug}
+                  onChange={(e) => setForm((p) => ({ ...p, slug: slugify(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Alternative / Chinese Title</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Doupo Cangqiong: Nian Fan"
+                  className={inputClass}
+                  value={form.altTitle || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, altTitle: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Animation Studio</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Motion Magic, Foch Film, Sparkly Key"
+                  className={inputClass}
+                  value={form.studio || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, studio: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            {/* Poster & Banner URLs with Previews */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className={labelClass}>Poster Cover URL</label>
+                <input
+                  type="url"
+                  placeholder="https://... poster image URL"
+                  className={inputClass}
+                  value={form.cover || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, cover: e.target.value }))}
+                />
+                {form.cover && (
+                  <div className="mt-2 flex items-center gap-3">
+                    <img
+                      src={form.cover}
+                      alt="Cover Preview"
+                      className="h-24 w-16 rounded object-cover border border-zinc-700 bg-zinc-900"
+                      onError={(e) => (e.target.style.display = "none")}
+                    />
+                    <span className="text-xs text-zinc-400">Live Poster Preview</span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className={labelClass}>Hero Banner URL</label>
+                <input
+                  type="url"
+                  placeholder="https://... wide hero banner image URL"
+                  className={inputClass}
+                  value={form.banner || ""}
+                  onChange={(e) => setForm((p) => ({ ...p, banner: e.target.value }))}
+                />
+                {form.banner && (
+                  <div className="mt-2 flex items-center gap-3">
+                    <img
+                      src={form.banner}
+                      alt="Banner Preview"
+                      className="h-16 w-32 rounded object-cover border border-zinc-700 bg-zinc-900"
+                      onError={(e) => (e.target.style.display = "none")}
+                    />
+                    <span className="text-xs text-zinc-400">Live Banner Preview</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Genres & Details */}
+            <div className="grid gap-4 sm:grid-cols-4">
+              <div className="sm:col-span-2">
+                <label className={labelClass}>Genres (Comma Separated)</label>
+                <input
+                  type="text"
+                  placeholder="Action, Cultivation, Fantasy, Martial Arts"
+                  className={inputClass}
+                  value={genreInput}
+                  onChange={(e) => setGenreInput(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Release Year</label>
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.releaseYear}
+                  onChange={(e) => setForm((p) => ({ ...p, releaseYear: Number(e.target.value) }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Rating Score (1-10)</label>
+                <input
+                  type="text"
+                  placeholder="9.8"
+                  className={inputClass}
+                  value={form.rating || "9.5"}
+                  onChange={(e) => setForm((p) => ({ ...p, rating: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className={labelClass}>Subtitle Language</label>
+                <select
+                  className={inputClass}
+                  value={form.subtitle || "English"}
+                  onChange={(e) => setForm((p) => ({ ...p, subtitle: e.target.value }))}
+                >
+                  <option value="English">English</option>
+                  <option value="Indonesian">Indonesian</option>
+                  <option value="Both">Both (English & Indonesian)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className={labelClass}>Default Video Quality</label>
+                <select
+                  className={inputClass}
+                  value={form.quality || "4K"}
+                  onChange={(e) => setForm((p) => ({ ...p, quality: e.target.value }))}
+                >
+                  <option value="4K">4K Ultra HD</option>
+                  <option value="2K">2K QHD</option>
+                  <option value="1080p">1080p Full HD</option>
+                  <option value="720p">720p HD</option>
+                  <option value="480p">480p SD</option>
+                </select>
+              </div>
+
+              <div>
+                <label className={labelClass}>Total Seasons (For Series)</label>
+                <input
+                  type="number"
+                  min="1"
+                  className={inputClass}
+                  value={form.totalSeasons || 1}
+                  onChange={(e) => setForm((p) => ({ ...p, totalSeasons: Number(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            {/* Synopsis */}
+            <div>
+              <label className={labelClass}>Synopsis / Story Summary</label>
+              <textarea
+                rows={4}
+                placeholder="Write compelling summary of the Donghua..."
+                className={inputClass}
+                value={form.synopsis || ""}
+                onChange={(e) => setForm((p) => ({ ...p, synopsis: e.target.value }))}
+              />
+            </div>
+
+            {/* MOVIE SERVERS CONFIG (if contentType === 'movie') */}
+            {form.contentType === "movie" && (
+              <div className="space-y-4 rounded-xl border border-red-950/80 bg-red-950/20 p-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                    🎬 Movie Streaming Servers
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((p) => ({
+                        ...p,
+                        streamingServers: [
+                          ...p.streamingServers,
+                          { name: `Server ${p.streamingServers.length + 1}`, embedUrl: "" },
+                        ],
+                      }))
+                    }
+                    className="rounded bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-500"
+                  >
+                    + Add Player Server
+                  </button>
+                </div>
+
+                {form.streamingServers.map((srv, idx) => (
+                  <div key={idx} className="flex gap-2 items-center">
+                    <input
+                      type="text"
+                      placeholder="Server Name (e.g. Server 1 4K)"
+                      className="w-1/3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                      value={srv.name}
+                      onChange={(e) => {
+                        const copy = [...form.streamingServers];
+                        copy[idx].name = e.target.value;
+                        setForm((p) => ({ ...p, streamingServers: copy }));
+                      }}
+                    />
+                    <input
+                      type="url"
+                      placeholder="Embed or stream URL (https://...)"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                      value={srv.embedUrl}
+                      onChange={(e) => {
+                        const copy = [...form.streamingServers];
+                        copy[idx].embedUrl = e.target.value;
+                        setForm((p) => ({ ...p, streamingServers: copy }));
+                      }}
+                    />
+                    {form.streamingServers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const copy = form.streamingServers.filter((_, i) => i !== idx);
+                          setForm((p) => ({ ...p, streamingServers: copy }));
+                        }}
+                        className="rounded bg-zinc-800 px-2.5 py-2 text-xs text-red-400 hover:bg-red-950"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                {/* Movie Download Servers */}
+                <div className="pt-3 border-t border-red-950">
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                      ⬇️ Movie Download Servers
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          downloadServers: [
+                            ...p.downloadServers,
+                            { name: "Telegram File", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV" },
+                          ],
+                        }))
+                      }
+                      className="rounded bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-500"
+                    >
+                      + Add Download Server
+                    </button>
+                  </div>
+
+                  {form.downloadServers.map((dl, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 mb-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Source Name (e.g. Telegram Channel)"
+                        className="col-span-3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                        value={dl.name}
+                        onChange={(e) => {
+                          const copy = [...form.downloadServers];
+                          copy[idx].name = e.target.value;
+                          setForm((p) => ({ ...p, downloadServers: copy }));
+                        }}
+                      />
+                      <input
+                        type="url"
+                        placeholder="Target Download URL"
+                        className="col-span-5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                        value={dl.url}
+                        onChange={(e) => {
+                          const copy = [...form.downloadServers];
+                          copy[idx].url = e.target.value;
+                          setForm((p) => ({ ...p, downloadServers: copy }));
+                        }}
+                      />
+                      <select
+                        className="col-span-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-white"
+                        value={dl.quality}
+                        onChange={(e) => {
+                          const copy = [...form.downloadServers];
+                          copy[idx].quality = e.target.value;
+                          setForm((p) => ({ ...p, downloadServers: copy }));
+                        }}
+                      >
+                        <option value="4K">4K</option>
+                        <option value="2K">2K</option>
+                        <option value="1080p">1080p</option>
+                        <option value="720p">720p</option>
+                        <option value="480p">480p</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const copy = form.downloadServers.filter((_, i) => i !== idx);
+                          setForm((p) => ({ ...p, downloadServers: copy }));
+                        }}
+                        className="col-span-2 rounded bg-zinc-800 py-2 text-xs text-red-400 hover:bg-red-950"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Checkboxes */}
+            <div className="flex flex-wrap gap-6 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={form.featured}
+                  onChange={(e) => setForm((p) => ({ ...p, featured: e.target.checked }))}
+                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                />
+                Mark as Featured Banner
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={form.published}
+                  onChange={(e) => setForm((p) => ({ ...p, published: e.target.checked }))}
+                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                />
+                Publish to Website Immediately
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-orange-400">
+                <input
+                  type="checkbox"
+                  checked={form.announceTelegram}
+                  onChange={(e) => setForm((p) => ({ ...p, announceTelegram: e.target.checked }))}
+                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                />
+                🚀 Broadcast Telegram Announcement on Save
+              </label>
+            </div>
+
+            {/* Submit */}
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-5 py-2.5 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
+              >
+                Clear Fields
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-7 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-50"
+              >
+                {busy ? "Saving..." : isEditing ? "Save Changes" : "Create Content"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* TAB 4: EPISODE MANAGER */}
+      {activeTab === "episodes" && (
+        <div className="space-y-6">
+          {/* Series Selection Banner */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <label className={labelClass}>Select Series to Manage Episodes</label>
+              <select
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-orange-500 sm:w-80"
+                value={selectedSeriesSlug}
+                onChange={(e) => {
+                  setSelectedSeriesSlug(e.target.value);
+                  startAddEpisode();
+                }}
+              >
+                {seriesList
+                  .filter((s) => s.contentType !== "movie" && s.type !== "Movie")
+                  .map((s) => (
+                    <option key={s.slug} value={s.slug}>
+                      {s.title} ({s.episodes?.length || 0} eps)
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            {selectedSeries && (
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-zinc-400">
+                  Total Episodes: <strong className="text-white">{selectedSeries.episodes?.length || 0}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={startAddEpisode}
+                  className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 shadow-md shadow-orange-600/20"
+                >
+                  + Add New Episode
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Existing Episodes List */}
+            <div className="lg:col-span-5 space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                Episode List ({selectedSeries?.episodes?.length || 0})
+              </h3>
+
+              <div className="max-h-[600px] overflow-y-auto space-y-2 pr-1">
+                {(selectedSeries?.episodes || []).map((ep, idx) => (
+                  <div
+                    key={ep.number}
+                    className={`flex items-center justify-between gap-2 rounded-xl border p-3 transition ${
+                      editingEpIndex === idx
+                        ? "border-orange-500 bg-orange-950/20"
+                        : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400">
+                          EP {ep.number}
+                        </span>
+                        <span className="truncate text-xs font-bold text-white">
+                          {ep.title || `Episode ${ep.number}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-zinc-400">
+                        {ep.servers?.length || 0} Player Servers · {ep.downloadServers?.length || 0} Downloads · {ep.quality || "4K"}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => startEditEpisode(ep, idx)}
+                        className="rounded bg-zinc-800 px-2.5 py-1 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDeleteEpisode(ep.number)}
+                        className="rounded bg-red-950/80 px-2 py-1 text-xs font-semibold text-red-400 hover:bg-red-900"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {(!selectedSeries?.episodes || selectedSeries.episodes.length === 0) && (
+                  <p className="p-6 text-center text-xs text-zinc-500">
+                    No episodes added yet. Use the form to add Episode 1.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Visual Episode Editor Form */}
+            <form
+              onSubmit={handleSaveEpisode}
+              className="lg:col-span-7 space-y-5 rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <h3 className="text-sm font-black text-white">
+                  {editingEpIndex >= 0
+                    ? `Edit Episode ${currentEpisodeForm.number}`
+                    : `Add Episode ${currentEpisodeForm.number}`}
+                </h3>
+                {editingEpIndex >= 0 && (
+                  <button
+                    type="button"
+                    onClick={startAddEpisode}
+                    className="text-xs text-orange-400 hover:underline"
+                  >
+                    Switch to Add New
+                  </button>
+                )}
+              </div>
+
+              {/* Episode basics */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div>
+                  <label className={labelClass}>Ep Number *</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    className={inputClass}
+                    value={currentEpisodeForm.number}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, number: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Season</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className={inputClass}
+                    value={currentEpisodeForm.season}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, season: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Subtitle</label>
+                  <select
+                    className={inputClass}
+                    value={currentEpisodeForm.subtitle}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, subtitle: e.target.value }))
+                    }
+                  >
+                    <option value="English">English</option>
+                    <option value="Indonesian">Indonesian</option>
+                    <option value="Both">Both</option>
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass}>Quality</label>
+                  <select
+                    className={inputClass}
+                    value={currentEpisodeForm.quality}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, quality: e.target.value }))
+                    }
+                  >
+                    <option value="4K">4K</option>
+                    <option value="2K">2K</option>
+                    <option value="1080p">1080p</option>
+                    <option value="720p">720p</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>Episode Title</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Awakening at the Summit"
+                    className={inputClass}
+                    value={currentEpisodeForm.title}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, title: e.target.value }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Release Date / Text</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Today, 2 hours ago"
+                    className={inputClass}
+                    value={currentEpisodeForm.releasedAt}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, releasedAt: e.target.value }))
+                    }
+                  />
+                </div>
+              </div>
+
+              {/* Streaming Video Servers Section */}
+              <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                    📺 Video Player Servers
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentEpisodeForm((p) => ({
+                        ...p,
+                        servers: [
+                          ...p.servers,
+                          { name: `Server ${p.servers.length + 1}`, embedUrl: "", type: "embed" },
+                        ],
+                      }))
+                    }
+                    className="rounded bg-orange-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-500"
+                  >
+                    + Add Player Server
+                  </button>
+                </div>
+
+                {currentEpisodeForm.servers.map((srv, idx) => (
+                  <div key={idx} className="flex gap-2 items-center">
+                    <input
+                      type="text"
+                      placeholder="Server Name (e.g. Server 1 HD)"
+                      className="w-1/3 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
+                      value={srv.name}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.servers];
+                        copy[idx].name = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
+                      }}
+                    />
+                    <input
+                      type="url"
+                      placeholder="Embed or video URL (https://...)"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
+                      value={srv.embedUrl}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.servers];
+                        copy[idx].embedUrl = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
+                      }}
+                    />
+                    {currentEpisodeForm.servers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const copy = currentEpisodeForm.servers.filter((_, i) => i !== idx);
+                          setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
+                        }}
+                        className="rounded bg-zinc-800 px-2.5 py-2 text-xs text-red-400 hover:bg-red-950"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Download Servers Section */}
+              <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                      ⬇️ Download Servers & Telegram Sources
+                    </h4>
+                    <p className="text-[11px] text-zinc-400">
+                      Links displayed in the prominent download panel.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentEpisodeForm((p) => ({
+                        ...p,
+                        downloadServers: [
+                          ...p.downloadServers,
+                          {
+                            name: "Direct Download",
+                            url: "https://t.me/AnimeDonghuo",
+                            quality: "1080p",
+                            type: "direct",
+                            format: "MP4",
+                            size: "650 MB",
+                          },
+                        ],
+                      }))
+                    }
+                    className="rounded bg-orange-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-500"
+                  >
+                    + Add Download Server
+                  </button>
+                </div>
+
+                {currentEpisodeForm.downloadServers.map((dl, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-zinc-950 p-2.5 rounded-lg border border-zinc-800">
+                    <input
+                      type="text"
+                      placeholder="Name (e.g. Telegram Channel)"
+                      className="col-span-3 rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                      value={dl.name}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.downloadServers];
+                        copy[idx].name = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, downloadServers: copy }));
+                      }}
+                    />
+                    <input
+                      type="url"
+                      placeholder="Target URL (Telegram / Direct)"
+                      className="col-span-4 rounded border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-white"
+                      value={dl.url}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.downloadServers];
+                        copy[idx].url = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, downloadServers: copy }));
+                      }}
+                    />
+                    <select
+                      className="col-span-2 rounded border border-zinc-800 bg-zinc-900 px-1 py-1.5 text-xs text-white"
+                      value={dl.quality}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.downloadServers];
+                        copy[idx].quality = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, downloadServers: copy }));
+                      }}
+                    >
+                      <option value="4K">4K</option>
+                      <option value="2K">2K</option>
+                      <option value="1080p">1080p</option>
+                      <option value="720p">720p</option>
+                      <option value="480p">480p</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Size (1.2 GB)"
+                      className="col-span-2 rounded border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                      value={dl.size || ""}
+                      onChange={(e) => {
+                        const copy = [...currentEpisodeForm.downloadServers];
+                        copy[idx].size = e.target.value;
+                        setCurrentEpisodeForm((p) => ({ ...p, downloadServers: copy }));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const copy = currentEpisodeForm.downloadServers.filter((_, i) => i !== idx);
+                        setCurrentEpisodeForm((p) => ({ ...p, downloadServers: copy }));
+                      }}
+                      className="col-span-1 rounded bg-zinc-800 py-1.5 text-xs text-red-400 hover:bg-red-950"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Auto announcement checkbox */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-orange-400">
+                  <input
+                    type="checkbox"
+                    checked={currentEpisodeForm.announce}
+                    onChange={(e) =>
+                      setCurrentEpisodeForm((p) => ({ ...p, announce: e.target.checked }))
+                    }
+                    className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                  />
+                  🚀 Broadcast Telegram Announcement for Episode {currentEpisodeForm.number}
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-7 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-50"
+                >
+                  {busy ? "Saving..." : "Save Episode"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: TELEGRAM SETTINGS & ANNOUNCEMENTS */}
+      {activeTab === "telegram" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Telegram Configuration Form */}
+            <form
+              onSubmit={handleSaveTgSettings}
+              className="lg:col-span-7 space-y-5 rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-black text-white">✈️ Telegram Channel & Bot Settings</h3>
+                  <p className="text-xs text-zinc-400">
+                    Never exposed on client side. Stored securely in database or environment.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTestTg}
+                  disabled={busy}
+                  className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-500 transition"
+                >
+                  Test Connection
+                </button>
+              </div>
+
+              <div>
+                <label className={labelClass}>Bot Token (from @BotFather)</label>
+                <input
+                  type="password"
+                  placeholder={tgConfig?.botTokenMasked ? `Currently set: ${tgConfig.botTokenMasked}` : "e.g. 123456789:ABCdefGHIjklMNOpqr..."}
+                  className={inputClass}
+                  value={tgBotToken}
+                  onChange={(e) => setTgBotToken(e.target.value)}
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Leave blank to retain existing token. Can also be set via TELEGRAM_BOT_TOKEN environment variable.
+                </p>
+              </div>
+
+              <div>
+                <label className={labelClass}>Telegram Channel ID / Username</label>
+                <input
+                  type="text"
+                  placeholder="e.g. @AnimeDonghuo or -1001234567890"
+                  className={inputClass}
+                  value={tgChannelId}
+                  onChange={(e) => setTgChannelId(e.target.value)}
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Ensure the bot has been added as an Administrator with &quot;Post Messages&quot; permission.
+                </p>
+              </div>
+
+              <div>
+                <label className={labelClass}>Android APK Download URL (in announcements)</label>
+                <input
+                  type="url"
+                  placeholder="https://animedonghuo.com/app"
+                  className={inputClass}
+                  value={tgApkUrl}
+                  onChange={(e) => setTgApkUrl(e.target.value)}
+                />
+              </div>
+
+              {/* Subtitle Defaults & Quick Commands */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+                <label className={labelClass}>Default Subtitle Setting</label>
+                <p className="text-[11px] text-zinc-400">
+                  Current default: <strong className="text-orange-400">{tgDefaultSub}</strong>.
+                  Individual posts can override this setting.
+                </p>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleTgCommand("/subtitle eng")}
+                    className={`rounded px-3 py-1.5 text-xs font-bold ${
+                      tgDefaultSub === "English"
+                        ? "bg-orange-600 text-white"
+                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    }`}
+                  >
+                    English (/subtitle eng)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTgCommand("/subtitle indo")}
+                    className={`rounded px-3 py-1.5 text-xs font-bold ${
+                      tgDefaultSub === "Indonesian"
+                        ? "bg-orange-600 text-white"
+                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    }`}
+                  >
+                    Indonesian (/subtitle indo)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTgCommand("/subtitle both")}
+                    className={`rounded px-3 py-1.5 text-xs font-bold ${
+                      tgDefaultSub === "Both"
+                        ? "bg-orange-600 text-white"
+                        : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                    }`}
+                  >
+                    Both (/subtitle both)
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={tgAutoAnnounce}
+                    onChange={(e) => setTgAutoAnnounce(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                  />
+                  Enable Automatic Telegram Announcements when new episodes or movies are saved
+                </label>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-orange-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                >
+                  {busy ? "Saving..." : "Save Telegram Configuration"}
+                </button>
+              </div>
+            </form>
+
+            {/* Live Announcement Preview */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                  📱 Announcement Format Preview
+                </h3>
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-200 shadow-inner whitespace-pre-wrap">
+{`🔥 Battle Through the Heavens Season 5
+
+🟡 Episode: 105 (202)
+
+🟡 Subtitle: ${tgDefaultSub}
+
+🟡 Quality: 4K ✨
+
+🔥 Download Link: ⚡ Added ⚡
+
+▶ Episode 105: https://animedonghuo.com/watch/battle-through-the-heavens-season-5/105
+
+⬇ DOWNLOAD APK: ${tgApkUrl || "https://animedonghuo.com/app"}
+
+🍿 Stream original Donghua in Ultra HD on Anime Donghuo!`}
+                </div>
+              </div>
+
+              {/* Recent Announcement Logs */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                  📜 Recent Telegram Broadcast Logs
+                </h3>
+                <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
+                  {(tgConfig?.recentLogs || []).map((log) => (
+                    <div
+                      key={log._id}
+                      className="flex items-center justify-between rounded-lg bg-zinc-900 p-2.5 border border-zinc-800/80"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-white">{log.title}</p>
+                        <p className="text-[11px] text-zinc-400">
+                          {log.status === "success" ? "✓ Sent" : `✕ Failed: ${log.errorMessage || "Unknown error"}`}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          log.status === "success" ? "bg-emerald-950 text-emerald-400" : "bg-red-950 text-red-400"
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                    </div>
+                  ))}
+
+                  {(!tgConfig?.recentLogs || tgConfig.recentLogs.length === 0) && (
+                    <p className="text-center text-zinc-500 py-4">No recent announcement logs recorded.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: SITE SETTINGS & PRIVATE PUBLISHING API */}
+      {activeTab === "settings" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Website General Settings */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBusy(true);
+                try {
+                  const res = await fetch("/api/admin/settings", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(siteSettings),
+                  });
+                  const data = await res.json();
+                  setBusy(false);
+                  if (res.ok) notify("Website settings updated!", "success");
+                  else notify(data.error || "Failed", "error");
+                } catch (err) {
+                  setBusy(false);
+                  notify(err.message, "error");
+                }
+              }}
+              className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4"
+            >
+              <h3 className="text-sm font-black text-white border-b border-zinc-800 pb-3">
+                🌐 Website & App Branding Settings
+              </h3>
+
+              <div>
+                <label className={labelClass}>Site Name</label>
+                <input
+                  type="text"
+                  className={inputClass}
+                  value={siteSettings.siteName}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, siteName: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Site Public URL</label>
+                <input
+                  type="url"
+                  className={inputClass}
+                  value={siteSettings.siteUrl}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, siteUrl: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Official Contact Email</label>
+                <input
+                  type="email"
+                  className={inputClass}
+                  value={siteSettings.contactEmail}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, contactEmail: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Telegram Channel Public Link</label>
+                <input
+                  type="url"
+                  className={inputClass}
+                  value={siteSettings.telegramChannelUrl}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, telegramChannelUrl: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Android APK Download Link</label>
+                <input
+                  type="text"
+                  className={inputClass}
+                  value={siteSettings.apkDownloadUrl}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, apkDownloadUrl: e.target.value }))}
+                />
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-orange-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                >
+                  {busy ? "Saving..." : "Save Website Settings"}
+                </button>
+              </div>
+            </form>
+
+            {/* Private Publishing API Status & Guide */}
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                <h3 className="text-sm font-black text-white">🔐 Private Publishing API Guide</h3>
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-bold ${
+                    siteSettings.hasPublishKey ? "bg-emerald-950 text-emerald-400" : "bg-amber-950 text-amber-400"
+                  }`}
+                >
+                  {siteSettings.hasPublishKey ? "PUBLISH_API_KEY Active" : "PUBLISH_API_KEY Missing"}
+                </span>
+              </div>
+
+              <p className="text-xs text-zinc-300">
+                You can automate new content creation and telegram announcements through the endpoint:
+                <code className="ml-1 text-orange-400 font-mono">POST /api/publish</code>
+              </p>
+
+              <div className="rounded-xl bg-zinc-900 p-3 space-y-2 text-xs font-mono">
+                <p className="text-zinc-400">// Required Headers:</p>
+                <p className="text-emerald-400">X-API-Key: &lt;YOUR_PUBLISH_API_KEY&gt;</p>
+                <p className="text-orange-400">X-AYU-Phrase: AYU</p>
+                <p className="text-zinc-400">// Or inside JSON body:</p>
+                <p className="text-zinc-300">{`{ "ayuPhrase": "AYU", "action": "create_series", ... }`}</p>
+              </div>
+
+              <div className="space-y-2 text-xs text-zinc-400">
+                <p>• <strong>Strong security:</strong> Dual-layer authentication prevents unauthorized publishing.</p>
+                <p>• <strong>Full docs:</strong> Read <a href="#" className="text-orange-400 underline">API-DOCUMENTATION.md</a> in the repo.</p>
+                <p>• <strong>Supported actions:</strong> create_series, create_movie, add_episode, update_content, publish_content, announce_telegram.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
 }
