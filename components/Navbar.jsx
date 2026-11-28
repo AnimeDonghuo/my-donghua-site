@@ -89,7 +89,7 @@ export default function Navbar() {
 
           {/* Download APK Link */}
           <Link
-            href="/app"
+            href="/download"
             className="hidden items-center gap-1.5 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-700 transition lg:flex"
           >
             <span>📱</span>
@@ -168,7 +168,7 @@ export default function Navbar() {
               ★ My Watchlist
             </Link>
             <Link
-              href="/app"
+              href="/download"
               onClick={() => setMobileMenuOpen(false)}
               className="rounded-lg p-2 text-orange-400 hover:bg-zinc-900 transition"
             >

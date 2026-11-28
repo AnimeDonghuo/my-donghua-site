@@ -73,7 +73,7 @@ export default function RootLayout({ children }) {
                     ✈ Join Official Telegram
                   </a>
                   <Link
-                    href="/app"
+                    href="/download"
                     className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-orange-400 hover:bg-zinc-800 transition"
                   >
                     📱 Android APK
@@ -92,7 +92,7 @@ export default function RootLayout({ children }) {
                   <li><Link href="/?status=Completed" className="hover:text-orange-400 transition">Completed Donghua</Link></li>
                   <li><Link href="/movies" className="hover:text-orange-400 transition">Donghua Movies</Link></li>
                   <li><Link href="/my-list" className="hover:text-orange-400 transition">My Watchlist</Link></li>
-                  <li><Link href="/app" className="hover:text-orange-400 transition">Android App (PWA)</Link></li>
+                  <li><Link href="/download" className="hover:text-orange-400 transition">Android App (PWA)</Link></li>
                 </ul>
               </div>
 

@@ -5,7 +5,7 @@ const STATIC_ASSETS = [
   "/icon.svg",
   "/movies",
   "/my-list",
-  "/app",
+  "/download",
 ];
 
 // Install event: Pre-cache core shell

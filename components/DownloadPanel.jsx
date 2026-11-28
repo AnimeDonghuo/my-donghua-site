@@ -168,7 +168,7 @@ export default function DownloadPanel({
           All files are scanned, virus-free, and ad-free.
         </span>
         <a
-          href="/app"
+          href="/download"
           className="font-bold text-orange-400 hover:text-orange-300 transition"
         >
           📱 Stream faster using Anime Donghuo Android App →

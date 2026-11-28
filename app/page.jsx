@@ -10,10 +10,10 @@ export default async function HomePage({ searchParams }) {
   const genreFilter = params?.genre || "";
   const yearFilter = params?.year || "";
 
-  // Fetch real data from MongoDB or catalog fallback
+  // Fetch real data from MongoDB or catalog fallback (in-memory cached)
   const allCatalog = await getSeriesCatalog();
-  const latestEpisodes = await getLatestEpisodes();
-  const allMovies = await getAllMovies();
+  const latestEpisodes = await getLatestEpisodes(allCatalog);
+  const allMovies = await getAllMovies(allCatalog);
 
   // Distinct genres and years for filters
   const allGenres = Array.from(
@@ -495,7 +495,7 @@ export default async function HomePage({ searchParams }) {
               </p>
 
               <Link
-                href="/app"
+                href="/download"
                 className="block text-center rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:bg-orange-500 transition"
               >
                 Download App →

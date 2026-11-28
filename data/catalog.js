@@ -212,14 +212,27 @@ export const SERIES_CATALOG = [
   },
 ];
 
+let catalogCache = { data: null, timestamp: 0 };
+
 export async function getSeriesCatalog(filter = {}) {
+  const now = Date.now();
+  const hasFilter = Object.keys(filter).length > 0;
+
+  if (!hasFilter && catalogCache.data && now - catalogCache.timestamp < 15000) {
+    return catalogCache.data;
+  }
+
   try {
     const conn = await connectDB();
     if (conn) {
       const query = { published: { $ne: false }, ...filter };
       const docs = await Series.find(query).sort({ updatedAt: -1 }).lean();
       if (docs && docs.length > 0) {
-        return docs.map(({ _id, __v, ...x }) => x);
+        const cleaned = docs.map(({ _id, __v, ...x }) => x);
+        if (!hasFilter) {
+          catalogCache = { data: cleaned, timestamp: now };
+        }
+        return cleaned;
       }
     }
   } catch (e) {
@@ -229,6 +242,12 @@ export async function getSeriesCatalog(filter = {}) {
 }
 
 export async function getSeriesBySlug(slug) {
+  // Check in-memory cache first
+  if (catalogCache.data) {
+    const found = catalogCache.data.find((s) => s.slug === slug);
+    if (found) return found;
+  }
+
   try {
     const conn = await connectDB();
     if (conn) {
@@ -244,10 +263,11 @@ export async function getSeriesBySlug(slug) {
   return SERIES_CATALOG.find((s) => s.slug === slug) || null;
 }
 
-export async function getLatestEpisodes() {
-  const all = await getSeriesCatalog({ contentType: { $ne: "movie" } });
+export async function getLatestEpisodes(providedCatalog = null) {
+  const all = providedCatalog || (await getSeriesCatalog());
   const list = [];
   all.forEach((series) => {
+    if (series.contentType === "movie" || series.type === "Movie") return;
     (series.episodes || []).forEach((ep) => {
       list.push({
         seriesSlug: series.slug,
@@ -262,7 +282,7 @@ export async function getLatestEpisodes() {
   return list.reverse();
 }
 
-export async function getAllMovies() {
-  const all = await getSeriesCatalog();
+export async function getAllMovies(providedCatalog = null) {
+  const all = providedCatalog || (await getSeriesCatalog());
   return all.filter((item) => item.contentType === "movie" || item.type === "Movie");
 }

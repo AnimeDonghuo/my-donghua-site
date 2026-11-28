@@ -9,6 +9,15 @@ const nextConfig = {
       { protocol: "http", hostname: "**" },
     ],
   },
+  async redirects() {
+    return [
+      {
+        source: "/app",
+        destination: "/download",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {

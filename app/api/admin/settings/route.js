@@ -15,11 +15,11 @@ export async function GET(request) {
     const siteSettings = (await Setting.findOne({ key: "site_settings" }).lean())?.value || {};
     return NextResponse.json({
       siteName: siteSettings.siteName || process.env.NEXT_PUBLIC_SITE_NAME || "Anime Donghuo",
-      siteUrl: siteSettings.siteUrl || process.env.NEXT_PUBLIC_SITE_URL || "https://animedonghuo.com",
+      siteUrl: siteSettings.siteUrl || process.env.NEXT_PUBLIC_SITE_URL || "https://app.animedonghua.nx.kg",
       description: siteSettings.description || "The premier mobile-first platform for original Donghua streaming.",
-      contactEmail: siteSettings.contactEmail || "contact@animedonghuo.com",
+      contactEmail: siteSettings.contactEmail || "contact@animedonghua.nx.kg",
       telegramChannelUrl: siteSettings.telegramChannelUrl || "https://t.me/AnimeDonghuo",
-      apkDownloadUrl: siteSettings.apkDownloadUrl || "/app",
+      apkDownloadUrl: siteSettings.apkDownloadUrl || "/download",
       hasPublishKey: Boolean(process.env.PUBLISH_API_KEY),
     });
   } catch (e) {
