@@ -4,7 +4,7 @@ export const metadata = {
 };
 
 export default function DmcaPage() {
-  const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "contact@animedonghuo.com";
+  const contactEmail = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "contact@animedonghua.nx.kg";
 
   return (
     <div className="mx-auto max-w-4xl space-y-8 rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-10 shadow-2xl text-zinc-300">

@@ -6,6 +6,24 @@ import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
+/**
+ * Drop player-server rows that have no usable URL (empty placeholder rows from
+ * the admin form) so an episode can be saved before a player link is added.
+ */
+function cleanServers(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => (s && typeof s === "object" ? { ...s } : null))
+    .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+}
+
+function cleanDownloads(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => (s && typeof s === "object" ? { ...s } : null))
+    .filter((s) => s && String(s.name || "").trim() && String(s.url || "").trim());
+}
+
 export async function POST(request) {
   if (!(await isAdmin(request))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,8 +55,8 @@ export async function POST(request) {
       subtitle: episode.subtitle || "English",
       quality: episode.quality || "4K",
       synopsis: episode.synopsis || "",
-      servers: Array.isArray(episode.servers) ? episode.servers : [],
-      downloadServers: Array.isArray(episode.downloadServers) ? episode.downloadServers : [],
+      servers: cleanServers(episode.servers),
+      downloadServers: cleanDownloads(episode.downloadServers),
       telegramAnnounced: false,
     };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { toEmbedUrl, isDirectVideoFile } from "@/lib/embed-url";
 
 export default function VideoPlayer({
   servers = [],
@@ -96,6 +97,9 @@ export default function VideoPlayer({
   }
 
   const currentServer = servers?.[activeIndex];
+  // Normalize watch/share links (Dailymotion, YouTube, Vimeo) to their
+  // official embed URLs so the iframe is never refused by the host.
+  const embedSrc = currentServer ? toEmbedUrl(currentServer.embedUrl) : "";
 
   return (
     <div className="space-y-4">
@@ -109,15 +113,26 @@ export default function VideoPlayer({
       {/* Main Video Screen */}
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl">
         {currentServer ? (
-          <iframe
-            ref={iframeRef}
-            key={currentServer.embedUrl}
-            src={currentServer.embedUrl}
-            title={currentServer.name || "Anime Donghuo Video Player"}
-            className="h-full w-full"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-            allowFullScreen
-          />
+          isDirectVideoFile(currentServer.embedUrl) ? (
+            <video
+              key={currentServer.embedUrl}
+              src={currentServer.embedUrl}
+              title={currentServer.name || "Anime Donghuo Video Player"}
+              controls
+              playsInline
+              className="h-full w-full bg-black"
+            />
+          ) : (
+            <iframe
+              ref={iframeRef}
+              key={currentServer.embedUrl}
+              src={embedSrc}
+              title={currentServer.name || "Anime Donghuo Video Player"}
+              className="h-full w-full"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              allowFullScreen
+            />
+          )
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-zinc-400">
             <span className="text-4xl mb-2">🎬</span>

@@ -15,6 +15,24 @@ function slugify(text) {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * Drop player-server rows that have no usable URL (e.g. empty placeholder rows
+ * from the admin form) so a series/movie can be saved before players are added.
+ */
+function cleanServers(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => (s && typeof s === "object" ? { ...s } : null))
+    .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+}
+
+function cleanDownloads(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s) => (s && typeof s === "object" ? { ...s } : null))
+    .filter((s) => s && String(s.name || "").trim() && String(s.url || "").trim());
+}
+
 export async function GET(request) {
   if (!(await isAdmin(request))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -51,6 +69,18 @@ export async function POST(request) {
     // Default contentType fallback
     if (!body.contentType) {
       body.contentType = body.type === "Movie" ? "movie" : "series";
+    }
+
+    // Strip empty player/download rows so saving never fails just because
+    // the form still has empty placeholder server fields.
+    body.streamingServers = cleanServers(body.streamingServers);
+    body.downloadServers = cleanDownloads(body.downloadServers);
+    if (Array.isArray(body.episodes)) {
+      body.episodes = body.episodes.map((ep) => ({
+        ...ep,
+        servers: cleanServers(ep?.servers),
+        downloadServers: cleanDownloads(ep?.downloadServers),
+      }));
     }
 
     const doc = await Series.create(body);
@@ -100,6 +130,17 @@ export async function PUT(request) {
 
     delete updates._id;
     delete updates.__v;
+
+    // Strip empty player/download rows (same as POST)
+    updates.streamingServers = cleanServers(updates.streamingServers);
+    updates.downloadServers = cleanDownloads(updates.downloadServers);
+    if (Array.isArray(updates.episodes)) {
+      updates.episodes = updates.episodes.map((ep) => ({
+        ...ep,
+        servers: cleanServers(ep?.servers),
+        downloadServers: cleanDownloads(ep?.downloadServers),
+      }));
+    }
 
     const doc = await Series.findOneAndUpdate({ slug }, updates, {
       new: true,

@@ -89,13 +89,16 @@ export default function AdminPage() {
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
     siteName: "Anime Donghuo",
-    siteUrl: "https://animedonghuo.com",
+    siteUrl: "https://app.animedonghua.nx.kg",
     description: "",
-    contactEmail: "contact@animedonghuo.com",
+    contactEmail: "contact@animedonghua.nx.kg",
     telegramChannelUrl: "https://t.me/AnimeDonghuo",
-    apkDownloadUrl: "/app",
+    apkDownloadUrl: "/download",
     hasPublishKey: false,
   });
+
+  // Live site URL used in the announcement preview (mirrors the backend logic)
+  const previewSiteUrl = (siteSettings.siteUrl || "https://app.animedonghua.nx.kg").replace(/\/+$/, "");
 
   const notify = (text, type = "info") => {
     setMessage({ text, type });
@@ -210,6 +213,18 @@ export default function AdminPage() {
     setGenreInput("Action, Cultivation, Fantasy");
   }
 
+  // Drop placeholder player/download rows that are still empty so a series or
+  // movie can be saved first and players added later without errors.
+  const cleanServers = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map((s) => ({ ...s }))
+      .filter((s) => String(s.name || "").trim() && String(s.embedUrl || "").trim());
+
+  const cleanDownloads = (list) =>
+    (Array.isArray(list) ? list : [])
+      .map((s) => ({ ...s }))
+      .filter((s) => String(s.name || "").trim() && String(s.url || "").trim());
+
   async function handleSaveContent(e) {
     e.preventDefault();
     setBusy(true);
@@ -219,6 +234,8 @@ export default function AdminPage() {
         ...form,
         genres,
         slug: slugify(form.slug || form.title),
+        streamingServers: cleanServers(form.streamingServers),
+        downloadServers: cleanDownloads(form.downloadServers),
       };
 
       const method = isEditing ? "PUT" : "POST";
@@ -1246,16 +1263,18 @@ export default function AdminPage() {
                 </select>
               </div>
 
-              <div>
-                <label className={labelClass}>Total Seasons (For Series)</label>
-                <input
-                  type="number"
-                  min="1"
-                  className={inputClass}
-                  value={form.totalSeasons || 1}
-                  onChange={(e) => setForm((p) => ({ ...p, totalSeasons: Number(e.target.value) }))}
-                />
-              </div>
+              {form.contentType === "series" && (
+                <div>
+                  <label className={labelClass}>Total Seasons (For Series)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className={inputClass}
+                    value={form.totalSeasons || 1}
+                    onChange={(e) => setForm((p) => ({ ...p, totalSeasons: Number(e.target.value) }))}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Synopsis */}
@@ -1274,9 +1293,14 @@ export default function AdminPage() {
             {form.contentType === "movie" && (
               <div className="space-y-4 rounded-xl border border-red-950/80 bg-red-950/20 p-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
-                    🎬 Movie Streaming Servers
-                  </h3>
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                      🎬 Movie Streaming Servers
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Paste any Dailymotion / YouTube / Vimeo link — it is auto-converted to the working embed format.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1309,7 +1333,7 @@ export default function AdminPage() {
                     />
                     <input
                       type="url"
-                      placeholder="Embed or stream URL (https://...)"
+                      placeholder="Video link (Dailymotion / YouTube / Vimeo auto-converted)"
                       className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                       value={srv.embedUrl}
                       onChange={(e) => {
@@ -1672,9 +1696,14 @@ export default function AdminPage() {
               {/* Streaming Video Servers Section */}
               <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
-                    📺 Video Player Servers
-                  </h4>
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                      📺 Video Player Servers
+                    </h4>
+                    <p className="text-[11px] text-zinc-400">
+                      Paste any Dailymotion / YouTube / Vimeo link — it is auto-converted to the working embed format.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1707,7 +1736,7 @@ export default function AdminPage() {
                     />
                     <input
                       type="url"
-                      placeholder="Embed or video URL (https://...)"
+                      placeholder="Video link (Dailymotion / YouTube / Vimeo auto-converted)"
                       className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
                       value={srv.embedUrl}
                       onChange={(e) => {
@@ -1918,7 +1947,7 @@ export default function AdminPage() {
                 <label className={labelClass}>Android APK Download URL (in announcements)</label>
                 <input
                   type="url"
-                  placeholder="https://animedonghuo.com/app"
+                  placeholder="https://app.animedonghua.nx.kg/download"
                   className={inputClass}
                   value={tgApkUrl}
                   onChange={(e) => setTgApkUrl(e.target.value)}
@@ -2010,9 +2039,9 @@ export default function AdminPage() {
 
 🔥 Download Link: ⚡ Added ⚡
 
-▶ Episode 105: https://animedonghuo.com/watch/battle-through-the-heavens-season-5/105
+▶ Episode 105: ${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105
 
-⬇ DOWNLOAD APK: ${tgApkUrl || "https://animedonghuo.com/app"}
+⬇ DOWNLOAD APK: ${tgApkUrl || `${previewSiteUrl}/download`}
 
 🍿 Stream original Donghua in Ultra HD on Anime Donghuo!`}
                 </div>

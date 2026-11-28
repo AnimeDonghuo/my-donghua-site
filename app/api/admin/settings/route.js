@@ -40,9 +40,9 @@ export async function POST(request) {
     const updated = {
       ...current,
       siteName: body.siteName || current.siteName || "Anime Donghuo",
-      siteUrl: body.siteUrl || current.siteUrl || "https://animedonghuo.com",
+      siteUrl: body.siteUrl || current.siteUrl || "https://app.animedonghua.nx.kg",
       description: body.description || current.description || "",
-      contactEmail: body.contactEmail || current.contactEmail || "contact@animedonghuo.com",
+      contactEmail: body.contactEmail || current.contactEmail || "contact@animedonghua.nx.kg",
       telegramChannelUrl: body.telegramChannelUrl || current.telegramChannelUrl || "https://t.me/AnimeDonghuo",
       apkDownloadUrl: body.apkDownloadUrl || current.apkDownloadUrl || "/app",
     };
