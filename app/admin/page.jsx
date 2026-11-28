@@ -2266,9 +2266,11 @@ export default function AdminPage() {
                   </div>
                   <p className="text-[11px] text-zinc-500 leading-relaxed">
                     Manage the pool from the bot: <code className="text-orange-400">/admin</code> (once) →{" "}
-                    <code className="text-orange-400">/proxy add http://host:port</code>,{" "}
-                    <code className="text-orange-400">/proxy list</code>, <code className="text-orange-400">/proxy check</code>,{" "}
-                    <code className="text-orange-400">/proxy remove 1</code>, <code className="text-orange-400">/status</code>
+                    <code className="text-orange-400">/proxychk http://host:port</code> or{" "}
+                    <strong>send a text file</strong> (one proxy per line — all are checked, only the ones that
+                    reach Dailymotion are saved). Also: <code className="text-orange-400">/proxy list</code>,{" "}
+                    <code className="text-orange-400">/proxy check</code>, <code className="text-orange-400">/proxy remove 1</code>,{" "}
+                    <code className="text-orange-400">/status</code>
                   </p>
                   <button
                     type="button"

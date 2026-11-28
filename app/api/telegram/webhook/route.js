@@ -5,10 +5,12 @@ import {
   loadDmPool,
   addAndCheckProxy,
   checkAllProxies,
+  checkProxy,
   removeProxy,
   clearProxies,
   checkDirect,
   setDirectStatus,
+  saveProxiesBatch,
 } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
@@ -42,6 +44,88 @@ function directLine(d) {
   return d.ok ? `🟢 Direct: works${d.latencyMs ? ` · ${d.latencyMs}ms` : ""}` : `🔴 Direct: failed (${d.error || "unknown"})`;
 }
 
+/* ---------------- proxy list parsing (files / pastes) ---------------- */
+
+/**
+ * Normalizes one token into a proxy URL:
+ *   1.2.3.4:8080            -> http://1.2.3.4:8080
+ *   http://user:pass@h:port -> as-is
+ * Returns null for anything that is not a plausible proxy address.
+ */
+function normalizeCandidate(tokenIn) {
+  const t = String(tokenIn || "").trim().replace(/[,;]+$/g, "");
+  if (!t) return null;
+  const schemeMatch = t.match(/^(https?):\/\//i);
+  const bare = t.replace(/^https?:\/\//i, "");
+  const m = bare.match(/^((?:[a-zA-Z0-9._%-]+(?::[a-zA-Z0-9._%-]+)@)?)([a-zA-Z0-9._-]+):(\d{1,5})$/);
+  if (!m) return null;
+  const url = `${schemeMatch ? `${schemeMatch[1]}://` : "http://"}${bare}`;
+  try {
+    new URL(url);
+  } catch {
+    return null;
+  }
+  return url;
+}
+
+/** Extracts candidate proxy URLs from free text (one per line, first token). */
+function parseProxyList(text) {
+  const out = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const first = line.trim().split(/\s+/)[0];
+    if (!first) continue;
+    const u = normalizeCandidate(first);
+    if (u) out.push(u);
+  }
+  return out;
+}
+
+/** Splits lines into reply chunks under Telegram's 4096-char limit. */
+function chunkLines(lines, maxChars = 3000) {
+  const out = [];
+  let cur = "";
+  for (const line of lines) {
+    if (cur && cur.length + line.length + 1 > maxChars) {
+      out.push(cur);
+      cur = line;
+    } else {
+      cur = cur ? `${cur}\n${line}` : line;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * Checks many proxies in parallel (5 at a time), then saves ONLY the ones
+ * that can reach Dailymotion in a single batch write. Returns result lines.
+ */
+async function checkManyAndSave(urls) {
+  const results = new Array(urls.length);
+  let i = 0;
+  async function worker() {
+    while (i < urls.length) {
+      const idx = i++;
+      results[idx] = await checkProxy(urls[idx]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(5, urls.length) }, () => worker()));
+
+  const good = urls
+    .map((u, idx) => ({ url: u, latencyMs: results[idx]?.latencyMs || 0 }))
+    .filter((g) => results[urls.indexOf(g.url)]?.reachable);
+  if (good.length) await saveProxiesBatch(good);
+
+  const lines = urls.map((u, idx) => {
+    const r = results[idx];
+    return r?.reachable
+      ? `✅ ${u} — reaches Dailymotion · ${r.latencyMs}ms (saved)`
+      : `❌ ${u} — ${r?.error || "cannot reach Dailymotion"}`;
+  });
+  lines.push(`\nSummary: ${good.length}/${urls.length} proxies reach Dailymotion — only those were saved.`);
+  return lines;
+}
+
 /**
  * Inbound Telegram webhook.
  *
@@ -71,6 +155,7 @@ export async function POST(request) {
     const chatId = msg?.chat?.id;
     const fromId = msg?.from?.id;
     const token = tg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
+    const isAdminChat = String(fromId) === String(tg.proxyAdminChatId || "");
 
     const reply = async (textOut) => {
       if (!token || !chatId) return;
@@ -85,12 +170,62 @@ export async function POST(request) {
       }
     };
 
-    if (!text.startsWith("/")) return NextResponse.json({ ok: true });
+    const unknownSender = "⛔ Unknown sender. The admin chat can use /admin reset to re-claim the bot.";
+
+    // --- Proxy file upload: text document, one proxy per line ---
+    if (msg?.document) {
+      if (!isAdminChat) return reply(unknownSender);
+      const doc = msg.document;
+      // Process in the background: Telegram wants a fast ACK, results follow as replies.
+      (async () => {
+        try {
+          const gRes = await fetch(
+            `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(doc.file_id)}`
+          );
+          const gData = await gRes.json();
+          const filePath = gData?.result?.file_path;
+          if (!filePath) throw new Error("could not fetch the file from Telegram");
+          const fRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+          if (!fRes.ok) throw new Error(`download failed (HTTP ${fRes.status})`);
+          const buf = Buffer.from(await fRes.arrayBuffer());
+          if (buf.length > 512 * 1024) throw new Error("file too large (max 512 KB)");
+          const urls = [...new Set(parseProxyList(buf.toString("utf8")))];
+          if (!urls.length) {
+            await reply("📄 No proxy URLs found in the file. Use one per line: http://host:port");
+            return;
+          }
+          const toCheck = urls.slice(0, 30);
+          await reply(
+            `📄 ${doc.file_name || "file"} — checking ${toCheck.length} proxies…${
+              urls.length > 30 ? ` (limit 30, ${urls.length - 30} skipped)` : ""
+            }`
+          );
+          const lines = await checkManyAndSave(toCheck);
+          for (const chunk of chunkLines(lines, 3000)) await reply(chunk);
+        } catch (e) {
+          await reply(`❌ File check failed: ${e.message}`);
+        }
+      })();
+      return NextResponse.json({ ok: true });
+    }
+
+    // --- Plain multi-line paste (2+ proxies) ---
+    if (!text.startsWith("/")) {
+      if (isAdminChat) {
+        const urls = [...new Set(parseProxyList(text))];
+        if (urls.length >= 2) {
+          const lines = await checkManyAndSave(urls.slice(0, 30));
+          for (const chunk of chunkLines(lines, 3000)) await reply(chunk);
+        } else if (urls.length === 1) {
+          await reply(`Found 1 proxy. Saving it: /proxy add ${urls[0]}`);
+        }
+      }
+      return NextResponse.json({ ok: true });
+    }
 
     const [cmd, ...restParts] = text.split(/\s+/);
     const arg = restParts.join(" ").trim();
     const command = cmd.toLowerCase();
-    const isAdminChat = String(fromId) === String(tg.proxyAdminChatId || "");
 
     // --- claim / release admin chat (no proxy state needed) ---
     if (command === "/admin") {
@@ -112,7 +247,9 @@ export async function POST(request) {
           "📡 Dailymotion proxy manager",
           "",
           "/admin — claim this bot (once)",
-          "/proxy add http://host:port — check & save (saved ONLY if it reaches Dailymotion)",
+          "/proxychk http://host:port — quick check (saved ONLY if it reaches Dailymotion)",
+          "• Or send a text file (one proxy per line) — I check them all and auto-save the working ones",
+          "/proxy add http://host:port — check & save one",
           "/proxy list — saved proxies + status",
           "/proxy check — re-check all proxies now",
           "/proxy remove <number|url> — remove one",
@@ -124,11 +261,25 @@ export async function POST(request) {
 
     // Everything below requires a claimed admin chat
     if (!isAdminChat) {
-      return reply("⛔ Unknown sender. The admin chat can use /admin reset to re-claim the bot.");
+      return reply(unknownSender);
     }
 
     const [sub] = restParts;
     const subCmd = sub ? sub.toLowerCase() : "";
+
+    // --- /proxychk <url...> : quick check, only the working ones get saved ---
+    if (command === "/proxychk") {
+      const urls = [...new Set(restParts.map(normalizeCandidate).filter(Boolean))];
+      if (!urls.length) {
+        return reply(
+          "Usage: /proxychk http://host:port [more…]\nOr send a text file with one proxy per line — I will check them all."
+        );
+      }
+      await reply(`🔎 Checking ${urls.length} proxy${urls.length === 1 ? "" : "es"}…`);
+      const lines = await checkManyAndSave(urls.slice(0, 30));
+      for (const chunk of chunkLines(lines, 3000)) await reply(chunk);
+      return NextResponse.json({ ok: true });
+    }
 
     if (command === "/status") {
       const pool = await loadDmPool();
