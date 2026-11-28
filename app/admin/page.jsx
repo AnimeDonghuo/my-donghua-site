@@ -1298,7 +1298,7 @@ export default function AdminPage() {
                       🎬 Movie Streaming Servers
                     </h3>
                     <p className="text-[11px] text-zinc-400">
-                      Paste any Dailymotion / YouTube / Vimeo link — it is auto-converted to the working embed format.
+                      Paste a Dailymotion / YouTube / Vimeo link — Dailymotion links are auto-converted to the working embed format.
                     </p>
                   </div>
                   <button
@@ -1333,7 +1333,7 @@ export default function AdminPage() {
                     />
                     <input
                       type="url"
-                      placeholder="Video link (Dailymotion / YouTube / Vimeo auto-converted)"
+                      placeholder="Video link (Dailymotion auto-converted)"
                       className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
                       value={srv.embedUrl}
                       onChange={(e) => {
@@ -1701,7 +1701,7 @@ export default function AdminPage() {
                       📺 Video Player Servers
                     </h4>
                     <p className="text-[11px] text-zinc-400">
-                      Paste any Dailymotion / YouTube / Vimeo link — it is auto-converted to the working embed format.
+                      Paste a Dailymotion / YouTube / Vimeo link — Dailymotion links are auto-converted to the working embed format.
                     </p>
                   </div>
                   <button
@@ -1736,7 +1736,7 @@ export default function AdminPage() {
                     />
                     <input
                       type="url"
-                      placeholder="Video link (Dailymotion / YouTube / Vimeo auto-converted)"
+                      placeholder="Video link (Dailymotion auto-converted)"
                       className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
                       value={srv.embedUrl}
                       onChange={(e) => {

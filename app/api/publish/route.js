@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { validatePublishAuth } from "@/lib/auth";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import { resolveServerList } from "@/lib/player-resolver";
 
 export const runtime = "nodejs";
 
@@ -157,7 +158,7 @@ export async function POST(request) {
         synopsis: synopsis || "",
         subtitle,
         quality,
-        streamingServers: Array.isArray(streamingServers) ? streamingServers : [],
+        streamingServers: await resolveServerList(streamingServers),
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
         published: true,
       });
@@ -212,7 +213,7 @@ export async function POST(request) {
         releasedAt: releasedAt || "Today",
         subtitle: subtitle || "English",
         quality: quality || "4K",
-        servers: Array.isArray(servers) ? servers : [],
+        servers: await resolveServerList(servers),
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
         telegramAnnounced: false,
       };

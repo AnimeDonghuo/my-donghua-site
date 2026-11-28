@@ -3,6 +3,7 @@ import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { isAdmin } from "@/lib/auth";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import { resolvePlayerUrl } from "@/lib/player-resolver";
 
 export const runtime = "nodejs";
 
@@ -18,12 +19,18 @@ function slugify(text) {
 /**
  * Drop player-server rows that have no usable URL (e.g. empty placeholder rows
  * from the admin form) so a series/movie can be saved before players are added.
+ * Dailymotion watch links are upgraded to the working geo-player embed URL so
+ * the stored content plays everywhere without further conversion.
  */
-function cleanServers(list) {
+async function cleanServers(list) {
   if (!Array.isArray(list)) return [];
-  return list
+  const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
     .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+  for (const s of cleaned) {
+    s.embedUrl = await resolvePlayerUrl(s.embedUrl);
+  }
+  return cleaned;
 }
 
 function cleanDownloads(list) {
@@ -73,14 +80,16 @@ export async function POST(request) {
 
     // Strip empty player/download rows so saving never fails just because
     // the form still has empty placeholder server fields.
-    body.streamingServers = cleanServers(body.streamingServers);
+    body.streamingServers = await cleanServers(body.streamingServers);
     body.downloadServers = cleanDownloads(body.downloadServers);
     if (Array.isArray(body.episodes)) {
-      body.episodes = body.episodes.map((ep) => ({
-        ...ep,
-        servers: cleanServers(ep?.servers),
-        downloadServers: cleanDownloads(ep?.downloadServers),
-      }));
+      body.episodes = await Promise.all(
+        body.episodes.map(async (ep) => ({
+          ...ep,
+          servers: await cleanServers(ep?.servers),
+          downloadServers: cleanDownloads(ep?.downloadServers),
+        }))
+      );
     }
 
     const doc = await Series.create(body);
@@ -132,14 +141,16 @@ export async function PUT(request) {
     delete updates.__v;
 
     // Strip empty player/download rows (same as POST)
-    updates.streamingServers = cleanServers(updates.streamingServers);
+    updates.streamingServers = await cleanServers(updates.streamingServers);
     updates.downloadServers = cleanDownloads(updates.downloadServers);
     if (Array.isArray(updates.episodes)) {
-      updates.episodes = updates.episodes.map((ep) => ({
-        ...ep,
-        servers: cleanServers(ep?.servers),
-        downloadServers: cleanDownloads(ep?.downloadServers),
-      }));
+      updates.episodes = await Promise.all(
+        updates.episodes.map(async (ep) => ({
+          ...ep,
+          servers: await cleanServers(ep?.servers),
+          downloadServers: cleanDownloads(ep?.downloadServers),
+        }))
+      );
     }
 
     const doc = await Series.findOneAndUpdate({ slug }, updates, {

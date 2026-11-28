@@ -3,18 +3,24 @@ import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import { resolvePlayerUrl } from "@/lib/player-resolver";
 
 export const runtime = "nodejs";
 
 /**
  * Drop player-server rows that have no usable URL (empty placeholder rows from
  * the admin form) so an episode can be saved before a player link is added.
+ * Dailymotion watch links are upgraded to the working geo-player embed URL.
  */
-function cleanServers(list) {
+async function cleanServers(list) {
   if (!Array.isArray(list)) return [];
-  return list
+  const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
     .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+  for (const s of cleaned) {
+    s.embedUrl = await resolvePlayerUrl(s.embedUrl);
+  }
+  return cleaned;
 }
 
 function cleanDownloads(list) {
@@ -55,7 +61,7 @@ export async function POST(request) {
       subtitle: episode.subtitle || "English",
       quality: episode.quality || "4K",
       synopsis: episode.synopsis || "",
-      servers: cleanServers(episode.servers),
+      servers: await cleanServers(episode.servers),
       downloadServers: cleanDownloads(episode.downloadServers),
       telegramAnnounced: false,
     };

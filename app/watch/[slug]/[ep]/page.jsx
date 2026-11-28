@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
+import { resolveServerList } from "@/lib/player-resolver";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 
@@ -41,6 +42,10 @@ export default async function WatchPage({ params }) {
   }
 
   if (!episode) return notFound();
+
+  // Resolve player links before rendering (Dailymotion -> working geo-player
+  // embed URL; all other hosts are passed through untouched)
+  const playerServers = await resolveServerList(episode.servers);
 
   // Find previous and next episodes
   const sortedEpisodes = [...(series.episodes || [])].sort((a, b) => a.number - b.number);
@@ -107,7 +112,7 @@ export default async function WatchPage({ params }) {
 
       {/* 1. VIDEO PLAYER (Multi-server, interactive controls, share, report) */}
       <VideoPlayer
-        servers={episode.servers}
+        servers={playerServers}
         title={series.title}
         episodeNumber={episode.number}
         slug={series.slug}
