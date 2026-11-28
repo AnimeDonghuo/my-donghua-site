@@ -1,7 +1,72 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { toEmbedUrl, isDirectVideoFile } from "@/lib/embed-url";
+import {
+  toEmbedUrl,
+  isDirectVideoFile,
+  getDailymotionVideoId,
+  isDailymotionGeoPlayerUrl,
+} from "@/lib/embed-url";
+
+/* ------------------------------------------------------------------ */
+/* Client-side Dailymotion upgrade.                                    */
+/*                                                                     */
+/* The working Dailymotion embed URL needs a media hash                */
+/* (https://geo.dailymotion.com/player/<hash>.html?video=<id>).        */
+/* The server tries to resolve it first; if it couldn't (e.g. the      */
+/* server can't reach Dailymotion), we resolve it right here in the    */
+/* user's browser — which can always reach Dailymotion. Results are    */
+/* cached in memory + localStorage so it only happens once per video.  */
+/* ------------------------------------------------------------------ */
+
+const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v1";
+const DM_CLIENT_TTL = 6 * 60 * 60 * 1000; // 6 hours
+const dmMemory = new Map(); // videoId -> url | null
+
+function dmReadCache() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(DM_CLIENT_CACHE_KEY) || "{}");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
+  }
+}
+
+function dmWriteCache(videoId, url) {
+  try {
+    const all = dmReadCache();
+    all[videoId] = { url, at: Date.now() };
+    localStorage.setItem(DM_CLIENT_CACHE_KEY, JSON.stringify(all));
+  } catch {
+    // storage full/blocked: memory cache still works
+  }
+}
+
+async function dmFetchGeoUrl(videoId) {
+  if (dmMemory.has(videoId)) return dmMemory.get(videoId);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(
+      `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,media_hash`,
+      { signal: controller.signal }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.media_hash) {
+        const url = `https://geo.dailymotion.com/player/${data.media_hash}.html?video=${videoId}`;
+        dmMemory.set(videoId, url);
+        return url;
+      }
+    }
+  } catch {
+    // Dailymotion API unreachable from the browser
+  } finally {
+    clearTimeout(timer);
+  }
+  dmMemory.set(videoId, null); // remember the miss for this page load
+  return null;
+}
 
 export default function VideoPlayer({
   servers = [],
@@ -97,9 +162,57 @@ export default function VideoPlayer({
   }
 
   const currentServer = servers?.[activeIndex];
-  // Normalize watch/share links (Dailymotion, YouTube, Vimeo) to their
-  // official embed URLs so the iframe is never refused by the host.
-  const embedSrc = currentServer ? toEmbedUrl(currentServer.embedUrl) : "";
+  const currentSrc = currentServer?.embedUrl || "";
+
+  // Dailymotion links that still need their media hash (the server couldn't
+  // upgrade them) are resolved right here in the browser — the one place
+  // that can always reach Dailymotion.
+  const [dmSrc, setDmSrc] = useState(null);
+  const [dmResolving, setDmResolving] = useState(false);
+  const dmId = currentSrc ? getDailymotionVideoId(currentSrc) : null;
+  const needsDmResolve = Boolean(
+    currentServer &&
+      dmId &&
+      !isDailymotionGeoPlayerUrl(currentSrc) &&
+      !isDirectVideoFile(currentSrc)
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!needsDmResolve || !dmId) {
+      setDmSrc(null);
+      setDmResolving(false);
+      return;
+    }
+
+    const stored = dmReadCache()[dmId];
+    if (stored?.url && Date.now() - stored.at < DM_CLIENT_TTL) {
+      setDmSrc(stored.url);
+      setDmResolving(false);
+      return;
+    }
+
+    setDmResolving(true);
+    setDmSrc(null);
+    (async () => {
+      const url = await dmFetchGeoUrl(dmId);
+      if (cancelled) return;
+      if (url) {
+        dmWriteCache(dmId, url);
+        setDmSrc(url);
+      }
+      setDmResolving(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [needsDmResolve, dmId]);
+
+  // Normalize remaining watch links; YouTube, Vimeo and every other host
+  // pass through exactly as pasted.
+  let embedSrc = currentServer ? toEmbedUrl(currentSrc) : "";
+  if (needsDmResolve && dmSrc) embedSrc = dmSrc;
 
   return (
     <div className="space-y-4">
@@ -113,10 +226,15 @@ export default function VideoPlayer({
       {/* Main Video Screen */}
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl">
         {currentServer ? (
-          isDirectVideoFile(currentServer.embedUrl) ? (
+          needsDmResolve && !dmSrc ? (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black">
+              <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+              <p className="text-xs font-semibold text-zinc-400">Loading Dailymotion player…</p>
+            </div>
+          ) : isDirectVideoFile(currentSrc) ? (
             <video
-              key={currentServer.embedUrl}
-              src={currentServer.embedUrl}
+              key={currentSrc}
+              src={currentSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
               controls
               playsInline
@@ -125,7 +243,7 @@ export default function VideoPlayer({
           ) : (
             <iframe
               ref={iframeRef}
-              key={currentServer.embedUrl}
+              key={embedSrc}
               src={embedSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
               className="h-full w-full"
