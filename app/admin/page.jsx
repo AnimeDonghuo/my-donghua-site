@@ -88,6 +88,7 @@ export default function AdminPage() {
 
   // Dailymotion proxy pool states
   const [dmStatus, setDmStatus] = useState(null); // { direct, proxies, webhook, webhookSecretSet, siteUrl }
+  const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
 
@@ -505,8 +506,16 @@ export default function AdminPage() {
   // Dailymotion proxy pool actions
   async function loadDmStatus() {
     try {
-      const res = await fetch("/api/admin/proxies");
+      const [res, wh] = await Promise.all([
+        fetch("/api/admin/proxies"),
+        fetch("/api/admin/proxies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "webhook_info" }),
+        }),
+      ]);
       if (res.ok) setDmStatus(await res.json());
+      if (wh.ok) setWhInfo(await wh.json());
     } catch (e) {
       // ignore
     }
@@ -2248,24 +2257,77 @@ export default function AdminPage() {
                   </div>
                 )}
 
-                {/* Webhook (bot commands) */}
+                {/* Webhook (bot commands) + diagnostics */}
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       Telegram Bot Proxy Commands
                     </p>
-                    <span
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                        dmStatus?.webhook?.configured
-                          ? "bg-emerald-950 text-emerald-400"
-                          : "bg-amber-950 text-amber-400"
-                      }`}
-                    >
-                      {dmStatus?.webhook?.configured ? "Webhook connected" : "Webhook not connected"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                          whInfo?.url
+                            ? "bg-emerald-950 text-emerald-400"
+                            : "bg-amber-950 text-amber-400"
+                        }`}
+                      >
+                        {whInfo?.url ? "Webhook registered" : "Webhook NOT registered"}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={dmBusy}
+                        onClick={loadDmStatus}
+                        className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+                      >
+                        ⟳
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Live diagnostics: is Telegram actually delivering? */}
+                  <div className="rounded-lg bg-zinc-950/80 border border-zinc-800 p-2.5 space-y-1 text-[11px]">
+                    <p className="text-zinc-400">
+                      Registered on Telegram:{" "}
+                      {whInfo?.url ? (
+                        <span className="text-emerald-400 break-all">{whInfo.url}</span>
+                      ) : (
+                        <span className="text-red-400">none {whInfo?.error ? `— ${whInfo.error}` : ""}</span>
+                      )}
+                    </p>
+                    {whInfo?.url && (
+                      <p className="text-zinc-500">
+                        Pending updates: <span className="text-zinc-300 font-bold">{whInfo.pendingUpdates}</span>
+                        {whInfo.lastError ? (
+                          <span className="text-red-400"> · last error: {whInfo.lastError}</span>
+                        ) : null}
+                      </p>
+                    )}
+                    <p className="text-zinc-400">
+                      Last bot message:{" "}
+                      {dmStatus?.webhookHit?.lastAt ? (
+                        <span className="text-zinc-200">
+                          {Math.max(0, Math.round((Date.now() - dmStatus.webhookHit.lastAt) / 1000))}s ago · chat #
+                          {dmStatus.webhookHit.fromId || "?"} · <span className="text-orange-400">{dmStatus.webhookHit.command}</span> →{" "}
+                          {dmStatus.webhookHit.decision}
+                        </span>
+                      ) : (
+                        <span className="text-amber-400">never received — check that you chat the right bot and the URL above</span>
+                      )}
+                    </p>
+                    <p className="text-zinc-400">
+                      Owner:{" "}
+                      {dmStatus?.ownerEnvSet ? (
+                        <span className="text-emerald-400">TELEGRAM_OWNER_ID env var (locked)</span>
+                      ) : dmStatus?.claimedChatId ? (
+                        <span className="text-amber-400">claimed chat #{dmStatus.claimedChatId} (no env var set)</span>
+                      ) : (
+                        <span className="text-red-400">none — set TELEGRAM_OWNER_ID on the server, or send /admin once</span>
+                      )}
+                    </p>
+                  </div>
+
                   <p className="text-[11px] text-zinc-500 leading-relaxed">
-                    Manage the pool from the bot: <code className="text-orange-400">/admin</code> (once) →{" "}
+                    In your Telegram app, open a chat with the bot and send{" "}
                     <code className="text-orange-400">/proxychk http://host:port</code> or{" "}
                     <strong>send a text file</strong> (one proxy per line — all are checked, only the ones that
                     reach Dailymotion are saved). Also: <code className="text-orange-400">/proxy list</code>,{" "}
@@ -2278,7 +2340,7 @@ export default function AdminPage() {
                     onClick={() => handleDmAction("connect_webhook")}
                     className="w-full rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
                   >
-                    {dmStatus?.webhook?.configured ? "Re-connect Webhook" : "Connect Webhook to Bot"}
+                    {whInfo?.url ? "Re-connect Webhook" : "Connect Webhook to Bot"}
                   </button>
                 </div>
               </div>

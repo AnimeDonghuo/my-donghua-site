@@ -13,6 +13,7 @@ import {
   checkDirect,
   setDirectStatus,
   setWebhookStatus,
+  readWebhookHit,
 } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
@@ -39,6 +40,9 @@ export async function GET(request) {
       proxies: pool.proxies,
       webhook: pool.webhook,
       webhookSecretSet: Boolean(tg.webhookSecret),
+      webhookHit: await readWebhookHit(),
+      ownerEnvSet: Boolean(process.env.TELEGRAM_OWNER_ID),
+      claimedChatId: tg.proxyAdminChatId || "",
       siteUrl: await getSiteUrl(),
     });
   } catch (e) {
@@ -106,6 +110,27 @@ export async function POST(request) {
     if (action === "clear") {
       const { pool } = await clearProxies();
       return NextResponse.json({ ok: true, proxies: pool.proxies });
+    }
+
+    // Ask Telegram what webhook is actually registered (diagnostics)
+    if (action === "webhook_info") {
+      const config = await getTelegramConfig();
+      if (!config.token) {
+        return NextResponse.json({ ok: false, error: "No bot token saved yet." });
+      }
+      const res = await fetch(`https://api.telegram.org/bot${config.token}/getWebhookInfo`);
+      const data = await res.json();
+      if (!data.ok) {
+        return NextResponse.json({ ok: false, error: data.description || "getWebhookInfo failed" });
+      }
+      return NextResponse.json({
+        ok: true,
+        url: data.result?.url || "",
+        pendingUpdates: data.result?.pending_update_count ?? 0,
+        lastError: data.result?.last_error_message || "",
+        lastUpdateTime: data.result?.last_update_time || 0,
+        hasDropPending: data.result?.drop_pending_updates ?? false,
+      });
     }
 
     // Connect the Telegram webhook so bot commands (/proxy ...) work

@@ -32,6 +32,33 @@ async function writeTgSettings(value) {
   }
 }
 
+/**
+ * Fire-and-forget log of every incoming webhook update, shown in the admin
+ * status bar ("last bot message") so a silent bot is easy to diagnose.
+ */
+async function recordWebhookHit(info) {
+  try {
+    const doc = await Setting.findOne({ key: "dm_webhook_status" }).lean();
+    const cur = doc?.value || {};
+    await Setting.findOneAndUpdate(
+      { key: "dm_webhook_status" },
+      { value: { ...cur, ...info, lastAt: Date.now() } },
+      { upsert: true }
+    );
+  } catch {
+    // status logging must never break the webhook
+  }
+}
+
+async function readWebhookHit() {
+  try {
+    const doc = await Setting.findOne({ key: "dm_webhook_status" }).lean();
+    return doc?.value || null;
+  } catch {
+    return null;
+  }
+}
+
 function fmtProxyLine(p, i) {
   const status = p.status === "online" ? "🟢 online" : "🔴 offline";
   const ago = p.lastChecked ? `${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago` : "never";
@@ -146,6 +173,7 @@ export async function POST(request) {
     const expectedSecret = tg.webhookSecret || process.env.TELEGRAM_WEBHOOK_SECRET || "";
     const secret = new URL(request.url).searchParams.get("secret_token") || "";
     if (!expectedSecret || secret !== expectedSecret) {
+      recordWebhookHit({ decision: "rejected: bad/missing secret" });
       return NextResponse.json({ ok: false }, { status: 403 });
     }
 
@@ -155,7 +183,15 @@ export async function POST(request) {
     const chatId = msg?.chat?.id;
     const fromId = msg?.from?.id;
     const token = tg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
-    const isAdminChat = String(fromId) === String(tg.proxyAdminChatId || "");
+
+    // Owner = TELEGRAM_OWNER_ID env var (primary) or the /admin claim (fallback)
+    const envOwner = String(process.env.TELEGRAM_OWNER_ID || "").trim();
+    const ownerIds = [envOwner, String(tg.proxyAdminChatId || "")].filter(Boolean);
+    const isAdminChat = ownerIds.includes(String(fromId));
+    const commandWord = text ? text.split(/\s+/)[0].toLowerCase() : msg?.document ? "[file]" : "";
+    console.log(
+      `[telegram-webhook] update from chat=${chatId} user=${fromId} owner=${isAdminChat ? "yes" : "no"} cmd=${commandWord}`
+    );
 
     const reply = async (textOut) => {
       if (!token || !chatId) return;
@@ -170,7 +206,9 @@ export async function POST(request) {
       }
     };
 
-    const unknownSender = "⛔ Unknown sender. The admin chat can use /admin reset to re-claim the bot.";
+    const unknownSender = envOwner
+      ? "⛔ Not the owner. Only the chat whose id is set in TELEGRAM_OWNER_ID may control this bot."
+      : "⛔ Not the owner. Send /admin first (or set TELEGRAM_OWNER_ID on the server).";
 
     // --- Proxy file upload: text document, one proxy per line ---
     if (msg?.document) {
@@ -227,15 +265,26 @@ export async function POST(request) {
     const arg = restParts.join(" ").trim();
     const command = cmd.toLowerCase();
 
-    // --- claim / release admin chat (no proxy state needed) ---
+    // --- claim / release admin chat (only active when no env owner is set) ---
     if (command === "/admin") {
+      if (envOwner) {
+        recordWebhookHit({ fromId, command: "/admin", decision: "owner locked via TELEGRAM_OWNER_ID" });
+        return reply(
+          `🔒 Owner is set via the server environment (TELEGRAM_OWNER_ID), so /admin claim is disabled.` +
+            (isAdminChat ? `\n\n✅ You are the owner — use /proxychk or send your proxy file.` : "")
+        );
+      }
       if (arg === "reset" && isAdminChat) {
         await writeTgSettings({ ...tg, proxyAdminChatId: "" });
+        recordWebhookHit({ fromId, command: "/admin reset", decision: "claim released" });
         return reply("🔓 Admin claim released. The next /admin will re-claim the bot.");
       }
       if (!tg.proxyAdminChatId) {
         await writeTgSettings({ ...tg, proxyAdminChatId: String(fromId) });
-        return reply(`🔐 Bot claimed by chat #${fromId}.\n\nNow use /proxy add http://host:port (see /help).`);
+        recordWebhookHit({ fromId, command: "/admin", decision: "claimed" });
+        return reply(
+          `🔐 Bot claimed by chat #${fromId}.\n\nTip: set TELEGRAM_OWNER_ID on the server instead, so ownership survives redeploys.\n\nNow use /proxychk or send your proxy file (see /help).`
+        );
       }
       if (isAdminChat) return reply(`🔐 You are already the admin (chat #${fromId}).`);
       return reply(`⛔ Bot already claimed by chat #${tg.proxyAdminChatId}. The owner can free it with /admin reset.`);
@@ -259,10 +308,12 @@ export async function POST(request) {
       );
     }
 
-    // Everything below requires a claimed admin chat
+    // Everything below requires the owner
     if (!isAdminChat) {
+      recordWebhookHit({ fromId, command, decision: "rejected: not owner" });
       return reply(unknownSender);
     }
+    recordWebhookHit({ fromId, command, decision: "processed" });
 
     const [sub] = restParts;
     const subCmd = sub ? sub.toLowerCase() : "";
