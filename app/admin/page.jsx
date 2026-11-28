@@ -1,0 +1,23 @@
+"use client";
+import {useEffect,useState} from "react";
+const blank={slug:"",title:"",altTitle:"",cover:"",banner:"",status:"Ongoing",type:"3D Original",releaseYear:new Date().getFullYear(),studio:"",genres:[],rating:"",featured:false,synopsis:"",episodes:[]};
+export default function AdminPage(){
+ const [password,setPassword]=useState(""); const [logged,setLogged]=useState(false);
+ const [rows,setRows]=useState([]); const [draft,setDraft]=useState(JSON.stringify(blank,null,2));
+ const [message,setMessage]=useState(""); const [busy,setBusy]=useState(false);
+ async function load(){const r=await fetch("/api/admin/series"); if(r.ok)setRows(await r.json()); else if(r.status===401)setLogged(false);}
+ useEffect(()=>{if(logged)load()},[logged]);
+ async function login(e){e.preventDefault();setBusy(true);setMessage("");const r=await fetch("/api/admin/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});const d=await r.json();setBusy(false);if(r.ok){setLogged(true);setPassword("");}else setMessage(d.error||"Login failed");}
+ async function save(method){setBusy(true);setMessage("");try{const obj=JSON.parse(draft);const r=await fetch("/api/admin/series",{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(obj)});const d=await r.json();if(!r.ok)throw Error(d.error);setMessage(method==="POST"?"Series created":"Series updated");await load();}catch(e){setMessage(e.message)}finally{setBusy(false)}}
+ async function del(slug){if(!confirm(`Delete ${slug}?`))return;const r=await fetch("/api/admin/series",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({slug})});const d=await r.json();setMessage(d.error||"Deleted");await load();}
+ async function seed(){const r=await fetch("/api/admin/seed",{method:"POST"});const d=await r.json();setMessage(d.message||d.error);await load();}
+ async function logout(){await fetch("/api/admin/logout",{method:"POST"});setLogged(false);setRows([]);}
+ const input="w-full rounded border border-zinc-700 bg-zinc-900 p-3 text-sm text-white";
+ return <main className="mx-auto max-w-6xl space-y-6 p-4 text-white">
+ <header className="flex items-center justify-between"><div><h1 className="text-2xl font-bold text-amber-400">Donghua Admin</h1><p className="text-sm text-zinc-400">Manage series and episodes</p></div>{logged&&<button onClick={logout} className="rounded bg-zinc-800 px-4 py-2">Logout</button>}</header>
+ {!logged?<form onSubmit={login} className="mx-auto mt-16 max-w-md space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6"><h2 className="text-lg font-bold">Admin Login</h2><input className={input} type="password" placeholder="Admin password" value={password} onChange={e=>setPassword(e.target.value)} required/><button disabled={busy} className="w-full rounded bg-amber-500 p-3 font-bold text-black">{busy?"Please wait":"Login"}</button></form>:
+ <div className="grid gap-6 lg:grid-cols-2"><section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4"><div className="flex items-center justify-between"><h2 className="font-bold">Series ({rows.length})</h2><button onClick={seed} className="rounded bg-zinc-700 px-3 py-2 text-xs">Import original sample data</button></div>{rows.map(s=><div key={s.slug} className="flex items-center justify-between gap-2 border-b border-zinc-800 py-3"><div className="min-w-0"><p className="truncate font-semibold">{s.title}</p><p className="text-xs text-zinc-400">{s.slug} · {s.episodes?.length||0} episodes</p></div><div className="flex gap-2"><button onClick={()=>setDraft(JSON.stringify({...s,_id:undefined,__v:undefined},null,2))} className="rounded bg-zinc-700 px-3 py-2 text-xs">Edit</button><button onClick={()=>del(s.slug)} className="rounded bg-red-900 px-3 py-2 text-xs">Delete</button></div></div>)}</section>
+ <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4"><h2 className="font-bold">Create / Edit Series</h2><p className="text-xs text-zinc-400">Edit the JSON. Episodes and multiple video servers are managed inside the episodes array.</p><textarea spellCheck="false" className={`${input} min-h-[430px] font-mono text-xs`} value={draft} onChange={e=>setDraft(e.target.value)}/><div className="flex flex-wrap gap-2"><button disabled={busy} onClick={()=>save("POST")} className="rounded bg-amber-500 px-4 py-2 font-bold text-black">Create new</button><button disabled={busy} onClick={()=>save("PUT")} className="rounded bg-emerald-700 px-4 py-2 font-bold">Save edit</button><button onClick={()=>setDraft(JSON.stringify(blank,null,2))} className="rounded bg-zinc-700 px-4 py-2">Clear</button></div></section></div>}
+ {message&&<p className="rounded bg-zinc-800 p-3 text-sm">{message}</p>}
+ </main>
+}

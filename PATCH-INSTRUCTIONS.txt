@@ -1,0 +1,11 @@
+MongoDB Admin Integration Patch
+
+1. Extract this ZIP into the ROOT of your existing my-donghua-site repository, allowing files to merge/overwrite.
+2. In Termux run: npm install mongoose jose
+3. Ensure .env and .env.local are not committed. Set MONGODB_URI, JWT_SECRET (32+ chars), ADMIN_PASSWORD in Koyeb environment variables.
+4. Run npm run build locally if possible, then commit and push.
+5. Deploy latest commit on Koyeb.
+6. Visit /admin and log in with ADMIN_PASSWORD.
+7. Click 'Import original sample data' once to import the two existing sample series. It only imports if MongoDB is empty.
+
+Note: The admin editor uses JSON for complete series documents. Episode records are nested under episodes and video servers under each episode's servers array.

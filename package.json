@@ -8,6 +8,8 @@
     "start": "next start -p ${PORT:-3000}"
   },
   "dependencies": {
+    "jose": "^6.2.18",
+    "mongoose": "^9.13.1",
     "next": "^15.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
