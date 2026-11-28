@@ -1,0 +1,149 @@
+import { NextResponse } from "next/server";
+import crypto from "crypto";
+import { isAdmin } from "@/lib/auth";
+import { connectDB } from "@/lib/db";
+import Setting from "@/models/Setting";
+import { getTelegramConfig, getSiteUrl } from "@/lib/telegram";
+import {
+  loadDmPool,
+  addAndCheckProxy,
+  checkAllProxies,
+  removeProxy,
+  clearProxies,
+  checkDirect,
+  setDirectStatus,
+  setWebhookStatus,
+} from "@/lib/dm-proxy";
+
+export const runtime = "nodejs";
+
+async function readTgSettings() {
+  const doc = await Setting.findOne({ key: "telegram_settings" }).lean();
+  return doc?.value || {};
+}
+
+async function writeTgSettings(value) {
+  await Setting.findOneAndUpdate({ key: "telegram_settings" }, { value }, { upsert: true });
+}
+
+export async function GET(request) {
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const pool = await loadDmPool();
+    const tg = await readTgSettings();
+    return NextResponse.json({
+      direct: pool.direct,
+      proxies: pool.proxies,
+      webhook: pool.webhook,
+      webhookSecretSet: Boolean(tg.webhookSecret),
+      siteUrl: await getSiteUrl(),
+    });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+export async function POST(request) {
+  if (!(await isAdmin(request))) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    await connectDB();
+    const body = await request.json();
+    const { action } = body;
+
+    // Add a proxy — auto-saves ONLY if it can reach Dailymotion right now
+    if (action === "add") {
+      const result = await addAndCheckProxy(body.url);
+      if (!result.saved) {
+        return NextResponse.json({
+          ok: false,
+          error: result.error || `Proxy rejected: cannot reach Dailymotion (${result.result?.error || "unknown"})`,
+          result,
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        message: `Proxy saved — reaches Dailymotion in ${result.result.latencyMs}ms.`,
+        entry: result.entry,
+      });
+    }
+
+    // Re-check every saved proxy now
+    if (action === "check_all") {
+      const { pool, online, total } = await checkAllProxies();
+      return NextResponse.json({
+        ok: true,
+        message: `Checked ${total} proxy${total === 1 ? "" : "es"}: ${online} online, ${total - online} offline.`,
+        proxies: pool.proxies,
+      });
+    }
+
+    // Test direct (no proxy) reachability to Dailymotion
+    if (action === "check_direct") {
+      const r = await checkDirect();
+      const pool = await setDirectStatus({
+        ok: r.reachable,
+        latencyMs: r.latencyMs,
+        error: r.error,
+        status: r.status,
+      });
+      return NextResponse.json({
+        ok: r.reachable,
+        message: r.reachable ? `Direct access works (${r.latencyMs}ms).` : `Direct access FAILED: ${r.error}`,
+        direct: pool.direct,
+      });
+    }
+
+    if (action === "remove") {
+      const { pool } = await removeProxy(body.url);
+      return NextResponse.json({ ok: true, proxies: pool.proxies });
+    }
+
+    if (action === "clear") {
+      const { pool } = await clearProxies();
+      return NextResponse.json({ ok: true, proxies: pool.proxies });
+    }
+
+    // Connect the Telegram webhook so bot commands (/proxy ...) work
+    if (action === "connect_webhook") {
+      const config = await getTelegramConfig();
+      if (!config.token) {
+        return NextResponse.json({ ok: false, error: "Set the Telegram bot token first." });
+      }
+      const tg = await readTgSettings();
+      const secret = tg.webhookSecret || crypto.randomBytes(18).toString("hex");
+      if (!tg.webhookSecret) {
+        await writeTgSettings({ ...tg, webhookSecret: secret });
+      }
+      const siteUrl = await getSiteUrl();
+      const webhookUrl = `${siteUrl}/api/telegram/webhook`;
+      const res = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          secret_token: secret,
+          allowed_updates: ["message"],
+        }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        return NextResponse.json({ ok: false, error: data.description || "setWebhook failed" });
+      }
+      setWebhookStatus({ configured: true, url: webhookUrl, lastSet: Date.now() });
+      return NextResponse.json({
+        ok: true,
+        message: `Webhook connected at ${webhookUrl}. Now send /admin to the bot once, then /proxy add http://host:port`,
+        webhookUrl,
+      });
+    }
+
+    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+  } catch (e) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}

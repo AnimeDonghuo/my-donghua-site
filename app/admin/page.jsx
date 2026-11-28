@@ -86,6 +86,11 @@ export default function AdminPage() {
   const [tgApkUrl, setTgApkUrl] = useState("");
   const [tgCommandInput, setTgCommandInput] = useState("");
 
+  // Dailymotion proxy pool states
+  const [dmStatus, setDmStatus] = useState(null); // { direct, proxies, webhook, webhookSecretSet, siteUrl }
+  const [proxyInput, setProxyInput] = useState("");
+  const [dmBusy, setDmBusy] = useState(false);
+
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
     siteName: "Anime Donghuo",
@@ -108,11 +113,12 @@ export default function AdminPage() {
   // Load all initial admin data
   async function loadData() {
     try {
-      const [rStats, rSeries, rTg, rSite] = await Promise.all([
+      const [rStats, rSeries, rTg, rSite, rDm] = await Promise.all([
         fetch("/api/admin/stats"),
         fetch("/api/admin/series"),
         fetch("/api/admin/telegram"),
         fetch("/api/admin/settings"),
+        fetch("/api/admin/proxies"),
       ]);
 
       if (rSeries.status === 401) {
@@ -141,6 +147,7 @@ export default function AdminPage() {
       if (rSite.ok) {
         setSiteSettings(await rSite.json());
       }
+      if (rDm.ok) setDmStatus(await rDm.json());
     } catch (e) {
       console.error("Data load error:", e);
     }
@@ -492,6 +499,35 @@ export default function AdminPage() {
     } catch (e) {
       setBusy(false);
       notify(e.message, "error");
+    }
+  }
+
+  // Dailymotion proxy pool actions
+  async function loadDmStatus() {
+    try {
+      const res = await fetch("/api/admin/proxies");
+      if (res.ok) setDmStatus(await res.json());
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  async function handleDmAction(action, extra = {}) {
+    setDmBusy(true);
+    try {
+      const res = await fetch("/api/admin/proxies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...extra }),
+      });
+      const data = await res.json();
+      if (res.ok) notify(data.message || "Done", "success");
+      else notify(data.error || "Action failed", "error");
+      await loadDmStatus();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setDmBusy(false);
     }
   }
 
@@ -2077,6 +2113,171 @@ export default function AdminPage() {
                   {(!tgConfig?.recentLogs || tgConfig.recentLogs.length === 0) && (
                     <p className="text-center text-zinc-500 py-4">No recent announcement logs recorded.</p>
                   )}
+                </div>
+              </div>
+
+              {/* Dailymotion Proxy Status Bar */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                    📡 Dailymotion Proxy Status
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => handleDmAction("check_all")}
+                    disabled={dmBusy}
+                    className="rounded bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                  >
+                    {dmBusy ? "Working…" : "Re-check All"}
+                  </button>
+                </div>
+
+                {/* Status bar: direct + each proxy */}
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  {(() => {
+                    const d = dmStatus?.direct;
+                    const directOk = d && d.ok === true;
+                    const directNever = !d || d.ok === null || d.ok === undefined;
+                    return (
+                      <span
+                        className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                          directNever
+                            ? "bg-zinc-800 text-zinc-400"
+                            : directOk
+                            ? "bg-emerald-950 text-emerald-400"
+                            : "bg-red-950 text-red-400"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            directNever ? "bg-zinc-500" : directOk ? "bg-emerald-400" : "bg-red-400"
+                          }`}
+                        />
+                        Direct {directOk ? `· ${d.latencyMs || 0}ms` : directNever ? "· not tested" : "· blocked"}
+                      </span>
+                    );
+                  })()}
+
+                  {(dmStatus?.proxies || []).map((p) => (
+                    <span
+                      key={p.url}
+                      title={`${p.url}${p.lastError ? ` — ${p.lastError}` : ""}`}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                        p.status === "online" ? "bg-emerald-950 text-emerald-400" : "bg-red-950 text-red-400"
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          p.status === "online" ? "bg-emerald-400" : "bg-red-400"
+                        }`}
+                      />
+                      {new URL(p.url).host} {p.status === "online" ? `· ${p.latencyMs || 0}ms` : "· offline"}
+                    </span>
+                  ))}
+
+                  {(!dmStatus?.proxies || dmStatus.proxies.length === 0) && (
+                    <span className="text-[11px] font-semibold text-zinc-500">
+                      No proxies saved yet — add one below or via the bot
+                    </span>
+                  )}
+                </div>
+
+                {/* Direct test + add proxy */}
+                <div className="space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="http://host:port (or http://user:pass@host:port)"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                      value={proxyInput}
+                      onChange={(e) => setProxyInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      disabled={dmBusy || !proxyInput.trim()}
+                      onClick={() => {
+                        handleDmAction("add", { url: proxyInput.trim() });
+                        setProxyInput("");
+                      }}
+                      className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      Add &amp; Check
+                    </button>
+                    <button
+                      type="button"
+                      disabled={dmBusy}
+                      onClick={() => handleDmAction("check_direct")}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                    >
+                      Test Direct
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    A proxy is saved ONLY if it can reach Dailymotion right now. Proxies feed the player
+                    resolver automatically — no extra setup on content.
+                  </p>
+                </div>
+
+                {/* Proxy list */}
+                {(dmStatus?.proxies || []).length > 0 && (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                    {(dmStatus?.proxies || []).map((p) => (
+                      <div
+                        key={p.url}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-white">{p.url}</p>
+                          <p className="text-[11px] text-zinc-500">
+                            {p.status === "online"
+                              ? `Online · ${p.latencyMs || 0}ms`
+                              : `Offline${p.lastError ? ` · ${p.lastError}` : ""}`}
+                            {p.lastChecked ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={dmBusy}
+                          onClick={() => handleDmAction("remove", { url: p.url })}
+                          className="shrink-0 rounded bg-red-950/70 px-2.5 py-1 text-[11px] font-bold text-red-400 hover:bg-red-900/60 disabled:opacity-50"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Webhook (bot commands) */}
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      Telegram Bot Proxy Commands
+                    </p>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        dmStatus?.webhook?.configured
+                          ? "bg-emerald-950 text-emerald-400"
+                          : "bg-amber-950 text-amber-400"
+                      }`}
+                    >
+                      {dmStatus?.webhook?.configured ? "Webhook connected" : "Webhook not connected"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">
+                    Manage the pool from the bot: <code className="text-orange-400">/admin</code> (once) →{" "}
+                    <code className="text-orange-400">/proxy add http://host:port</code>,{" "}
+                    <code className="text-orange-400">/proxy list</code>, <code className="text-orange-400">/proxy check</code>,{" "}
+                    <code className="text-orange-400">/proxy remove 1</code>, <code className="text-orange-400">/status</code>
+                  </p>
+                  <button
+                    type="button"
+                    disabled={dmBusy}
+                    onClick={() => handleDmAction("connect_webhook")}
+                    className="w-full rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
+                  >
+                    {dmStatus?.webhook?.configured ? "Re-connect Webhook" : "Connect Webhook to Bot"}
+                  </button>
                 </div>
               </div>
             </div>
