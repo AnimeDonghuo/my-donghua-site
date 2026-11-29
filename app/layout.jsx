@@ -38,6 +38,9 @@ export default function RootLayout({ children }) {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <link rel="preconnect" href="https://geo.dailymotion.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://geo.dailymotion.com" />
+        <link rel="dns-prefetch" href="https://api.dailymotion.com" />
       </head>
       <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-orange-600 selection:text-white flex flex-col justify-between">
         <Navbar />

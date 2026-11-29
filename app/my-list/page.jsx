@@ -6,6 +6,7 @@ import Link from "next/link";
 export default function MyListPage() {
   const [list, setList] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   useEffect(() => {
     try {
@@ -28,9 +29,13 @@ export default function MyListPage() {
   }
 
   function clearAll() {
-    if (!confirm("Clear your entire watchlist?")) return;
     setList([]);
-    localStorage.removeItem("anime_donghuo_mylist");
+    setConfirmClear(false);
+    try {
+      localStorage.removeItem("anime_donghuo_mylist");
+    } catch {
+      // ignore
+    }
   }
 
   if (!loaded) return null;
@@ -48,12 +53,29 @@ export default function MyListPage() {
         </div>
 
         {list.length > 0 && (
-          <button
-            onClick={clearAll}
-            className="rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-900/50 transition"
-          >
-            Clear All
-          </button>
+          confirmClear ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={clearAll}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-500 transition"
+              >
+                Confirm Clear
+              </button>
+              <button
+                onClick={() => setConfirmClear(false)}
+                className="rounded-lg bg-zinc-800 px-2.5 py-1.5 text-xs font-bold text-zinc-300 hover:bg-zinc-700 transition"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setConfirmClear(true)}
+              className="rounded-lg border border-red-900/50 bg-red-950/30 px-3 py-1.5 text-xs font-bold text-red-400 hover:bg-red-900/50 transition"
+            >
+              Clear All
+            </button>
+          )
         )}
       </div>
 

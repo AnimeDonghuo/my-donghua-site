@@ -1,14 +1,10 @@
-const CACHE_NAME = "anime-donghuo-v1";
+const CACHE_NAME = "anime-donghuo-v2";
 const STATIC_ASSETS = [
-  "/",
   "/manifest.json",
   "/icon.svg",
-  "/movies",
-  "/my-list",
-  "/download",
 ];
 
-// Install event: Pre-cache core shell
+// Install event: Pre-cache static assets only
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
@@ -20,7 +16,7 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
-// Activate event: Clean old caches
+// Activate event: Clean old caches (including v1 stale page cache)
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
@@ -36,38 +32,55 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Fetch event: Network-first with cache fallback
+// Fetch event:
+// - Never intercept cross-origin requests (video embeds, posters, CDNs) or API/Next RSC calls!
+// - Cache immutable `/_next/static/*` assets cache-first for fast mobile loads.
+// - Use network-first (without overhead on dynamic RSC streams) for HTML navigation.
 self.addEventListener("fetch", (event) => {
-  // Only handle GET requests
   if (event.request.method !== "GET") return;
 
   const url = new URL(event.request.url);
 
-  // Skip caching for admin routes or publish API
-  if (url.pathname.startsWith("/api/admin") || url.pathname.startsWith("/api/publish") || url.pathname.startsWith("/admin")) {
+  // Only handle same-origin requests
+  if (url.origin !== self.location.origin) return;
+
+  // Never intercept API routes, admin routes, or Next.js RSC flight requests (`?_rsc=...`)
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/admin") ||
+    url.searchParams.has("_rsc") ||
+    event.request.headers.get("RSC") === "1"
+  ) {
     return;
   }
 
-  event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
-        // Cache successful responses for pages and assets
-        if (networkResponse && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      })
-      .catch(() => {
-        // Fallback to cache when offline
-        return caches.match(event.request).then((cachedResponse) => {
-          if (cachedResponse) return cachedResponse;
-          if (event.request.mode === "navigate") {
-            return caches.match("/");
+  // Cache-first for hashed Next.js static chunks & icons
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname === "/icon.svg" ||
+    url.pathname === "/manifest.json"
+  ) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }
+          return networkResponse;
         });
       })
-  );
+    );
+    return;
+  }
+
+  // Network-first with offline fallback for page navigations only
+  if (event.request.mode === "navigate") {
+    event.respondWith(
+      fetch(event.request).catch(() =>
+        caches.match(event.request).then((cached) => cached || caches.match("/"))
+      )
+    );
+  }
 });

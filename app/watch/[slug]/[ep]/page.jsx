@@ -21,7 +21,11 @@ export async function generateMetadata({ params }) {
 export default async function WatchPage({ params }) {
   const { slug, ep } = await params;
   const epNumber = Number(ep);
-  const series = await getSeriesBySlug(slug);
+  // Fetch target series + cached browse catalog in parallel (saves a full DB roundtrip)
+  const [series, allCatalog] = await Promise.all([
+    getSeriesBySlug(slug),
+    getSeriesCatalog(),
+  ]);
   if (!series) return notFound();
 
   const isMovie = series.contentType === "movie" || series.type === "Movie";
@@ -58,9 +62,11 @@ export default async function WatchPage({ params }) {
 
   if (!episode) return notFound();
 
-  // Resolve player links before rendering (Dailymotion -> working geo-player
-  // embed URL; all other hosts are passed through untouched)
-  const playerServers = await resolveServerList(episode.servers);
+  // Resolve player links cleanly without blocking SSR for 2.5s:
+  // - Cached/DB-persisted Studio playerIds resolve in <5ms.
+  // - Uncached Dailymotion links wait at most 400ms on the server (continuing in
+  //   the background) while VideoPlayer upgrades & persists `<pid>` client-side!
+  const playerServers = await resolveServerList(episode.servers, { deadlineMs: 400 });
 
   // Find previous and next episodes
   const sortedEpisodes = [...(series.episodes || [])].sort((a, b) => a.number - b.number);
@@ -69,7 +75,6 @@ export default async function WatchPage({ params }) {
   const nextEp = currentIndex >= 0 && currentIndex < sortedEpisodes.length - 1 ? sortedEpisodes[currentIndex + 1] : null;
 
   // Related recommendations
-  const allCatalog = await getSeriesCatalog();
   const related = allCatalog.filter((s) => s.slug !== series.slug).slice(0, 6);
 
   // Download servers: fallback to series level if episode level empty

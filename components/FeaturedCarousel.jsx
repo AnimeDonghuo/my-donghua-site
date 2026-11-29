@@ -65,9 +65,16 @@ export default function FeaturedCarousel({ items = [] }) {
     setPaused(false);
   }
 
+  // Exact percentage math guarantees every slide is strictly 1/count of the
+  // track (= 100% of the viewport container), so long titles can never blow out
+  // a slide or push later slides off alignment on mobile.
+  const trackWidthPct = count * 100;
+  const slideWidthPct = 100 / count;
+  const translatePct = index * slideWidthPct;
+
   return (
     <section
-      className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl select-none"
+      className="relative w-full max-w-full overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl select-none"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onTouchStart={handleTouchStart}
@@ -77,26 +84,34 @@ export default function FeaturedCarousel({ items = [] }) {
       {/* Horizontal Sliding Track */}
       <div
         className="flex transition-transform duration-700 ease-out will-change-transform"
-        style={{ transform: `translateX(-${index * 100}%)` }}
+        style={{
+          width: `${trackWidthPct}%`,
+          transform: `translate3d(-${translatePct}%, 0, 0)`,
+        }}
       >
         {slides.map((item) => {
           const isMovie = item.contentType === "movie" || item.type === "Movie";
+          const hasLatestEpNum =
+            !isMovie &&
+            item.latestEpisodeNumber !== undefined &&
+            item.latestEpisodeNumber !== null;
           const episodes = Array.isArray(item.episodes) ? item.episodes : [];
-          const latestEp =
-            !isMovie && episodes.length > 0
-              ? episodes[episodes.length - 1]
-              : null;
+          const latestEpNum = hasLatestEpNum
+            ? item.latestEpisodeNumber
+            : !isMovie && episodes.length > 0
+            ? episodes[episodes.length - 1]?.number
+            : null;
 
           const primaryHref = isMovie
             ? `/watch/${item.slug}/1`
-            : latestEp
-            ? `/watch/${item.slug}/${latestEp.number}`
+            : latestEpNum !== null && latestEpNum !== undefined
+            ? `/watch/${item.slug}/${latestEpNum}`
             : `/series/${item.slug}`;
 
           const primaryLabel = isMovie
             ? "Watch Movie"
-            : latestEp
-            ? `Watch Ep ${latestEp.number}`
+            : latestEpNum !== null && latestEpNum !== undefined
+            ? `Watch Ep ${latestEpNum}`
             : "Watch Now";
 
           const detailsLabel = isMovie
@@ -106,22 +121,28 @@ export default function FeaturedCarousel({ items = [] }) {
           return (
             <div
               key={item.slug}
-              className="relative min-w-full shrink-0 min-h-[380px] sm:min-h-[420px] md:min-h-[450px] flex flex-col justify-end"
+              style={{
+                width: `${slideWidthPct}%`,
+                minWidth: `${slideWidthPct}%`,
+                maxWidth: `${slideWidthPct}%`,
+                flex: `0 0 ${slideWidthPct}%`,
+              }}
+              className="relative min-w-0 overflow-hidden min-h-[380px] sm:min-h-[420px] md:min-h-[450px] flex flex-col justify-end"
             >
               {/* Background Poster / Banner */}
               <img
                 src={item.banner || item.cover || "https://placehold.co/1200x600/111111/ea580c?text=Anime+Donghuo"}
                 alt={item.title}
-                className="absolute inset-0 h-full w-full object-cover object-center opacity-45 brightness-75"
+                className="absolute inset-0 h-full w-full object-cover object-center opacity-45 brightness-75 pointer-events-none"
               />
 
               {/* Dark & Orange Atmospheric Gradients */}
-              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/75 to-zinc-950/20" />
-              <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/50 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/75 to-zinc-950/20 pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/50 to-transparent pointer-events-none" />
 
-              {/* Foreground Content (never flex-shrunk vertically so line-clamp never clips mid-character) */}
-              <div className="relative z-10 flex flex-col justify-end p-6 pb-12 sm:p-10 sm:pb-14 max-w-3xl">
-                <div className="shrink-0 flex flex-wrap items-center gap-2 mb-2.5">
+              {/* Foreground Content — strict w-full min-w-0 max-w-3xl overflow-hidden */}
+              <div className="relative z-10 w-full min-w-0 max-w-3xl overflow-hidden flex flex-col justify-end p-5 pb-12 sm:p-10 sm:pb-14">
+                <div className="shrink-0 flex flex-wrap items-center gap-2 mb-2.5 pr-12 sm:pr-0">
                   <span className="rounded-md bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-white shadow-md shadow-orange-600/30">
                     🔥 Featured Donghua
                   </span>
@@ -142,27 +163,27 @@ export default function FeaturedCarousel({ items = [] }) {
                   </span>
                 </div>
 
-                <h2 className="shrink-0 text-2xl font-black leading-snug tracking-tight text-white sm:text-4xl md:text-5xl line-clamp-2">
+                <h2 className="shrink-0 w-full max-w-full break-words text-xl font-black leading-snug tracking-tight text-white sm:text-4xl md:text-5xl line-clamp-2">
                   {item.title}
                 </h2>
 
                 {item.altTitle && (
-                  <p className="shrink-0 mt-1 text-xs font-semibold text-orange-400 truncate">
+                  <p className="shrink-0 mt-1 w-full max-w-full text-xs font-semibold text-orange-400 truncate">
                     {item.altTitle}
                   </p>
                 )}
 
                 {item.synopsis && (
-                  <p className="shrink-0 mt-2.5 line-clamp-2 text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                  <p className="shrink-0 mt-2 w-full max-w-full break-words line-clamp-2 text-xs sm:text-sm text-zinc-300 leading-relaxed">
                     {item.synopsis}
                   </p>
                 )}
 
                 {/* Action Buttons */}
-                <div className="shrink-0 mt-5 flex flex-wrap items-center gap-3">
+                <div className="shrink-0 mt-4 sm:mt-5 flex flex-wrap items-center gap-2.5 sm:gap-3">
                   <Link
                     href={primaryHref}
-                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-6 py-3 text-xs sm:text-sm font-extrabold text-white shadow-xl shadow-orange-600/30 transition hover:from-orange-500 hover:to-red-500 hover:scale-105"
+                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-5 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-extrabold text-white shadow-xl shadow-orange-600/30 transition hover:from-orange-500 hover:to-red-500 hover:scale-105"
                   >
                     <span>▶</span>
                     <span>{primaryLabel}</span>
@@ -170,7 +191,7 @@ export default function FeaturedCarousel({ items = [] }) {
 
                   <Link
                     href={`/series/${item.slug}`}
-                    className="rounded-xl border border-zinc-700 bg-zinc-900/90 backdrop-blur-sm px-5 py-3 text-xs sm:text-sm font-bold text-white transition hover:bg-zinc-800"
+                    className="rounded-xl border border-zinc-700 bg-zinc-900/90 backdrop-blur-sm px-4 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-bold text-white transition hover:bg-zinc-800"
                   >
                     {detailsLabel}
                   </Link>
@@ -212,7 +233,7 @@ export default function FeaturedCarousel({ items = [] }) {
 
       {/* Bottom Indicator Dots */}
       {count > 1 && (
-        <div className="absolute bottom-4 left-6 right-6 sm:left-10 sm:right-10 z-20 flex items-center justify-center sm:justify-start gap-2">
+        <div className="absolute bottom-4 left-5 right-5 sm:left-10 sm:right-10 z-20 flex items-center justify-center sm:justify-start gap-2">
           {slides.map((s, idx) => {
             const active = idx === index;
             return (

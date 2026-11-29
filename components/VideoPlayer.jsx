@@ -6,24 +6,38 @@ import {
   unwrapIframeSrc,
   isDirectVideoFile,
   getDailymotionVideoId,
-  isDailymotionGeoPlayerUrl,
+  hasDailymotionPlayerId,
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
-/* Client-side Dailymotion fallback upgrade.                           */
+/* Client-side Dailymotion Studio Player ID resolver & self-healer.    */
 /*                                                                     */
-/* WatchPage already resolves Dailymotion links on the server into     */
-/* `https://geo.dailymotion.com/player/<pid>.html?video=<id>` or       */
-/* `https://geo.dailymotion.com/player.html?video=<id>`.               */
-/* If an un-resolved Dailymotion URL ever reaches the client directly, */
-/* we briefly check Dailymotion's Data API (`id,embed_url,embed_html`) */
-/* for a custom player ID (1.5s cap) and ALWAYS fall through to the    */
-/* geo-player iframe (`toEmbedUrl`) — never blocking indefinitely.     */
+/* Why Dailymotion sometimes showed "forbidden" after working at first:*/
+/* When the server's in-memory cache expired or Koyeb restarted with   */
+/* blocked cloud IPs, `resolvePlayerUrl` fell back to the generic      */
+/* `https://geo.dailymotion.com/player.html?video=<id>` (NO Studio     */
+/* `<playerId>`). Previously, `VideoPlayer` checked                    */
+/* `!isDailymotionGeoPlayerUrl(currentSrc)` which returned FALSE on    */
+/* `player.html?video=<id>` — so the browser NEVER upgraded it to      */
+/* `/player/<pid>.html?video=<id>`!                                    */
+/*                                                                     */
+/* Fix:                                                                */
+/* 1. Render the geo-player iframe IMMEDIATELY (0ms spinner wait!).    */
+/* 2. Whenever a Dailymotion URL lacks an explicit `/player/<pid>.html`*/
+/*    (`!hasDailymotionPlayerId`), query:                              */
+/*      a) Browser-direct Dailymotion Data API (`embed_url,embed_html`)*/
+/*      b) Browser-direct Dailymotion `/services/oembed`               */
+/*      c) Server `/api/player/resolve` (DB cache + proxy pool)        */
+/*    using the user's real residential IP (never blocked by DataDome).*/
+/* 3. As soon as `<pid>` is found, seamlessly upgrade the iframe to    */
+/*    `https://geo.dailymotion.com/player/<pid>.html?video=<id>` AND   */
+/*    POST `<pid>` back to `/api/player/resolve` so MongoDB saves it   */
+/*    permanently for all future loads!                                */
 /* ------------------------------------------------------------------ */
 
-const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v2";
-const DM_CLIENT_TTL = 6 * 60 * 60 * 1000; // 6 hours
-const dmMemory = new Map(); // videoId -> url
+const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v3";
+const DM_CLIENT_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days for verified Studio playerId
+const dmMemory = new Map(); // videoId -> { url, hasPid }
 
 function dmReadCache() {
   try {
@@ -35,6 +49,7 @@ function dmReadCache() {
 }
 
 function dmWriteCache(videoId, url) {
+  if (!hasDailymotionPlayerId(url)) return; // ONLY cache confirmed /player/<pid>.html URLs!
   try {
     const all = dmReadCache();
     all[videoId] = { url, at: Date.now() };
@@ -44,41 +59,89 @@ function dmWriteCache(videoId, url) {
   }
 }
 
-function extractGeoUrlFromApi(data, videoId) {
-  for (const field of [data?.embed_html, data?.embed_url]) {
-    if (!field) continue;
-    const norm = String(field).replace(/\\u002[fF]/g, "/").replace(/\\\//g, "/");
-    const m = norm.match(/geo\.dailymotion\.com\/player\/([A-Za-z0-9_-]{2,})\.html/i);
-    if (m && m[1]) {
-      return `https://geo.dailymotion.com/player/${m[1]}.html?video=${videoId}`;
-    }
-  }
-  return `https://geo.dailymotion.com/player.html?video=${videoId}`;
+function extractPidFromAny(raw) {
+  if (!raw) return null;
+  const norm = String(raw).replace(/\\u002[fF]/g, "/").replace(/\\\//g, "/");
+  const m = norm.match(/geo\.dailymotion\.com\/player\/([A-Za-z0-9_-]{2,})\.html/i);
+  if (m && m[1]) return m[1];
+  const mJson = norm.match(/"player_id"\s*:\s*"([A-Za-z0-9_-]{2,})"/i);
+  if (mJson && mJson[1] && mJson[1].toLowerCase() !== "default") return mJson[1];
+  return null;
 }
 
-async function dmFetchGeoUrl(videoId) {
-  if (dmMemory.has(videoId)) return dmMemory.get(videoId);
-  const fallback = `https://geo.dailymotion.com/player.html?video=${videoId}`;
+async function fetchWithTimeout(url, timeoutMs = 2500) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(
-      `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,embed_url,embed_html`,
-      { signal: controller.signal }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      const url = extractGeoUrlFromApi(data, videoId);
-      dmMemory.set(videoId, url);
-      return url;
-    }
+    return await fetch(url, { signal: controller.signal });
   } catch {
-    // Dailymotion API unreachable or blocked by browser extension — use geo fallback
+    return null;
   } finally {
     clearTimeout(timer);
   }
-  dmMemory.set(videoId, fallback);
-  return fallback;
+}
+
+async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
+  const mem = dmMemory.get(videoId);
+  if (mem?.hasPid) return mem.url;
+
+  // Race browser-direct Data API + browser-direct oEmbed in parallel first
+  // (runs from the viewer's residential/mobile IP, bypassing Koyeb IP blocks)
+  const apiPromise = (async () => {
+    const res = await fetchWithTimeout(
+      `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,embed_url,embed_html`,
+      2200
+    );
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    return extractPidFromAny(data?.embed_html) || extractPidFromAny(data?.embed_url);
+  })();
+
+  const oembedPromise = (async () => {
+    const target = `https://www.dailymotion.com/video/${encodeURIComponent(videoId)}`;
+    const res = await fetchWithTimeout(
+      `https://www.dailymotion.com/services/oembed?url=${encodeURIComponent(target)}&format=json`,
+      2200
+    );
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    return extractPidFromAny(data?.html);
+  })();
+
+  const [apiPid, oembedPid] = await Promise.all([apiPromise, oembedPromise]);
+  const clientPid = apiPid || oembedPid;
+
+  if (clientPid) {
+    const resolved = `https://geo.dailymotion.com/player/${clientPid}.html?video=${videoId}`;
+    dmMemory.set(videoId, { url: resolved, hasPid: true });
+    // Persist back to MongoDB in the background so future SSR loads already have `<pid>`!
+    fetch("/api/player/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ videoId, playerId: clientPid, url: resolved, slug }),
+    }).catch(() => {});
+    return resolved;
+  }
+
+  // Fallback: ask our server resolver (checks persistent DB cache + proxy pool,
+  // e.g. for unlisted `k...` videos whose public Data API may require oEmbed/page)
+  const serverRes = await fetchWithTimeout(
+    `/api/player/resolve?video=${encodeURIComponent(videoId)}${slug ? `&slug=${encodeURIComponent(slug)}` : ""}`,
+    3000
+  );
+  if (serverRes && serverRes.ok) {
+    try {
+      const sData = await serverRes.json();
+      if (sData?.url && hasDailymotionPlayerId(sData.url)) {
+        dmMemory.set(videoId, { url: sData.url, hasPid: true });
+        return sData.url;
+      }
+    } catch {
+      // ignore json parse error
+    }
+  }
+
+  return null;
 }
 
 export default function VideoPlayer({
@@ -95,7 +158,15 @@ export default function VideoPlayer({
   const [shareToast, setShareToast] = useState("");
   const [reportModal, setReportModal] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const iframeRef = useRef(null);
+
+  // Reset server index when switching episodes if out of range
+  useEffect(() => {
+    if (activeIndex >= servers.length && servers.length > 0) {
+      setActiveIndex(0);
+    }
+  }, [servers.length, activeIndex]);
 
   // Check localStorage for My List status
   useEffect(() => {
@@ -103,7 +174,7 @@ export default function VideoPlayer({
       try {
         const stored = JSON.parse(localStorage.getItem("anime_donghuo_mylist") || "[]");
         setInMyList(stored.some((item) => item.slug === slug));
-      } catch (e) {
+      } catch {
         // ignore storage error
       }
     }
@@ -141,7 +212,7 @@ export default function VideoPlayer({
           url,
         });
         return;
-      } catch (e) {
+      } catch {
         // Fallback to clipboard
       }
     }
@@ -167,7 +238,7 @@ export default function VideoPlayer({
           setShareToast("Mini-player / PiP is not supported on this device/stream.");
           setTimeout(() => setShareToast(""), 3000);
         }
-      } catch (e) {
+      } catch {
         setShareToast("Mini-player is restricted by the video host.");
         setTimeout(() => setShareToast(""), 3000);
       }
@@ -176,63 +247,71 @@ export default function VideoPlayer({
 
   const currentServer = servers?.[activeIndex];
   const currentSrc = unwrapIframeSrc(currentServer?.embedUrl || "");
-
-  // WatchPage already converts Dailymotion links to `geo.dailymotion.com/player...`
-  // on the server, so `needsDmResolve` is normally false (0ms iframe mount).
-  // If a raw `dailymotion.com/video/<id>` or legacy `embed/video/<id>` ever
-  // reaches the client directly, resolve briefly (≤1.5s) and ALWAYS mount the
-  // geo-player iframe afterwards (`dmResolving`, never `!dmSrc`).
-  const [dmSrc, setDmSrc] = useState(null);
-  const [dmResolving, setDmResolving] = useState(false);
   const dmId = currentSrc ? getDailymotionVideoId(currentSrc) : null;
-  const needsDmResolve = Boolean(
+  const alreadyHasDmPid = currentSrc ? hasDailymotionPlayerId(currentSrc) : false;
+
+  // Upgrade any Dailymotion URL missing an explicit `/player/<pid>.html`
+  // WITHOUT blocking initial iframe render!
+  const [upgradedDmUrl, setUpgradedDmUrl] = useState(null);
+  const needsPidUpgrade = Boolean(
     currentServer &&
       dmId &&
-      !isDailymotionGeoPlayerUrl(currentSrc) &&
+      !alreadyHasDmPid &&
       !isDirectVideoFile(currentSrc)
   );
 
   useEffect(() => {
     let cancelled = false;
-    if (!needsDmResolve || !dmId) {
-      setDmSrc(null);
-      setDmResolving(false);
+    if (!needsPidUpgrade || !dmId) {
+      setUpgradedDmUrl(null);
       return;
     }
 
-    const stored = dmReadCache()[dmId];
-    if (stored?.url && Date.now() - stored.at < DM_CLIENT_TTL) {
-      setDmSrc(stored.url);
-      setDmResolving(false);
+    // Instant upgrade from localStorage if we already resolved `<pid>` earlier
+    const cached = dmReadCache()[dmId];
+    if (
+      cached?.url &&
+      hasDailymotionPlayerId(cached.url) &&
+      Date.now() - cached.at < DM_CLIENT_TTL
+    ) {
+      setUpgradedDmUrl(cached.url);
       return;
     }
 
-    setDmResolving(true);
-    setDmSrc(null);
-    const hardSafety = setTimeout(() => {
-      if (!cancelled) setDmResolving(false);
-    }, 1800);
+    setUpgradedDmUrl(null);
 
     (async () => {
-      const url = await dmFetchGeoUrl(dmId);
-      if (cancelled) return;
-      if (url) {
-        dmWriteCache(dmId, url);
-        setDmSrc(url);
-      }
-      setDmResolving(false);
+      const discovered = await dmDiscoverPlayerIdUrl(dmId, slug);
+      if (cancelled || !discovered) return;
+      dmWriteCache(dmId, discovered);
+      setUpgradedDmUrl(discovered);
     })();
 
     return () => {
       cancelled = true;
-      clearTimeout(hardSafety);
     };
-  }, [needsDmResolve, dmId]);
+  }, [needsPidUpgrade, dmId, slug, reloadNonce]);
 
-  // Normalize remaining watch links; YouTube, Vimeo and every other host
-  // pass through exactly as pasted.
   let embedSrc = currentServer ? toEmbedUrl(currentSrc) : "";
-  if (needsDmResolve && dmSrc) embedSrc = dmSrc;
+  if (needsPidUpgrade && upgradedDmUrl) {
+    embedSrc = upgradedDmUrl;
+  }
+
+  async function handleRefreshPlayer() {
+    if (dmId) {
+      dmMemory.delete(dmId);
+      try {
+        const all = dmReadCache();
+        delete all[dmId];
+        localStorage.setItem(DM_CLIENT_CACHE_KEY, JSON.stringify(all));
+      } catch {
+        // ignore
+      }
+    }
+    setReloadNonce((n) => n + 1);
+    setShareToast("Reloading stream…");
+    setTimeout(() => setShareToast(""), 2000);
+  }
 
   return (
     <div className="space-y-4">
@@ -246,14 +325,9 @@ export default function VideoPlayer({
       {/* Main Video Screen */}
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl">
         {currentServer ? (
-          dmResolving ? (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black">
-              <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
-              <p className="text-xs font-semibold text-zinc-400">Loading Dailymotion player…</p>
-            </div>
-          ) : isDirectVideoFile(currentSrc) ? (
+          isDirectVideoFile(currentSrc) ? (
             <video
-              key={currentSrc}
+              key={`${currentSrc}-${reloadNonce}`}
               src={currentSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
               controls
@@ -263,11 +337,11 @@ export default function VideoPlayer({
           ) : (
             <iframe
               ref={iframeRef}
-              key={embedSrc}
+              key={`${embedSrc}-${reloadNonce}`}
               src={embedSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
               className="h-full w-full border-0"
-              referrerPolicy="strict-origin-when-cross-origin"
+              referrerPolicy="origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
               allowFullScreen
             />
@@ -305,8 +379,18 @@ export default function VideoPlayer({
           ))}
         </div>
 
-        {/* Action Controls: Autoplay, MiniPlayer, Share, MyList, Report */}
+        {/* Action Controls: Reload, Autoplay, MiniPlayer, Share, MyList, Report */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Reload Stream */}
+          <button
+            onClick={handleRefreshPlayer}
+            className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
+            title="Reload video player"
+          >
+            <span>↻</span>
+            <span>Reload</span>
+          </button>
+
           {/* Autoplay Toggle */}
           <button
             onClick={() => setAutoplayNext(!autoplayNext)}

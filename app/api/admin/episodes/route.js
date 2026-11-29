@@ -18,9 +18,11 @@ async function cleanServers(list) {
   const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
     .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
-  for (const s of cleaned) {
-    s.embedUrl = await resolvePlayerUrl(s.embedUrl);
-  }
+  await Promise.all(
+    cleaned.map(async (s) => {
+      s.embedUrl = await resolvePlayerUrl(s.embedUrl);
+    })
+  );
   return cleaned;
 }
 

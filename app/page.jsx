@@ -41,13 +41,33 @@ export default async function HomePage({ searchParams }) {
   // - All items marked `featured` appear first.
   // - If fewer than 2 items are explicitly marked `featured`, fill up to 5 slides
   //   from the catalog so the auto-scrolling hero showcases multiple titles right away.
+  // - Pass lightweight slide objects (not full multi-hundred-episode arrays) so
+  //   React doesn't serialize huge JSON payloads into the page HTML!
   const explicitFeatured = allCatalog.filter((s) => s.featured);
-  let featuredItems = explicitFeatured;
+  let rawFeatured = explicitFeatured;
   if (explicitFeatured.length < 2) {
     const seen = new Set(explicitFeatured.map((s) => s.slug));
     const fillers = allCatalog.filter((s) => !seen.has(s.slug));
-    featuredItems = [...explicitFeatured, ...fillers].slice(0, 5);
+    rawFeatured = [...explicitFeatured, ...fillers].slice(0, 5);
   }
+  const featuredItems = rawFeatured.map((s) => {
+    const isMov = s.contentType === "movie" || s.type === "Movie";
+    const eps = Array.isArray(s.episodes) ? s.episodes : [];
+    const latestEp = !isMov && eps.length > 0 ? eps[eps.length - 1] : null;
+    return {
+      slug: s.slug,
+      title: s.title,
+      altTitle: s.altTitle || "",
+      banner: s.banner || "",
+      cover: s.cover || "",
+      rating: s.rating || "9.5",
+      status: s.status || "",
+      contentType: s.contentType || "series",
+      type: s.type || "3D Donghua",
+      synopsis: s.synopsis || "",
+      latestEpisodeNumber: latestEp ? latestEp.number : null,
+    };
+  });
 
   // Specific content buckets
   const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");

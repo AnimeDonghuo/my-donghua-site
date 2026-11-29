@@ -12,40 +12,84 @@ export async function GET(request) {
 
   try {
     await connectDB();
-    const all = await Series.find().lean();
 
-    const totalSeries = all.filter((x) => x.contentType !== "movie" && x.type !== "Movie").length;
-    const totalMovies = all.filter((x) => x.contentType === "movie" || x.type === "Movie").length;
+    const [aggRes, recentDocs] = await Promise.all([
+      Series.aggregate([
+        {
+          $project: {
+            isMovie: {
+              $or: [
+                { $eq: ["$contentType", "movie"] },
+                { $eq: ["$type", "Movie"] },
+              ],
+            },
+            status: 1,
+            episodesCount: { $size: { $ifNull: ["$episodes", []] } },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            totalItems: { $sum: 1 },
+            totalMovies: { $sum: { $cond: ["$isMovie", 1, 0] } },
+            totalSeries: { $sum: { $cond: ["$isMovie", 0, 1] } },
+            totalEpisodes: { $sum: "$episodesCount" },
+            ongoingCount: {
+              $sum: { $cond: [{ $eq: ["$status", "Ongoing"] }, 1, 0] },
+            },
+            completedCount: {
+              $sum: { $cond: [{ $eq: ["$status", "Completed"] }, 1, 0] },
+            },
+            upcomingCount: {
+              $sum: { $cond: [{ $eq: ["$status", "Upcoming"] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+      Series.find(
+        {},
+        {
+          slug: 1,
+          title: 1,
+          contentType: 1,
+          type: 1,
+          status: 1,
+          updatedAt: 1,
+          "episodes.number": 1,
+        }
+      )
+        .sort({ updatedAt: -1 })
+        .limit(5)
+        .lean(),
+    ]);
 
-    let totalEpisodes = 0;
-    all.forEach((item) => {
-      totalEpisodes += (item.episodes || []).length;
-    });
+    const summary = aggRes[0] || {
+      totalSeries: 0,
+      totalMovies: 0,
+      totalEpisodes: 0,
+      ongoingCount: 0,
+      completedCount: 0,
+      upcomingCount: 0,
+      totalItems: 0,
+    };
 
-    const ongoingCount = all.filter((x) => x.status === "Ongoing").length;
-    const completedCount = all.filter((x) => x.status === "Completed").length;
-    const upcomingCount = all.filter((x) => x.status === "Upcoming").length;
-
-    const recentPosts = all
-      .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-      .slice(0, 5)
-      .map((x) => ({
-        slug: x.slug,
-        title: x.title,
-        contentType: x.contentType || (x.type === "Movie" ? "movie" : "series"),
-        status: x.status,
-        episodesCount: (x.episodes || []).length,
-        updatedAt: x.updatedAt,
-      }));
+    const recentPosts = (recentDocs || []).map((x) => ({
+      slug: x.slug,
+      title: x.title,
+      contentType: x.contentType || (x.type === "Movie" ? "movie" : "series"),
+      status: x.status,
+      episodesCount: (x.episodes || []).length,
+      updatedAt: x.updatedAt,
+    }));
 
     return NextResponse.json({
-      totalSeries,
-      totalMovies,
-      totalEpisodes,
-      ongoingCount,
-      completedCount,
-      upcomingCount,
-      totalItems: all.length,
+      totalSeries: summary.totalSeries,
+      totalMovies: summary.totalMovies,
+      totalEpisodes: summary.totalEpisodes,
+      ongoingCount: summary.ongoingCount,
+      completedCount: summary.completedCount,
+      upcomingCount: summary.upcomingCount,
+      totalItems: summary.totalItems,
       recentPosts,
     });
   } catch (e) {

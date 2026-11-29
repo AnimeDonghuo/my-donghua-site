@@ -15,11 +15,13 @@ export async function generateMetadata({ params }) {
 
 export default async function SeriesDetailsPage({ params }) {
   const { slug } = await params;
-  const series = await getSeriesBySlug(slug);
+  const [series, allCatalog] = await Promise.all([
+    getSeriesBySlug(slug),
+    getSeriesCatalog(),
+  ]);
   if (!series) return notFound();
 
   const isMovie = series.contentType === "movie" || series.type === "Movie";
-  const allCatalog = await getSeriesCatalog();
   const related = allCatalog
     .filter((s) => s.slug !== series.slug && s.genres?.some((g) => series.genres?.includes(g)))
     .slice(0, 6);

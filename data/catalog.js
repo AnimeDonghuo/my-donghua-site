@@ -212,54 +212,136 @@ export const SERIES_CATALOG = [
   },
 ];
 
-let catalogCache = { data: null, timestamp: 0 };
+const CATALOG_FRESH_TTL_MS = 60 * 1000; // 60s instant serve
+const CATALOG_STALE_MAX_MS = 10 * 60 * 1000; // up to 10m stale-while-revalidate
+
+// Exclude nested episode servers/downloadServers when fetching the browse catalog
+// so MongoDB transfers lightweight documents instead of every episode's server arrays.
+const BROWSE_PROJECTION = {
+  "episodes.servers": 0,
+  "episodes.downloadServers": 0,
+  "episodes.synopsis": 0,
+  streamingServers: 0,
+  downloadServers: 0,
+};
+
+let catalogCache = { data: null, timestamp: 0, refreshing: null };
+const slugCache = new Map(); // slug -> { data, timestamp, refreshing }
 
 export function invalidateCatalogCache() {
-  catalogCache = { data: null, timestamp: 0 };
+  catalogCache = { data: null, timestamp: 0, refreshing: null };
+  slugCache.clear();
+}
+
+async function fetchCatalogFromDB(filter = {}) {
+  const conn = await connectDB();
+  if (!conn) return null;
+  const query = { published: { $ne: false }, ...filter };
+  const docs = await Series.find(query, BROWSE_PROJECTION)
+    .sort({ updatedAt: -1 })
+    .lean();
+  return (docs || []).map(({ _id, __v, ...x }) => x);
 }
 
 export async function getSeriesCatalog(filter = {}) {
   const now = Date.now();
   const hasFilter = Object.keys(filter).length > 0;
 
-  if (!hasFilter && catalogCache.data && now - catalogCache.timestamp < 15000) {
-    return catalogCache.data;
+  if (!hasFilter && catalogCache.data) {
+    const age = now - catalogCache.timestamp;
+    if (age < CATALOG_FRESH_TTL_MS) {
+      return catalogCache.data;
+    }
+    // Stale-While-Revalidate: serve cached catalog in 0ms while refreshing in background
+    if (age < CATALOG_STALE_MAX_MS) {
+      if (!catalogCache.refreshing) {
+        catalogCache.refreshing = fetchCatalogFromDB()
+          .then((fresh) => {
+            if (fresh) {
+              catalogCache.data = fresh;
+              catalogCache.timestamp = Date.now();
+            }
+          })
+          .catch((e) => console.error("Background catalog refresh error:", e.message))
+          .finally(() => {
+            catalogCache.refreshing = null;
+          });
+      }
+      return catalogCache.data;
+    }
   }
 
   try {
-    const conn = await connectDB();
-    if (conn) {
-      const query = { published: { $ne: false }, ...filter };
-      const docs = await Series.find(query).sort({ updatedAt: -1 }).lean();
-      const cleaned = (docs || []).map(({ _id, __v, ...x }) => x);
+    if (!hasFilter && catalogCache.refreshing) {
+      await catalogCache.refreshing;
+      if (catalogCache.data) return catalogCache.data;
+    }
+
+    const cleaned = await fetchCatalogFromDB(filter);
+    if (cleaned !== null) {
       if (!hasFilter) {
-        catalogCache = { data: cleaned, timestamp: now };
+        catalogCache = { data: cleaned, timestamp: Date.now(), refreshing: null };
       }
       return cleaned;
     }
   } catch (e) {
     console.error("MongoDB catalog read error:", e.message);
+    if (!hasFilter && catalogCache.data) return catalogCache.data;
   }
   return SERIES_CATALOG;
 }
 
+async function fetchSeriesBySlugFromDB(slug) {
+  const conn = await connectDB();
+  if (!conn) return undefined; // undefined = no DB configured
+  const doc = await Series.findOne({ slug, published: { $ne: false } }).lean();
+  if (!doc) return null;
+  const { _id, __v, ...cleaned } = doc;
+  return cleaned;
+}
+
 export async function getSeriesBySlug(slug) {
-  // Check fresh in-memory cache first (15s TTL)
-  if (catalogCache.data && Date.now() - catalogCache.timestamp < 15000) {
-    const found = catalogCache.data.find((s) => s.slug === slug);
-    if (found) return found;
+  if (!slug) return null;
+  const now = Date.now();
+  const cached = slugCache.get(slug);
+
+  if (cached) {
+    const age = now - cached.timestamp;
+    if (age < CATALOG_FRESH_TTL_MS) {
+      return cached.data;
+    }
+    if (age < CATALOG_STALE_MAX_MS) {
+      if (!cached.refreshing) {
+        cached.refreshing = fetchSeriesBySlugFromDB(slug)
+          .then((fresh) => {
+            if (fresh !== undefined) {
+              slugCache.set(slug, { data: fresh, timestamp: Date.now(), refreshing: null });
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            const cur = slugCache.get(slug);
+            if (cur) cur.refreshing = null;
+          });
+      }
+      return cached.data;
+    }
   }
 
   try {
-    const conn = await connectDB();
-    if (conn) {
-      const doc = await Series.findOne({ slug, published: { $ne: false } }).lean();
-      if (!doc) return null;
-      const { _id, __v, ...cleaned } = doc;
-      return cleaned;
+    const result = await fetchSeriesBySlugFromDB(slug);
+    if (result !== undefined) {
+      // Bound slugCache size
+      if (slugCache.size >= 200) {
+        const oldestKey = slugCache.keys().next().value;
+        if (oldestKey) slugCache.delete(oldestKey);
+      }
+      slugCache.set(slug, { data: result, timestamp: Date.now(), refreshing: null });
+      return result;
     }
   } catch (e) {
     console.error("MongoDB getSeriesBySlug error:", e.message);
+    if (cached) return cached.data;
   }
   return SERIES_CATALOG.find((s) => s.slug === slug) || null;
 }
@@ -269,9 +351,10 @@ export async function getLatestEpisodes(providedCatalog = null) {
   const list = [];
   all.forEach((series, seriesIdx) => {
     if (series.contentType === "movie" || series.type === "Movie") return;
-    const seriesTime = series.updatedAt || series.createdAt
-      ? new Date(series.updatedAt || series.createdAt).getTime()
-      : (all.length - seriesIdx) * 1_000_000_000;
+    const seriesTime =
+      series.updatedAt || series.createdAt
+        ? new Date(series.updatedAt || series.createdAt).getTime()
+        : (all.length - seriesIdx) * 1_000_000_000;
 
     (series.episodes || []).forEach((ep) => {
       const epOrderOffset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
