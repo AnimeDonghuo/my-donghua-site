@@ -107,6 +107,17 @@ export default function AdminPage() {
   const [adminComments, setAdminComments] = useState([]);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState(null);
 
+  // AnimeXin Scraper states (Episode Manager + Movie Add/Edit)
+  const [epAnimexinUrl, setEpAnimexinUrl] = useState("");
+  const [epAnimexinBusy, setEpAnimexinBusy] = useState(false);
+  const [epAnimexinMirrors, setEpAnimexinMirrors] = useState([]);
+  const [epShowAllMirrors, setEpShowAllMirrors] = useState(false);
+
+  const [movieAnimexinUrl, setMovieAnimexinUrl] = useState("");
+  const [movieAnimexinBusy, setMovieAnimexinBusy] = useState(false);
+  const [movieAnimexinMirrors, setMovieAnimexinMirrors] = useState([]);
+  const [movieShowAllMirrors, setMovieShowAllMirrors] = useState(false);
+
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
     siteName: "Anime Donghuo",
@@ -467,6 +478,9 @@ export default function AdminPage() {
 
   function startAddEpisode() {
     setEditingEpIndex(-1);
+    setEpAnimexinUrl("");
+    setEpAnimexinMirrors([]);
+    setEpShowAllMirrors(false);
     const maxExistingEpNum = (selectedSeries?.episodes || []).reduce(
       (max, e) => Math.max(max, Number(e?.number || 0)),
       0
@@ -575,6 +589,139 @@ export default function AdminPage() {
     } catch (e) {
       notify(e.message, "error");
     }
+  }
+
+  /**
+   * Scrapes an AnimeXin link (e.g. `https://animexin.dev/ancient-god-sovereign-episode-39-indonesia-english-sub/`)
+   * and automatically populates ONLY the 3 target English players into Video Player Servers:
+   *   1. Hardsub English Dailymotion AX
+   *   2. Hardsub English Odysee AX
+   *   3. Hardsub English Rumble AX
+   * Preserves any existing manually filled servers and exposes all other mirrors from
+   * "Select Video Server" for optional 1-click addition!
+   */
+  function mergeScrapedServers(existingList, incomingList) {
+    const existingFilled = (Array.isArray(existingList) ? existingList : []).filter(
+      (s) => String(s?.embedUrl || "").trim()
+    );
+    const seen = new Set(existingFilled.map((s) => String(s.embedUrl).trim()));
+    const added = [];
+    for (const s of incomingList) {
+      const url = String(s?.embedUrl || "").trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      added.push({
+        name: s.name || s.originalLabel || "Server",
+        embedUrl: url,
+        type: "embed",
+      });
+    }
+    const merged = [...existingFilled, ...added];
+    return merged.length > 0
+      ? merged
+      : [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }];
+  }
+
+  async function handleScrapeAnimexin(target = "episode") {
+    const isMovieTarget = target === "movie";
+    const rawUrl = (isMovieTarget ? movieAnimexinUrl : epAnimexinUrl).trim();
+    if (!rawUrl) {
+      notify("Please paste an AnimeXin episode or movie link first.", "error");
+      return;
+    }
+
+    if (isMovieTarget) setMovieAnimexinBusy(true);
+    else setEpAnimexinBusy(true);
+
+    try {
+      const res = await fetch("/api/admin/scrape-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: rawUrl }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to scrape AnimeXin link");
+      }
+
+      const targetPlayers = Array.isArray(data.selectedServers) ? data.selectedServers : [];
+      const allMirrors = Array.isArray(data.allMirrors) ? data.allMirrors : [];
+
+      if (isMovieTarget) {
+        setMovieAnimexinMirrors(allMirrors);
+        if (targetPlayers.length > 0) {
+          setForm((prev) => ({
+            ...prev,
+            streamingServers: mergeScrapedServers(prev.streamingServers, targetPlayers),
+          }));
+        }
+      } else {
+        setEpAnimexinMirrors(allMirrors);
+        setCurrentEpisodeForm((prev) => {
+          const nextEpNum =
+            editingEpIndex < 0 && data.detectedEpisodeNumber
+              ? Number(data.detectedEpisodeNumber)
+              : prev.number;
+          const nextTitle =
+            editingEpIndex < 0 &&
+            data.detectedEpisodeNumber &&
+            (!prev.title || /^Episode\s+\d+$/i.test(prev.title))
+              ? `Episode ${data.detectedEpisodeNumber}`
+              : prev.title;
+          return {
+            ...prev,
+            number: nextEpNum,
+            title: nextTitle,
+            servers:
+              targetPlayers.length > 0
+                ? mergeScrapedServers(prev.servers, targetPlayers)
+                : prev.servers,
+          };
+        });
+      }
+
+      if (targetPlayers.length > 0) {
+        notify(
+          `Scraped ${targetPlayers.length} player(s): ${targetPlayers
+            .map((p) => p.name)
+            .join(" · ")}! You can edit them below before saving.`,
+          "success"
+        );
+      } else {
+        if (isMovieTarget) setMovieShowAllMirrors(true);
+        else setEpShowAllMirrors(true);
+        notify(
+          `Found ${allMirrors.length} server(s) on AnimeXin (none matched Dailymotion/Odysee/Rumble English — pick any mirror below).`,
+          "info"
+        );
+      }
+    } catch (e) {
+      notify(e.message || "AnimeXin scrape error", "error");
+    } finally {
+      if (isMovieTarget) setMovieAnimexinBusy(false);
+      else setEpAnimexinBusy(false);
+    }
+  }
+
+  function addSingleAnimexinMirror(mirror, target = "episode") {
+    const item = {
+      name: mirror.originalLabel || mirror.name || "Server",
+      embedUrl: mirror.embedUrl,
+      type: "embed",
+    };
+    if (target === "movie") {
+      setForm((prev) => ({
+        ...prev,
+        streamingServers: mergeScrapedServers(prev.streamingServers, [item]),
+      }));
+    } else {
+      setCurrentEpisodeForm((prev) => ({
+        ...prev,
+        servers: mergeScrapedServers(prev.servers, [item]),
+      }));
+    }
+    notify(`Added "${item.name}" to player servers!`, "success");
   }
 
   // Telegram settings actions
@@ -1551,13 +1698,80 @@ export default function AdminPage() {
             {/* MOVIE SERVERS CONFIG (if contentType === 'movie') */}
             {form.contentType === "movie" && (
               <div className="space-y-4 rounded-xl border border-red-950/80 bg-red-950/20 p-4">
+                {/* Compact AnimeXin Scraper for Movies */}
+                <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/25 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                      ⚡ AnimeXin Scraper (Auto-Grab Dailymotion · Odysee · Rumble Eng)
+                    </span>
+                    {movieAnimexinMirrors.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMovieShowAllMirrors((v) => !v)}
+                        className="text-[10px] font-bold text-orange-400 hover:underline"
+                      >
+                        {movieShowAllMirrors
+                          ? "Hide All Mirrors"
+                          : `View All ${movieAnimexinMirrors.length} Found Mirrors`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="url"
+                      placeholder="Paste AnimeXin link e.g. https://animexin.dev/..."
+                      value={movieAnimexinUrl}
+                      onChange={(e) => setMovieAnimexinUrl(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleScrapeAnimexin("movie");
+                        }
+                      }}
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={movieAnimexinBusy || !movieAnimexinUrl.trim()}
+                      onClick={() => handleScrapeAnimexin("movie")}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {movieAnimexinBusy ? "Scraping..." : "⚡ Scrape Players"}
+                    </button>
+                  </div>
+
+                  {movieShowAllMirrors && movieAnimexinMirrors.length > 0 && (
+                    <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/90 p-2 space-y-1">
+                      {movieAnimexinMirrors.map((m) => (
+                        <div
+                          key={`${m.index}-${m.embedUrl}`}
+                          className="flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] hover:bg-zinc-900"
+                        >
+                          <span className="truncate text-zinc-300">
+                            <strong className="text-zinc-500 mr-1">#{m.index}</strong>
+                            {m.originalLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => addSingleAnimexinMirror(m, "movie")}
+                            className="shrink-0 rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-emerald-400 hover:bg-emerald-600 hover:text-white"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
                       🎬 Movie Streaming Servers
                     </h3>
                     <p className="text-[11px] text-zinc-400">
-                      Paste a Dailymotion / YouTube / Vimeo link — Dailymotion links are auto-converted to the working embed format.
+                      Paste a Dailymotion / Odysee / Rumble / YouTube link — or auto-fill with AnimeXin Scraper above and edit freely.
                     </p>
                   </div>
                   <button
@@ -2013,13 +2227,86 @@ export default function AdminPage() {
 
               {/* Streaming Video Servers Section */}
               <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                {/* Compact AnimeXin Scraper for Episodes */}
+                <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/25 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
+                      ⚡ AnimeXin Scraper (Dailymotion · Odysee · Rumble Eng)
+                    </span>
+                    {epAnimexinMirrors.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setEpShowAllMirrors((v) => !v)}
+                        className="text-[10px] font-bold text-orange-400 hover:underline"
+                      >
+                        {epShowAllMirrors
+                          ? "Hide All Mirrors"
+                          : `View All ${epAnimexinMirrors.length} Found Mirrors`}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="url"
+                      placeholder="Paste AnimeXin link e.g. https://animexin.dev/ancient-god-sovereign-episode-39-indonesia-english-sub/"
+                      value={epAnimexinUrl}
+                      onChange={(e) => setEpAnimexinUrl(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleScrapeAnimexin("episode");
+                        }
+                      }}
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={epAnimexinBusy || !epAnimexinUrl.trim()}
+                      onClick={() => handleScrapeAnimexin("episode")}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {epAnimexinBusy ? "Scraping..." : "⚡ Scrape Players"}
+                    </button>
+                  </div>
+
+                  <p className="text-[10px] text-zinc-400">
+                    Auto-extracts <strong className="text-zinc-200">Hardsub English Dailymotion AX</strong>,{" "}
+                    <strong className="text-zinc-200">Hardsub English Odysee AX</strong>, and{" "}
+                    <strong className="text-zinc-200">Hardsub English Rumble AX</strong> directly into your editable Video Player Servers below.
+                  </p>
+
+                  {epShowAllMirrors && epAnimexinMirrors.length > 0 && (
+                    <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/90 p-2 space-y-1">
+                      {epAnimexinMirrors.map((m) => (
+                        <div
+                          key={`${m.index}-${m.embedUrl}`}
+                          className="flex items-center justify-between gap-2 rounded px-2 py-1 text-[11px] hover:bg-zinc-900"
+                        >
+                          <span className="truncate text-zinc-300">
+                            <strong className="text-zinc-500 mr-1">#{m.index}</strong>
+                            {m.originalLabel}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => addSingleAnimexinMirror(m, "episode")}
+                            className="shrink-0 rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-bold text-emerald-400 hover:bg-emerald-600 hover:text-white"
+                          >
+                            + Add
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
                       📺 Video Player Servers
                     </h4>
                     <p className="text-[11px] text-zinc-400">
-                      Paste a Dailymotion / YouTube / Vimeo link — Dailymotion links are auto-converted to the working embed format.
+                      Paste a Dailymotion / Odysee / Rumble / YouTube link — or auto-fill with AnimeXin Scraper above and edit freely.
                     </p>
                   </div>
                   <button

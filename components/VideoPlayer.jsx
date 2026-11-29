@@ -933,25 +933,44 @@ export default function VideoPlayer({
       </div>
 
       {/* Player Toolbar: Server Selectors & Interactive Controls */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:flex-row sm:items-center sm:justify-between shadow-lg">
-        {/* Servers switcher */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 lg:flex-row lg:items-center lg:justify-between shadow-lg">
+        {/* Servers switcher: Native Select Dropdown + Quick Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-            Servers:
-          </span>
-          {servers.map((server, idx) => (
-            <button
-              key={idx}
-              onClick={() => setActiveIndex(idx)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                idx === activeIndex
-                  ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-md shadow-orange-600/30"
-                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white"
-              }`}
-            >
-              {server.name || `Server ${idx + 1}`}
-            </button>
-          ))}
+          {servers.length > 0 && (
+            <div className="relative">
+              <select
+                aria-label="Select Video Server"
+                value={activeIndex}
+                onChange={(e) => setActiveIndex(Number(e.target.value))}
+                className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 pr-8 text-xs font-bold text-white shadow focus:border-orange-500 focus:outline-none cursor-pointer"
+              >
+                {servers.map((server, idx) => (
+                  <option key={idx} value={idx} className="bg-zinc-900 text-white">
+                    {server.name || `Server ${idx + 1}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {servers.length > 1 && (
+            <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+              {servers.map((server, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setActiveIndex(idx)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                    idx === activeIndex
+                      ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-md shadow-orange-600/30"
+                      : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white"
+                  }`}
+                >
+                  {server.name || `Server ${idx + 1}`}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Dailymotion Studio Player <-> Proxy HLS Toggle */}
           {isDmServer && (
