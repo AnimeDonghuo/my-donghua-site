@@ -37,7 +37,7 @@ export default async function RootLayout({ children }) {
   const brand = splitBrandWords(site.siteName);
 
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.webmanifest" />
         <meta name="theme-color" content="#ea580c" />
@@ -47,6 +47,12 @@ export default async function RootLayout({ children }) {
         <link rel="preconnect" href="https://geo.dailymotion.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://geo.dailymotion.com" />
         <link rel="dns-prefetch" href="https://api.dailymotion.com" />
+        {/* Instant pre-paint theme boot: defaults strictly to Black ('dark') unless user chose White or System */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var m=localStorage.getItem("site-theme-mode")||"dark";var d=document.documentElement;var isLight=m==="light"||(m==="system"&&window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches);d.setAttribute("data-theme-mode",m);if(isLight){d.classList.add("light-theme");d.classList.remove("dark");d.style.colorScheme="light";}else{d.classList.remove("light-theme");d.classList.add("dark");d.style.colorScheme="dark";}}catch(e){}})();`,
+          }}
+        />
       </head>
       <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-orange-600 selection:text-white flex flex-col justify-between">
         <Navbar

@@ -168,7 +168,12 @@ export default function AdminPage() {
     apkFileUrl: "",
     apkButtonLabel: "⬇ Download Android APK",
     hasPublishKey: false,
+    publishApiKey: "",
+    publishKeySource: "none",
   });
+  const [showPublishKey, setShowPublishKey] = useState(false);
+  const [customPublishKeyInput, setCustomPublishKeyInput] = useState("");
+  const [publishKeyBusy, setPublishKeyBusy] = useState(false);
 
   // Live site URL used in the announcement preview (mirrors the backend logic)
   const previewSiteUrl = (siteSettings.siteUrl || "https://app.animedonghua.nx.kg").replace(/\/+$/, "");
@@ -881,14 +886,36 @@ export default function AdminPage() {
   }
 
   async function fetchAnimexinViaBrowserRelay(targetUrl, signal) {
+    let origin = "https://animexin.dev";
     let pathnameAndSearch = "/";
+    let slug = "";
     try {
       const u = new URL(targetUrl);
+      origin = u.origin;
       pathnameAndSearch = `${u.pathname}${u.search}`;
+      const parts = u.pathname.split("/").filter(Boolean);
+      slug = parts.length > 0 ? parts[parts.length - 1] : "";
     } catch {}
     const vipUrl = `https://animexin.vip${pathnameAndSearch}`;
+    const wpApiUrl = slug
+      ? `${origin}/wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}`
+      : "";
 
     const relays = [
+      {
+        name: "browser-direct",
+        url: targetUrl,
+        extract: async (r) => await r.text(),
+      },
+      ...(wpApiUrl
+        ? [
+            {
+              name: "browser-wp-json",
+              url: wpApiUrl,
+              extract: async (r) => await r.text(),
+            },
+          ]
+        : []),
       {
         name: "browser-codetabs",
         url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
@@ -913,6 +940,11 @@ export default function AdminPage() {
         extract: async (r) => await r.text(),
       },
       {
+        name: "browser-corslol",
+        url: `https://api.cors.lol/?url=${encodeURIComponent(targetUrl)}`,
+        extract: async (r) => await r.text(),
+      },
+      {
         name: "browser-codetabs-vip",
         url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(vipUrl)}`,
         extract: async (r) => await r.text(),
@@ -923,17 +955,17 @@ export default function AdminPage() {
       const controller = new AbortController();
       const onParentAbort = () => controller.abort();
       if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
-      const t = setTimeout(() => controller.abort(), 5500);
+      const t = setTimeout(() => controller.abort(), 10500);
       try {
         const r = await fetch(relay.url, { signal: controller.signal });
         if (!r.ok) throw new Error(`${relay.name} HTTP ${r.status}`);
         const text = await relay.extract(r);
         if (
           !text ||
-          text.length < 400 ||
-          !/<select[^>]*mirror|<option\s+value=/i.test(text)
+          text.length < 300 ||
+          !/<select[^>]*mirror|<option\b[^>]*value=|data-em=|data-video=|PGlmcmFtZ|<iframe\b/i.test(text)
         ) {
-          throw new Error(`${relay.name} empty/challenge`);
+          throw new Error(`${relay.name} empty/no-mirrors`);
         }
         return text;
       } finally {
@@ -4473,36 +4505,199 @@ ${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105${
               </div>
             </form>
 
-            {/* Private Publishing API Status & Guide */}
+            {/* Private Publishing API Key Manager & Interactive Guide */}
             <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <h3 className="text-sm font-black text-white">🔐 Private Publishing API Guide</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-black text-white">
+                    🔐 Private Publishing API &amp; Key Manager (For Bots &amp; Automation)
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Generate or view your API key right here, and open <code className="text-orange-400">/api/publish</code> anytime for the full interactive guide &amp; live tester!
+                  </p>
+                </div>
                 <span
-                  className={`rounded px-2 py-0.5 text-xs font-bold ${
-                    siteSettings.hasPublishKey ? "bg-emerald-950 text-emerald-400" : "bg-amber-950 text-amber-400"
+                  className={`rounded px-2.5 py-1 text-xs font-bold ${
+                    siteSettings.hasPublishKey
+                      ? "bg-emerald-950 text-emerald-400 border border-emerald-800/60"
+                      : "bg-amber-950 text-amber-400 border border-amber-800/60"
                   }`}
                 >
-                  {siteSettings.hasPublishKey ? "PUBLISH_API_KEY Active" : "PUBLISH_API_KEY Missing"}
+                  {siteSettings.hasPublishKey ? "● API Key Active" : "⚠ No API Key Yet"}
                 </span>
               </div>
 
-              <p className="text-xs text-zinc-300">
-                You can automate new content creation and telegram announcements through the endpoint:
-                <code className="ml-1 text-orange-400 font-mono">POST /api/publish</code>
-              </p>
+              {/* Active API Key Box + Generate / Copy / Custom Key */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-zinc-300">
+                    Your Active <code className="text-emerald-400">X-API-Key</code>:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {siteSettings.publishApiKey && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowPublishKey((v) => !v)}
+                          className="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800"
+                        >
+                          {showPublishKey ? "🙈 Hide Key" : "👁 Reveal Key"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(siteSettings.publishApiKey);
+                            notify("Copied Publishing API Key to clipboard!", "success");
+                          }}
+                          className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-500"
+                        >
+                          📋 Copy API Key
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      disabled={publishKeyBusy}
+                      onClick={async () => {
+                        setPublishKeyBusy(true);
+                        try {
+                          const res = await fetch("/api/admin/settings", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "generate_publish_key" }),
+                          });
+                          const d = await res.json();
+                          if (!res.ok) throw new Error(d.error || "Failed to generate key");
+                          setSiteSettings((p) => ({
+                            ...p,
+                            hasPublishKey: true,
+                            publishApiKey: d.publishApiKey,
+                            publishKeySource: "admin_db",
+                          }));
+                          setShowPublishKey(true);
+                          notify(d.message || "Generated new Publishing API Key!", "success");
+                        } catch (err) {
+                          notify(err.message, "error");
+                        } finally {
+                          setPublishKeyBusy(false);
+                        }
+                      }}
+                      className="rounded-lg bg-orange-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                    >
+                      {publishKeyBusy
+                        ? "Generating..."
+                        : siteSettings.hasPublishKey
+                        ? "↻ Rotate / New Key"
+                        : "⚡ Generate API Key Now"}
+                    </button>
+                  </div>
+                </div>
 
-              <div className="rounded-xl bg-zinc-900 p-3 space-y-2 text-xs font-mono">
-                <p className="text-zinc-400">// Required Headers:</p>
-                <p className="text-emerald-400">X-API-Key: &lt;YOUR_PUBLISH_API_KEY&gt;</p>
-                <p className="text-orange-400">X-AYU-Phrase: AYU</p>
-                <p className="text-zinc-400">// Or inside JSON body:</p>
-                <p className="text-zinc-300">{`{ "ayuPhrase": "AYU", "action": "create_series", ... }`}</p>
+                <div className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-emerald-400 break-all">
+                  {siteSettings.publishApiKey
+                    ? showPublishKey
+                      ? siteSettings.publishApiKey
+                      : `${siteSettings.publishApiKey.slice(0, 8)}${"•".repeat(24)}${siteSettings.publishApiKey.slice(-4)}`
+                    : "No key generated yet — click '⚡ Generate API Key Now' above to create one in 1 click!"}
+                </div>
+
+                {/* Optional custom key input */}
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="Or set your own custom API key (min 12 chars)..."
+                    value={customPublishKeyInput}
+                    onChange={(e) => setCustomPublishKeyInput(e.target.value)}
+                    className={inputClass}
+                  />
+                  <button
+                    type="button"
+                    disabled={publishKeyBusy || customPublishKeyInput.trim().length < 12}
+                    onClick={async () => {
+                      setPublishKeyBusy(true);
+                      try {
+                        const res = await fetch("/api/admin/settings", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            action: "save_publish_key",
+                            publishApiKey: customPublishKeyInput.trim(),
+                          }),
+                        });
+                        const d = await res.json();
+                        if (!res.ok) throw new Error(d.error || "Failed to save key");
+                        setSiteSettings((p) => ({
+                          ...p,
+                          hasPublishKey: true,
+                          publishApiKey: d.publishApiKey,
+                          publishKeySource: "admin_db",
+                        }));
+                        setCustomPublishKeyInput("");
+                        setShowPublishKey(true);
+                        notify("Custom Publishing API Key saved!", "success");
+                      } catch (err) {
+                        notify(err.message, "error");
+                      } finally {
+                        setPublishKeyBusy(false);
+                      }
+                    }}
+                    className="whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-40"
+                  >
+                    Save Custom Key
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-2 text-xs text-zinc-400">
-                <p>• <strong>Strong security:</strong> Dual-layer authentication prevents unauthorized publishing.</p>
-                <p>• <strong>Full docs:</strong> Read <a href="#" className="text-orange-400 underline">API-DOCUMENTATION.md</a> in the repo.</p>
-                <p>• <strong>Supported actions:</strong> create_series, create_movie, add_episode, update_content, publish_content, announce_telegram.</p>
+              {/* Endpoint & Open Full Interactive API Page */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-900/50 bg-orange-950/20 p-3.5">
+                <div className="text-xs text-zinc-200 space-y-0.5">
+                  <p className="font-bold">
+                    🌐 Endpoint URL: <code className="text-orange-400 font-mono">{previewSiteUrl}/api/publish</code>
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Open <code className="text-orange-400">/api/publish</code> in your browser anytime to view every action, JSON payload format, Python/Node bot examples, and a live API tester!
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href="/api/publish"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-500 shadow"
+                  >
+                    📖 Open Interactive API Docs &amp; Tester ↗
+                  </a>
+                  <a
+                    href="/api/publish?format=json"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-800"
+                  >
+                    {`{ } JSON Schema`}
+                  </a>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-zinc-900 p-3.5 space-y-1.5 text-xs font-mono">
+                <p className="text-zinc-400">// Required Headers (or pass &quot;apiKey&quot; &amp; &quot;ayuPhrase&quot; inside JSON):</p>
+                <p className="text-emerald-400">
+                  X-API-Key: {siteSettings.publishApiKey && showPublishKey ? siteSettings.publishApiKey : "<YOUR_API_KEY>"}
+                </p>
+                <p className="text-orange-400">X-AYU-Phrase: AYU</p>
+                <p className="text-zinc-400 pt-1">// Quick Episode Upload JSON:</p>
+                <p className="text-zinc-300 whitespace-pre-wrap">{`{
+  "ayuPhrase": "AYU",
+  "action": "add_episode",
+  "seriesSlug": "renegade-immortal",
+  "number": 82,
+  "servers": [{ "name": "Dailymotion (Fast HD)", "embedUrl": "https://dai.ly/x9abcde" }],
+  "announce": true
+}`}</p>
+              </div>
+
+              <div className="space-y-1.5 text-xs text-zinc-400">
+                <p>• <strong>All 7 Supported Actions:</strong> <code>list_series</code>, <code>create_series</code>, <code>create_movie</code>, <code>add_episode</code>, <code>update_content</code>, <code>publish_content</code>, <code>announce_telegram</code>.</p>
+                <p>• <strong>Auto AnimeXin Scrape via Bot:</strong> Pass <code>&quot;animexinUrl&quot;</code> or <code>&quot;animexinHtml&quot;</code> inside <code>add_episode</code> / <code>create_movie</code> and the server automatically extracts all English video mirrors!</p>
               </div>
             </div>
           </div>

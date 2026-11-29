@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 
 const queryCache = new Map();
 
@@ -326,6 +327,9 @@ export default function Navbar({
             🔍
           </button>
 
+          {/* Theme Switcher: Black (Default) / White / System */}
+          <ThemeSwitcher />
+
           {/* Telegram Channel button */}
           {telegramChannelUrl && (
             <a
@@ -410,6 +414,7 @@ export default function Navbar({
       {/* Mobile Slide-out Menu Drawer */}
       {mobileMenuOpen && (
         <div className="border-t border-zinc-800 bg-zinc-950 p-4 md:hidden animate-fade-in space-y-3">
+          <ThemeSwitcher mobileFullWidth />
           <nav className="flex flex-col gap-2 text-sm font-bold text-zinc-300">
             <Link
               href="/"

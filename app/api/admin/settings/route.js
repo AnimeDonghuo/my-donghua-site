@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { isAdmin } from "@/lib/auth";
+import {
+  isAdmin,
+  getActivePublishApiConfig,
+  generateRandomPublishApiKey,
+} from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
 import {
@@ -14,15 +18,26 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   // Public safe fields can also be read by public client pages (like /download),
-  // while `hasPublishKey` is only included for authenticated admins.
+  // while `hasPublishKey` & `publishApiKey` are ONLY returned to authenticated admins!
   const admin = await isAdmin(request);
 
   try {
     const config = await getPublicSiteConfig({ fresh: true });
+    let adminApiFields = {};
+    if (admin) {
+      const pubAuth = await getActivePublishApiConfig();
+      adminApiFields = {
+        hasPublishKey: pubAuth.isConfigured,
+        publishApiKey: pubAuth.apiKey,
+        publishKeySource: pubAuth.source,
+        publishAyuPhrase: pubAuth.ayuPhrase || "AYU",
+      };
+    }
+
     return NextResponse.json(
       {
         ...config,
-        ...(admin ? { hasPublishKey: Boolean(process.env.PUBLISH_API_KEY) } : {}),
+        ...adminApiFields,
       },
       {
         headers: {
@@ -43,6 +58,45 @@ export async function POST(request) {
   try {
     await connectDB();
     const body = await request.json();
+
+    // Dedicated action for managing / generating / rotating the Private Publishing API Key
+    if (body.action === "save_publish_key" || body.action === "generate_publish_key") {
+      const nextKey =
+        body.action === "generate_publish_key"
+          ? generateRandomPublishApiKey()
+          : String(body.publishApiKey || "").trim();
+
+      if (!nextKey || nextKey.length < 12) {
+        return NextResponse.json(
+          { error: "Publish API Key must be at least 12 characters long." },
+          { status: 400 }
+        );
+      }
+
+      await Setting.findOneAndUpdate(
+        { key: "publish_api_config" },
+        {
+          value: {
+            apiKey: nextKey,
+            ayuPhrase: "AYU",
+            updatedAt: new Date().toISOString(),
+          },
+        },
+        { upsert: true, new: true }
+      );
+
+      return NextResponse.json({
+        ok: true,
+        message:
+          body.action === "generate_publish_key"
+            ? "New Publishing API Key generated & activated immediately!"
+            : "Custom Publishing API Key saved & activated immediately!",
+        hasPublishKey: true,
+        publishApiKey: nextKey,
+        publishKeySource: "admin_db",
+      });
+    }
+
     const current = (await Setting.findOne({ key: "site_settings" }).lean())?.value || {};
 
     const pickField = (key, allowEmpty = true) => {
@@ -81,19 +135,23 @@ export async function POST(request) {
     );
 
     invalidateSiteConfigCache();
-    // Immediately revalidate root layout and every static/dynamic route across the entire site
-    // so Navbar, Footer, Metadata, /download, /series/*, /watch/*, and Legal pages update in 0ms!
     try {
       revalidatePath("/", "layout");
     } catch {
       // ignore if outside request scope
     }
     const refreshed = await getPublicSiteConfig({ fresh: true });
+    const pubAuth = await getActivePublishApiConfig();
 
     return NextResponse.json({
       ok: true,
       message: "Website & branding settings saved across the entire site!",
-      settings: refreshed,
+      settings: {
+        ...refreshed,
+        hasPublishKey: pubAuth.isConfigured,
+        publishApiKey: pubAuth.apiKey,
+        publishKeySource: pubAuth.source,
+      },
     });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });

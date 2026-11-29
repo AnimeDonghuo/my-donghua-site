@@ -74,7 +74,8 @@ export default function FeaturedCarousel({ items = [] }) {
 
   return (
     <section
-      className="relative w-full max-w-full overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl select-none"
+      data-keep-dark="true"
+      className="keep-dark relative w-full max-w-full overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl select-none"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onTouchStart={handleTouchStart}
