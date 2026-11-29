@@ -105,6 +105,17 @@ export async function POST(request) {
       body.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
     }
 
+    // Normalize status: a series marked "Upcoming" that already has episodes uploaded
+    // has started airing, so store it as "Ongoing" automatically
+    if (
+      body.contentType === "series" &&
+      body.status === "Upcoming" &&
+      Array.isArray(body.episodes) &&
+      body.episodes.length > 0
+    ) {
+      body.status = "Ongoing";
+    }
+
     const doc = await Series.create(body);
     invalidateCatalogCache();
 
@@ -203,6 +214,15 @@ export async function PUT(request) {
     });
 
     if (!doc) return NextResponse.json({ error: "Series or movie not found" }, { status: 404 });
+    if (
+      doc.contentType === "series" &&
+      doc.status === "Upcoming" &&
+      Array.isArray(doc.episodes) &&
+      doc.episodes.length > 0
+    ) {
+      doc.status = "Ongoing";
+      await doc.save();
+    }
     invalidateCatalogCache();
 
     // Optional Telegram Announcement on update

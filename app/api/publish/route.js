@@ -258,6 +258,9 @@ export async function POST(request) {
 
       // Sort episodes ascending by number
       seriesDoc.episodes.sort((a, b) => a.number - b.number);
+      if (seriesDoc.status === "Upcoming" && seriesDoc.episodes.length > 0) {
+        seriesDoc.status = "Ongoing";
+      }
       await seriesDoc.save();
       invalidateCatalogCache();
 

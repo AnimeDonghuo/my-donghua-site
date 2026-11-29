@@ -111,6 +111,10 @@ export async function POST(request) {
     }
 
     series.episodes.sort((a, b) => a.number - b.number);
+    // Once an episode is uploaded, an "Upcoming" series is now actively airing -> promote to "Ongoing"
+    if (series.status === "Upcoming" && series.episodes.length > 0) {
+      series.status = "Ongoing";
+    }
     await series.save();
     invalidateCatalogCache();
 

@@ -82,10 +82,21 @@ export default async function HomePage({ searchParams }) {
     };
   });
 
-  // Specific content buckets
-  const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");
+  // Specific content buckets:
+  // - If a series has episodes uploaded, it is NEVER Upcoming (it's actively airing / Ongoing unless Completed).
+  // - Upcoming section strictly shows unreleased items that have 0 episodes uploaded yet.
+  const hasUploadedEpisodes = (s) => Array.isArray(s.episodes) && s.episodes.length > 0;
+  const isMovieItem = (s) => s.contentType === "movie" || s.type === "Movie";
+
+  const ongoingList = allCatalog.filter(
+    (s) =>
+      !isMovieItem(s) &&
+      (s.status === "Ongoing" || (s.status === "Upcoming" && hasUploadedEpisodes(s)))
+  );
   const completedList = allCatalog.filter((s) => s.status === "Completed");
-  const upcomingList = allCatalog.filter((s) => s.status === "Upcoming");
+  const upcomingList = allCatalog.filter(
+    (s) => s.status === "Upcoming" && !hasUploadedEpisodes(s)
+  );
   const popularList = [...allCatalog].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0)).slice(0, 8);
 
   const hasFilter = Boolean(query || statusFilter || genreFilter || yearFilter);
@@ -206,7 +217,11 @@ export default async function HomePage({ searchParams }) {
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {filteredItems.map((item) => (
-              <ContentCard key={item.slug} item={item} />
+              <ContentCard
+                key={item.slug}
+                item={item}
+                hideEpisodeBadge={item.status === "Ongoing"}
+              />
             ))}
           </div>
 
@@ -271,12 +286,7 @@ export default async function HomePage({ searchParams }) {
                         </h3>
                         <p className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                           <span>{ep.subtitle || "English"} Sub</span>
-                          <span className="flex items-center gap-1.5">
-                            {Number(ep.views || 0) > 0 && (
-                              <span className="text-zinc-500">👁 {Number(ep.views).toLocaleString()}</span>
-                            )}
-                            <span>{ep.releasedAt || "Recent"}</span>
-                          </span>
+                          <span>{ep.releasedAt || "Recent"}</span>
                         </p>
                       </div>
                     </Link>
@@ -304,7 +314,7 @@ export default async function HomePage({ searchParams }) {
 
                 <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4">
                   {ongoingList.slice(0, 8).map((item) => (
-                    <ContentCard key={item.slug} item={item} />
+                    <ContentCard key={item.slug} item={item} hideEpisodeBadge />
                   ))}
                 </div>
               </section>
@@ -505,9 +515,10 @@ export default async function HomePage({ searchParams }) {
  * Shows: Poster, Title, Release year, Ongoing/completed/upcoming status,
  * Episode count or latest episode, Rating, Content type.
  */
-function ContentCard({ item }) {
+function ContentCard({ item, hideEpisodeBadge = false }) {
   const isMovie = item.contentType === "movie" || item.type === "Movie";
   const epCount = (item.episodes || []).length;
+  const qualityBadge = item.quality || "4K";
 
   return (
     <Link
@@ -537,15 +548,23 @@ function ContentCard({ item }) {
           {isMovie ? "Movie" : "3D"}
         </span>
 
-        {/* Status or Episode badge */}
+        {/* Status badge */}
         <span className="absolute bottom-2 left-2 rounded-md bg-zinc-950/90 border border-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
           {item.status}
         </span>
 
-        {!isMovie && epCount > 0 && (
-          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {epCount} eps
+        {/* Quality / Sub badge instead of episode number on Ongoing cards */}
+        {hideEpisodeBadge ? (
+          <span className="absolute bottom-2 right-2 rounded-md bg-zinc-950/90 border border-orange-500/40 px-1.5 py-0.5 text-[10px] font-bold text-orange-400">
+            {qualityBadge}
           </span>
+        ) : (
+          !isMovie &&
+          epCount > 0 && (
+            <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {epCount} eps
+            </span>
+          )
         )}
       </div>
 
@@ -555,7 +574,11 @@ function ContentCard({ item }) {
         </h3>
         <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
           <span>{item.releaseYear || new Date().getFullYear()}</span>
-          <span className="truncate max-w-[80px]">{(item.genres || []).slice(0, 1).join("")}</span>
+          <span className="truncate max-w-[85px]">
+            {hideEpisodeBadge
+              ? `${item.subtitle || "English"} Sub`
+              : (item.genres || []).slice(0, 1).join("")}
+          </span>
         </div>
       </div>
     </Link>

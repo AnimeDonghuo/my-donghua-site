@@ -268,12 +268,7 @@ export default async function SeriesDetailsPage({ params }) {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
-                  <span className="flex items-center gap-1.5">
-                    <span>{ep.releasedAt || "Available"}</span>
-                    {Number(ep.views || 0) > 0 && (
-                      <span className="text-zinc-500">· 👁 {Number(ep.views).toLocaleString()}</span>
-                    )}
-                  </span>
+                  <span>{ep.releasedAt || "Available"}</span>
                   <span className="font-bold text-orange-400">▶ Stream</span>
                 </div>
               </Link>
