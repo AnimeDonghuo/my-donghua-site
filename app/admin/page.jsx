@@ -1,6 +1,11 @@
 "use client";
 
 import { useState, useEffect, useId } from "react";
+import {
+  toDatetimeLocalValue,
+  resolveEpisodeReleaseInfo,
+  formatLiveReleaseTime,
+} from "@/lib/release-time";
 
 const BLANK_FORM = {
   contentType: "series",
@@ -30,7 +35,8 @@ const BLANK_EPISODE = {
   number: 1,
   season: 1,
   title: "",
-  releasedAt: "Today",
+  releasedAt: "",
+  releaseDate: "",
   subtitle: "English",
   quality: "4K",
   servers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
@@ -484,9 +490,15 @@ export default function AdminPage() {
 
   function startEditEpisode(ep, idx) {
     setEditingEpIndex(idx);
+    const { timestampMs, customLabel } = resolveEpisodeReleaseInfo(ep);
     setCurrentEpisodeForm({
       ...BLANK_EPISODE,
       ...ep,
+      // Show custom label only if admin intentionally entered non-date text;
+      // otherwise prefill `releaseDate` with the episode's real timestamp so
+      // you can inspect or edit the exact release date/time anytime!
+      releasedAt: customLabel || "",
+      releaseDate: timestampMs ? toDatetimeLocalValue(timestampMs) : "",
       servers: ep.servers?.length ? ep.servers : BLANK_EPISODE.servers,
       downloadServers: ep.downloadServers?.length ? ep.downloadServers : BLANK_EPISODE.downloadServers,
       announce: false,
@@ -499,12 +511,22 @@ export default function AdminPage() {
     setBusy(true);
 
     try {
+      // Convert browser-local datetime picker value ("YYYY-MM-DDTHH:mm") into a full
+      // ISO string (`2026-11-29T12:18:00.000Z`) so server & client timezones match 100%!
+      const epPayload = { ...currentEpisodeForm };
+      if (epPayload.releaseDate) {
+        const d = new Date(epPayload.releaseDate);
+        if (Number.isFinite(d.getTime())) {
+          epPayload.releaseDate = d.toISOString();
+        }
+      }
+
       const res = await fetch("/api/admin/episodes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           seriesSlug: selectedSeriesSlug,
-          episode: currentEpisodeForm,
+          episode: epPayload,
           announce: currentEpisodeForm.announce,
         }),
       });
@@ -1800,7 +1822,14 @@ export default function AdminPage() {
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-zinc-400">
-                        {ep.servers?.length || 0} Player Servers · {ep.downloadServers?.length || 0} Downloads · 👁 {Number(ep.views || 0).toLocaleString()} Views · {ep.quality || "4K"}
+                        {(() => {
+                          const { timestampMs, customLabel } = resolveEpisodeReleaseInfo(
+                            ep,
+                            selectedSeries?.updatedAt || selectedSeries?.createdAt
+                          );
+                          const liveTime = customLabel || (timestampMs ? formatLiveReleaseTime(timestampMs) : "Recent");
+                          return `${liveTime} · ${ep.servers?.length || 0} Servers · 👁 ${Number(ep.views || 0).toLocaleString()} Views · ${ep.quality || "4K"}`;
+                        })()}
                       </p>
                     </div>
 
@@ -1939,17 +1968,46 @@ export default function AdminPage() {
                     }
                   />
                 </div>
-                <div>
-                  <label className={labelClass}>Release Date / Text</label>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className={labelClass}>Release Date &amp; Time (Auto if empty)</label>
+                    {currentEpisodeForm.releaseDate ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCurrentEpisodeForm((p) => ({
+                            ...p,
+                            releaseDate: "",
+                            releasedAt: "",
+                          }))
+                        }
+                        className="text-[10px] font-bold text-orange-400 hover:underline"
+                      >
+                        ↺ Reset to Now (Auto)
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-bold text-emerald-400">
+                        ⚡ Auto Real-Time
+                      </span>
+                    )}
+                  </div>
                   <input
-                    type="text"
-                    placeholder="e.g. Today, 2 hours ago"
+                    type="datetime-local"
                     className={inputClass}
-                    value={currentEpisodeForm.releasedAt}
+                    value={currentEpisodeForm.releaseDate || ""}
                     onChange={(e) =>
-                      setCurrentEpisodeForm((p) => ({ ...p, releasedAt: e.target.value }))
+                      setCurrentEpisodeForm((p) => ({
+                        ...p,
+                        releaseDate: e.target.value,
+                        releasedAt: "",
+                      }))
                     }
                   />
+                  <p className="text-[10px] text-zinc-500">
+                    Leave empty to use real current time — automatically updates live:{" "}
+                    <span className="text-zinc-300">Just now → 4m ago → 2h ago → Yesterday → 3d ago</span>.
+                    Or pick any custom release date/time above.
+                  </p>
                 </div>
               </div>
 

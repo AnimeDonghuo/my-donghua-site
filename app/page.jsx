@@ -7,6 +7,7 @@ import {
 } from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
 import FeaturedCarousel from "@/components/FeaturedCarousel";
+import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
 export const dynamic = "force-dynamic";
 
@@ -275,7 +276,11 @@ export default async function HomePage({ searchParams }) {
                         </h3>
                         <p className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                           <span>{ep.subtitle || "English"} Sub</span>
-                          <span>{ep.releasedAt || "Recent"}</span>
+                          <LiveReleaseBadge
+                            ep={ep}
+                            seriesDate={ep._seriesDate}
+                            fallback="Recent"
+                          />
                         </p>
                       </div>
                     </Link>

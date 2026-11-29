@@ -5,6 +5,7 @@ import { validatePublishAuth } from "@/lib/auth";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 import { resolveServerList } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
+import { parseAdminReleaseInput } from "@/lib/release-time";
 
 export const runtime = "nodejs";
 
@@ -234,11 +235,17 @@ export async function POST(request) {
       const existingIdx = seriesDoc.episodes.findIndex((e) => e.number === Number(number));
       const existingEp = existingIdx >= 0 ? seriesDoc.episodes[existingIdx] : null;
 
+      const fallbackPubDate = existingEp?.addedAt ? new Date(existingEp.addedAt) : new Date();
+      const { releaseDate: parsedPubDate, customLabel: pubCustomLabel } = parseAdminReleaseInput(
+        releasedAt,
+        fallbackPubDate
+      );
+
       const newEp = {
         number: Number(number),
         season: Number(season) || 1,
         title: title || `Episode ${number}`,
-        releasedAt: releasedAt || "Today",
+        releasedAt: pubCustomLabel,
         subtitle: subtitle || "English",
         quality: quality || "4K",
         views: Number(existingEp?.views || 0),
@@ -246,7 +253,7 @@ export async function POST(request) {
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
         telegramAnnounced: existingEp?.telegramAnnounced || false,
         telegramMessageId: existingEp?.telegramMessageId || "",
-        addedAt: existingEp?.addedAt || new Date(),
+        addedAt: parsedPubDate,
       };
 
       // Check if episode already exists, replace or append

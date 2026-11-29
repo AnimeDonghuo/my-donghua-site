@@ -5,6 +5,7 @@ import { resolveServerList } from "@/lib/player-resolver";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 import EpisodeEngagement, { EpisodeStatsBar } from "@/components/EpisodeEngagement";
+import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
 export const dynamic = "force-dynamic";
 
@@ -132,6 +133,16 @@ export default async function WatchPage({ params }) {
             initialSeriesViews={Number(series.views || 0)}
             isMovie={isMovie}
           />
+          {!isMovie && (
+            <span className="rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-zinc-400">
+              🕒{" "}
+              <LiveReleaseBadge
+                ep={episode}
+                seriesDate={series.updatedAt || series.createdAt}
+                fallback="Recent"
+              />
+            </span>
+          )}
           <span className="rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-orange-400 font-bold">
             {episode.quality || "4K Ultra HD"}
           </span>

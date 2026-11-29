@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import DownloadPanel from "@/components/DownloadPanel";
+import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
@@ -268,7 +269,11 @@ export default async function SeriesDetailsPage({ params }) {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
-                  <span>{ep.releasedAt || "Available"}</span>
+                  <LiveReleaseBadge
+                    ep={ep}
+                    seriesDate={series.updatedAt || series.createdAt}
+                    fallback="Available"
+                  />
                   <span className="font-bold text-orange-400">▶ Stream</span>
                 </div>
               </Link>

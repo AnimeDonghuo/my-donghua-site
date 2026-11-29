@@ -5,6 +5,7 @@ import Series from "@/models/Series";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
+import { parseAdminReleaseInput } from "@/lib/release-time";
 
 export const runtime = "nodejs";
 
@@ -81,11 +82,28 @@ export async function POST(request) {
       });
     }
 
+    // Resolve real release timestamp & optional custom label:
+    // - If left empty (Auto): new episodes use `new Date()`; edited episodes keep their
+    //   existing `addedAt` unless `episode.releaseDate` was explicitly edited.
+    // - If admin picked an explicit `releaseDate` (datetime picker) OR typed a relative/date
+    //   phrase like "4 min ago", "2 hours ago", "Yesterday", "2026-11-29": convert to a real
+    //   `Date` in `addedAt` and clear static text (`releasedAt: ""`) so it keeps ticking live!
+    const fallbackTimestamp =
+      existingEp?.addedAt && existingIndex >= 0 && episode.bumpToTop !== true
+        ? new Date(existingEp.addedAt)
+        : new Date();
+
+    const explicitInput = String(episode.releaseDate || episode.releasedAt || "").trim();
+    const { releaseDate: resolvedDate, customLabel } = parseAdminReleaseInput(
+      explicitInput,
+      fallbackTimestamp
+    );
+
     const episodeData = {
       number: epNum,
       season: Number(episode.season) || 1,
       title: episode.title || `Episode ${epNum}`,
-      releasedAt: episode.releasedAt || "Today",
+      releasedAt: customLabel,
       subtitle: episode.subtitle || "English",
       quality: episode.quality || "4K",
       synopsis: episode.synopsis || "",
@@ -94,14 +112,7 @@ export async function POST(request) {
       downloadServers: cleanDownloads(episode.downloadServers),
       telegramAnnounced: existingEp?.telegramAnnounced || false,
       telegramMessageId: existingEp?.telegramMessageId || "",
-      // If saving a NEW episode OR explicitly marking releasedAt="Today" / updating servers,
-      // bump `addedAt` to `new Date()` when it's a brand-new episode or bumpLatest is not false
-      addedAt:
-        existingEp && episode.keepOriginalDate
-          ? existingEp.addedAt
-          : existingEp?.addedAt && existingIndex >= 0 && episode.bumpToTop !== true
-          ? existingEp.addedAt
-          : new Date(),
+      addedAt: resolvedDate,
     };
 
     if (existingIndex >= 0) {

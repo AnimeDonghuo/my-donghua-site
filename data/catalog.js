@@ -467,6 +467,7 @@ export async function getLatestEpisodes(providedCatalog = null) {
         cover: series.cover,
         type: series.type,
         status: series.status,
+        _seriesDate: series.updatedAt || series.createdAt || null,
         ...ep,
         _sortTime: sortTime,
         _ageRank: parseReleasedAtAgeRank(ep.releasedAt),
