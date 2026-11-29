@@ -2301,6 +2301,11 @@ export default function AdminPage() {
                         <span className="text-red-400">none {whInfo?.error ? `— ${whInfo.error}` : ""}</span>
                       )}
                     </p>
+                    {whInfo?.autoConnected && (
+                      <p className="text-emerald-400 font-bold">
+                        ⚡ Webhook was missing — it was re-registered automatically just now.
+                      </p>
+                    )}
                     {whInfo?.url && (
                       <p className="text-zinc-500">
                         Pending updates: <span className="text-zinc-300 font-bold">{whInfo.pendingUpdates}</span>

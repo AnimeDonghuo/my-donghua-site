@@ -145,7 +145,9 @@ export async function POST(request) {
       });
     }
 
-    // Ask Telegram what webhook is actually registered (diagnostics)
+    // Ask Telegram what webhook is actually registered (diagnostics) —
+    // and SELF-HEAL: if nothing is registered, register it right now, so
+    // merely opening the admin panel re-connects a dropped bot.
     if (action === "webhook_info") {
       const config = await getTelegramConfig();
       if (!config.token) {
@@ -155,6 +157,35 @@ export async function POST(request) {
       const data = await res.json();
       if (!data.ok) {
         return NextResponse.json({ ok: false, error: data.description || "getWebhookInfo failed" });
+      }
+      let url = data.result?.url || "";
+      let autoConnected = false;
+      if (!url) {
+        const tg = await readTgSettings();
+        const secret = crypto.randomBytes(18).toString("hex");
+        await writeTgSettings({ ...tg, webhookSecret: secret });
+        const siteUrl = await getSiteUrl();
+        const webhookUrl = `${siteUrl}/api/telegram/webhook`;
+        const setRes = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: webhookUrl,
+            secret_token: secret,
+            allowed_updates: ["message"],
+            drop_pending_updates: true,
+          }),
+        });
+        const setData = await setRes.json();
+        if (!setData.ok) {
+          return NextResponse.json({
+            ok: false,
+            error: `Webhook was not registered and auto-connect failed: ${setData.description || "setWebhook rejected"}`,
+          });
+        }
+        url = webhookUrl;
+        autoConnected = true;
+        setWebhookStatus({ configured: true, url: webhookUrl, lastSet: Date.now() });
       }
       // Also identify the bot itself, so you can verify you're chatting the right one
       let botUsername = "";
@@ -167,7 +198,8 @@ export async function POST(request) {
       }
       return NextResponse.json({
         ok: true,
-        url: data.result?.url || "",
+        url,
+        autoConnected,
         pendingUpdates: data.result?.pending_update_count ?? 0,
         lastError: data.result?.last_error_message || "",
         lastUpdateTime: data.result?.last_update_time || 0,
