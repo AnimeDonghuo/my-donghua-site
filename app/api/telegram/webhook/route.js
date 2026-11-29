@@ -173,7 +173,11 @@ export async function POST(request) {
     const expectedSecret = tg.webhookSecret || process.env.TELEGRAM_WEBHOOK_SECRET || "";
     const secret = new URL(request.url).searchParams.get("secret_token") || "";
     if (!expectedSecret || secret !== expectedSecret) {
-      recordWebhookHit({ decision: "rejected: bad/missing secret" });
+      recordWebhookHit({
+        decision: !expectedSecret
+          ? "rejected: server has NO webhook secret → click Connect Webhook to Bot"
+          : "rejected: secret mismatch → click Connect Webhook to Bot to re-sync",
+      });
       return NextResponse.json({ ok: false }, { status: 403 });
     }
 
@@ -204,6 +208,7 @@ export async function POST(request) {
       } catch {
         // reply failure is not fatal
       }
+      return NextResponse.json({ ok: true });
     };
 
     const unknownSender = envOwner

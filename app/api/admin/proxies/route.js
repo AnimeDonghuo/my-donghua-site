@@ -133,17 +133,19 @@ export async function POST(request) {
       });
     }
 
-    // Connect the Telegram webhook so bot commands (/proxy ...) work
+    // Connect the Telegram webhook so bot commands (/proxy ...) work.
+    // ALWAYS generates a fresh secret and re-registers in one shot: one click
+    // guarantees the secret Telegram sends == the secret the server expects,
+    // no matter what the previous state was (also drops the stale backlog of
+    // previously-failed deliveries so old retries don't flood the chat).
     if (action === "connect_webhook") {
       const config = await getTelegramConfig();
       if (!config.token) {
         return NextResponse.json({ ok: false, error: "Set the Telegram bot token first." });
       }
       const tg = await readTgSettings();
-      const secret = tg.webhookSecret || crypto.randomBytes(18).toString("hex");
-      if (!tg.webhookSecret) {
-        await writeTgSettings({ ...tg, webhookSecret: secret });
-      }
+      const secret = crypto.randomBytes(18).toString("hex");
+      await writeTgSettings({ ...tg, webhookSecret: secret });
       const siteUrl = await getSiteUrl();
       const webhookUrl = `${siteUrl}/api/telegram/webhook`;
       const res = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
@@ -153,6 +155,7 @@ export async function POST(request) {
           url: webhookUrl,
           secret_token: secret,
           allowed_updates: ["message"],
+          drop_pending_updates: true,
         }),
       });
       const data = await res.json();
@@ -160,10 +163,26 @@ export async function POST(request) {
         return NextResponse.json({ ok: false, error: data.description || "setWebhook failed" });
       }
       setWebhookStatus({ configured: true, url: webhookUrl, lastSet: Date.now() });
+      // Confirm what Telegram actually has registered now
+      let confirmed = null;
+      try {
+        const infoRes = await fetch(`https://api.telegram.org/bot${config.token}/getWebhookInfo`);
+        const infoData = await infoRes.json();
+        if (infoData.ok) {
+          confirmed = {
+            url: infoData.result?.url || "",
+            pendingUpdates: infoData.result?.pending_update_count ?? 0,
+            lastError: infoData.result?.last_error_message || "",
+          };
+        }
+      } catch {
+        // confirmation is best-effort
+      }
       return NextResponse.json({
         ok: true,
-        message: `Webhook connected at ${webhookUrl}. Now send /admin to the bot once, then /proxy add http://host:port`,
+        message: `Webhook (re)connected at ${webhookUrl} with a fresh secret — old pending messages were dropped. Now send /status to the bot.`,
         webhookUrl,
+        confirmed,
       });
     }
 
