@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { getSeriesCatalog, getLatestEpisodes, getAllMovies } from "@/data/catalog";
+import { matchCatalogItems } from "@/lib/search-match";
 
-export const revalidate = 60; // ISR cache revalidation every 60s
+export const dynamic = "force-dynamic";
 
 export default async function HomePage({ searchParams }) {
   const params = await searchParams;
-  const query = (params?.q || "").toLowerCase().trim();
+  const rawQuery = (params?.q || "").trim();
+  const query = rawQuery.toLowerCase();
   const statusFilter = params?.status || "";
   const genreFilter = params?.genre || "";
   const yearFilter = params?.year || "";
@@ -25,18 +27,13 @@ export default async function HomePage({ searchParams }) {
   ).sort((a, b) => b - a);
 
   // Filter series based on user query/filters
-  const filteredItems = allCatalog.filter((item) => {
-    const matchQ =
-      !query ||
-      item.title.toLowerCase().includes(query) ||
-      (item.altTitle && item.altTitle.toLowerCase().includes(query)) ||
-      (item.genres && item.genres.some((g) => g.toLowerCase().includes(query)));
-
+  const queryMatched = rawQuery ? matchCatalogItems(allCatalog, rawQuery) : allCatalog;
+  const filteredItems = queryMatched.filter((item) => {
     const matchStatus = !statusFilter || item.status === statusFilter;
     const matchGenre = !genreFilter || (item.genres && item.genres.includes(genreFilter));
     const matchYear = !yearFilter || String(item.releaseYear) === String(yearFilter);
 
-    return matchQ && matchStatus && matchGenre && matchYear;
+    return matchStatus && matchGenre && matchYear;
   });
 
   // Highlight featured item

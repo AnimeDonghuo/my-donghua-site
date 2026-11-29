@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { getAllMovies } from "@/data/catalog";
 
+export const dynamic = "force-dynamic";
+
 export const metadata = {
   title: "Donghua Movies — Anime Donghuo",
   description: "Browse and watch high-definition original Chinese animation feature films in Ultra HD 4K.",

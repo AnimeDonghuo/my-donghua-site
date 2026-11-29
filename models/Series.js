@@ -34,6 +34,7 @@ const EpisodeSchema = new mongoose.Schema(
     downloadServers: { type: [DownloadServerSchema], default: [] },
     telegramAnnounced: { type: Boolean, default: false },
     telegramMessageId: { type: String, default: "" },
+    addedAt: { type: Date, default: Date.now },
   },
   { _id: false }
 );

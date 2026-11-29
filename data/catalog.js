@@ -1,5 +1,5 @@
-import { connectDB } from "@/lib/db";
-import Series from "@/models/Series";
+import { connectDB } from "../lib/db.js";
+import Series from "../models/Series.js";
 
 export const SERIES_CATALOG = [
   {
@@ -231,13 +231,11 @@ export async function getSeriesCatalog(filter = {}) {
     if (conn) {
       const query = { published: { $ne: false }, ...filter };
       const docs = await Series.find(query).sort({ updatedAt: -1 }).lean();
-      if (docs && docs.length > 0) {
-        const cleaned = docs.map(({ _id, __v, ...x }) => x);
-        if (!hasFilter) {
-          catalogCache = { data: cleaned, timestamp: now };
-        }
-        return cleaned;
+      const cleaned = (docs || []).map(({ _id, __v, ...x }) => x);
+      if (!hasFilter) {
+        catalogCache = { data: cleaned, timestamp: now };
       }
+      return cleaned;
     }
   } catch (e) {
     console.error("MongoDB catalog read error:", e.message);
@@ -255,11 +253,10 @@ export async function getSeriesBySlug(slug) {
   try {
     const conn = await connectDB();
     if (conn) {
-      const doc = await Series.findOne({ slug }).lean();
-      if (doc) {
-        const { _id, __v, ...cleaned } = doc;
-        return cleaned;
-      }
+      const doc = await Series.findOne({ slug, published: { $ne: false } }).lean();
+      if (!doc) return null;
+      const { _id, __v, ...cleaned } = doc;
+      return cleaned;
     }
   } catch (e) {
     console.error("MongoDB getSeriesBySlug error:", e.message);
@@ -270,9 +267,18 @@ export async function getSeriesBySlug(slug) {
 export async function getLatestEpisodes(providedCatalog = null) {
   const all = providedCatalog || (await getSeriesCatalog());
   const list = [];
-  all.forEach((series) => {
+  all.forEach((series, seriesIdx) => {
     if (series.contentType === "movie" || series.type === "Movie") return;
+    const seriesTime = series.updatedAt || series.createdAt
+      ? new Date(series.updatedAt || series.createdAt).getTime()
+      : (all.length - seriesIdx) * 1_000_000_000;
+
     (series.episodes || []).forEach((ep) => {
+      const epOrderOffset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
+      const sortTime = ep.addedAt
+        ? new Date(ep.addedAt).getTime()
+        : seriesTime + epOrderOffset;
+
       list.push({
         seriesSlug: series.slug,
         seriesTitle: series.title,
@@ -280,10 +286,20 @@ export async function getLatestEpisodes(providedCatalog = null) {
         type: series.type,
         status: series.status,
         ...ep,
+        _sortTime: sortTime,
       });
     });
   });
-  return list.reverse();
+
+  // Sort strictly NEWEST to OLDEST
+  list.sort((a, b) => {
+    if (b._sortTime !== a._sortTime) return b._sortTime - a._sortTime;
+    const seasonDiff = Number(b.season || 1) - Number(a.season || 1);
+    if (seasonDiff !== 0) return seasonDiff;
+    return Number(b.number || 0) - Number(a.number || 0);
+  });
+
+  return list.map(({ _sortTime, ...rest }) => rest);
 }
 
 export async function getAllMovies(providedCatalog = null) {

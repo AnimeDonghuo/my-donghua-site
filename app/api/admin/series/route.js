@@ -74,9 +74,13 @@ export async function POST(request) {
       body.slug = slugify(body.slug);
     }
 
-    // Default contentType fallback
-    if (!body.contentType) {
-      body.contentType = body.type === "Movie" ? "movie" : "series";
+    // Keep contentType and type consistent for movies vs series
+    if (body.contentType === "movie" || body.type === "Movie") {
+      body.contentType = "movie";
+      body.type = "Movie";
+    } else {
+      body.contentType = "series";
+      if (!body.type || body.type === "Movie") body.type = "3D Donghua";
     }
 
     // Strip empty player/download rows so saving never fails just because
@@ -136,11 +140,21 @@ export async function PUT(request) {
   try {
     await connectDB();
     const body = await request.json();
-    const { slug, ...updates } = body;
-    if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
+    const { slug, originalSlug, ...updates } = body;
+    const lookupSlug = slugify(originalSlug || slug);
+    const nextSlug = slugify(slug || originalSlug);
+    if (!lookupSlug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
 
     delete updates._id;
     delete updates.__v;
+    updates.slug = nextSlug;
+
+    if (updates.contentType === "movie" || updates.type === "Movie") {
+      updates.contentType = "movie";
+      updates.type = "Movie";
+    } else if (updates.contentType === "series") {
+      if (!updates.type || updates.type === "Movie") updates.type = "3D Donghua";
+    }
 
     // Strip empty player/download rows (same as POST)
     updates.streamingServers = await cleanServers(updates.streamingServers);
@@ -155,7 +169,7 @@ export async function PUT(request) {
       );
     }
 
-    const doc = await Series.findOneAndUpdate({ slug }, updates, {
+    const doc = await Series.findOneAndUpdate({ slug: lookupSlug }, updates, {
       new: true,
       runValidators: true,
     });
@@ -196,13 +210,20 @@ export async function PATCH(request) {
   }
   try {
     await connectDB();
-    const { slug, featured, published, status } = await request.json();
+    const { slug, featured, published, status, contentType, type } = await request.json();
     if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
 
     const updates = {};
     if (featured !== undefined) updates.featured = Boolean(featured);
     if (published !== undefined) updates.published = Boolean(published);
     if (status !== undefined) updates.status = status;
+    if (contentType === "movie" || type === "Movie") {
+      updates.contentType = "movie";
+      updates.type = "Movie";
+    } else if (contentType === "series") {
+      updates.contentType = "series";
+      updates.type = type && type !== "Movie" ? type : "3D Donghua";
+    }
 
     const doc = await Series.findOneAndUpdate({ slug }, updates, { new: true });
     if (!doc) return NextResponse.json({ error: "Item not found" }, { status: 404 });

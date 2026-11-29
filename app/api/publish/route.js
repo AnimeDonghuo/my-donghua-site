@@ -218,6 +218,17 @@ export async function POST(request) {
       const seriesDoc = await Series.findOne({ slug: seriesSlug });
       if (!seriesDoc) return NextResponse.json({ error: "Series not found" }, { status: 404 });
 
+      const priorSeriesTime = new Date(seriesDoc.updatedAt || seriesDoc.createdAt || 0).getTime();
+      seriesDoc.episodes.forEach((ep) => {
+        if (!ep.addedAt) {
+          const offset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
+          ep.addedAt = new Date(priorSeriesTime + offset);
+        }
+      });
+
+      const existingIdx = seriesDoc.episodes.findIndex((e) => e.number === Number(number));
+      const existingEp = existingIdx >= 0 ? seriesDoc.episodes[existingIdx] : null;
+
       const newEp = {
         number: Number(number),
         season: Number(season) || 1,
@@ -227,11 +238,12 @@ export async function POST(request) {
         quality: quality || "4K",
         servers: await resolveServerList(servers),
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
-        telegramAnnounced: false,
+        telegramAnnounced: existingEp?.telegramAnnounced || false,
+        telegramMessageId: existingEp?.telegramMessageId || "",
+        addedAt: existingEp?.addedAt || new Date(),
       };
 
       // Check if episode already exists, replace or append
-      const existingIdx = seriesDoc.episodes.findIndex((e) => e.number === Number(number));
       if (existingIdx >= 0) {
         seriesDoc.episodes[existingIdx] = newEp;
       } else {

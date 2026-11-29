@@ -29,17 +29,26 @@ export default async function WatchPage({ params }) {
   // Locate the episode (or default to movie servers if movie)
   let episode = (series.episodes || []).find((e) => e.number === epNumber);
 
-  // If it's a movie and no episode record, create a virtual episode representation
-  if (isMovie && !episode) {
+  // If it's a movie, prefer movie-level streamingServers with seamless fallback to Episode 1 servers
+  if (isMovie) {
+    const fallbackEp = episode || series.episodes?.[0] || null;
+    const movieServers =
+      series.streamingServers && series.streamingServers.length > 0
+        ? series.streamingServers
+        : fallbackEp?.servers || [];
+    const movieDownloads =
+      series.downloadServers && series.downloadServers.length > 0
+        ? series.downloadServers
+        : fallbackEp?.downloadServers || [];
     episode = {
       number: 1,
       season: 1,
       title: series.title,
       releasedAt: String(series.releaseYear || "2025"),
-      subtitle: series.subtitle || "English",
-      quality: series.quality || "4K",
-      servers: series.streamingServers || [],
-      downloadServers: series.downloadServers || [],
+      subtitle: series.subtitle || fallbackEp?.subtitle || "English",
+      quality: series.quality || fallbackEp?.quality || "4K",
+      servers: movieServers,
+      downloadServers: movieDownloads,
     };
   }
 

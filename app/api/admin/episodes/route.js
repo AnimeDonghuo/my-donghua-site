@@ -53,7 +53,18 @@ export async function POST(request) {
 
     const epNum = Number(episode.number);
     const existingIndex = series.episodes.findIndex((e) => e.number === epNum);
+    const priorSeriesTime = new Date(series.updatedAt || series.createdAt || 0).getTime();
 
+    // Backfill older episodes without addedAt so adding a new episode only pushes
+    // the new episode to the top of Latest Episode Releases
+    series.episodes.forEach((ep) => {
+      if (!ep.addedAt) {
+        const offset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
+        ep.addedAt = new Date(priorSeriesTime + offset);
+      }
+    });
+
+    const existingEp = existingIndex >= 0 ? series.episodes[existingIndex] : null;
     const episodeData = {
       number: epNum,
       season: Number(episode.season) || 1,
@@ -64,7 +75,9 @@ export async function POST(request) {
       synopsis: episode.synopsis || "",
       servers: await cleanServers(episode.servers),
       downloadServers: cleanDownloads(episode.downloadServers),
-      telegramAnnounced: false,
+      telegramAnnounced: existingEp?.telegramAnnounced || false,
+      telegramMessageId: existingEp?.telegramMessageId || "",
+      addedAt: existingEp?.addedAt || new Date(),
     };
 
     if (existingIndex >= 0) {

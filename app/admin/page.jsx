@@ -64,7 +64,10 @@ export default function AdminPage() {
   // Form states
   const [form, setForm] = useState(BLANK_FORM);
   const [isEditing, setIsEditing] = useState(false);
+  const [editingOriginalSlug, setEditingOriginalSlug] = useState("");
   const [genreInput, setGenreInput] = useState("Action, Cultivation, Fantasy");
+  const [confirmDeleteSlug, setConfirmDeleteSlug] = useState(null);
+  const [confirmDeleteEp, setConfirmDeleteEp] = useState(null);
 
   // Metadata import states
   const [importProvider, setImportProvider] = useState("anilist");
@@ -206,10 +209,14 @@ export default function AdminPage() {
   }
 
   function startEdit(item) {
+    const isItemMovie = item.contentType === "movie" || item.type === "Movie";
     setIsEditing(true);
+    setEditingOriginalSlug(item.slug || "");
     setForm({
       ...BLANK_FORM,
       ...item,
+      contentType: isItemMovie ? "movie" : "series",
+      type: isItemMovie ? "Movie" : item.type || "3D Donghua",
       streamingServers: item.streamingServers?.length ? item.streamingServers : BLANK_FORM.streamingServers,
       downloadServers: item.downloadServers?.length ? item.downloadServers : BLANK_FORM.downloadServers,
       announceTelegram: false,
@@ -221,6 +228,7 @@ export default function AdminPage() {
 
   function resetForm() {
     setIsEditing(false);
+    setEditingOriginalSlug("");
     setForm(BLANK_FORM);
     setGenreInput("Action, Cultivation, Fantasy");
   }
@@ -242,10 +250,14 @@ export default function AdminPage() {
     setBusy(true);
     try {
       const genres = genreInput.split(",").map((g) => g.trim()).filter(Boolean);
+      const isMovieForm = form.contentType === "movie" || form.type === "Movie";
       const payload = {
         ...form,
+        contentType: isMovieForm ? "movie" : "series",
+        type: isMovieForm ? "Movie" : (form.type && form.type !== "Movie" ? form.type : "3D Donghua"),
         genres,
         slug: slugify(form.slug || form.title),
+        ...(isEditing && editingOriginalSlug ? { originalSlug: editingOriginalSlug } : {}),
         streamingServers: cleanServers(form.streamingServers),
         downloadServers: cleanDownloads(form.downloadServers),
       };
@@ -273,7 +285,6 @@ export default function AdminPage() {
   }
 
   async function handleDelete(slug, title) {
-    if (!confirm(`Are you sure you want to permanently delete "${title}"? This cannot be undone.`)) return;
     try {
       const res = await fetch("/api/admin/series", {
         method: "DELETE",
@@ -282,6 +293,7 @@ export default function AdminPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Delete failed");
+      setConfirmDeleteSlug(null);
       notify(`"${title}" was deleted.`, "success");
       await loadData();
     } catch (e) {
@@ -327,22 +339,27 @@ export default function AdminPage() {
   }
 
   function applyImportResult(item) {
-    setForm((prev) => ({
-      ...prev,
-      title: item.title || prev.title,
-      altTitle: item.altTitle || prev.altTitle,
-      slug: slugify(item.title || prev.title),
-      synopsis: item.synopsis || prev.synopsis,
-      cover: item.cover || prev.cover,
-      banner: item.banner || prev.banner,
-      genres: item.genres?.length ? item.genres : prev.genres,
-      releaseYear: item.releaseYear || prev.releaseYear,
-      studio: item.studio || prev.studio,
-      rating: item.rating || prev.rating,
-      contentType: item.contentType || prev.contentType,
-      type: item.type || prev.type,
-      status: item.status || prev.status,
-    }));
+    setForm((prev) => {
+      // Preserve "movie" selection when the admin explicitly clicked "+ New Movie"
+      // or chose Standalone Movie (AniList/MAL often tag Donghua movies as ONA -> "series").
+      const keepMovie = prev.contentType === "movie" || item.contentType === "movie";
+      return {
+        ...prev,
+        title: item.title || prev.title,
+        altTitle: item.altTitle || prev.altTitle,
+        slug: isEditing ? prev.slug : slugify(item.title || prev.title),
+        synopsis: item.synopsis || prev.synopsis,
+        cover: item.cover || prev.cover,
+        banner: item.banner || prev.banner,
+        genres: item.genres?.length ? item.genres : prev.genres,
+        releaseYear: item.releaseYear || prev.releaseYear,
+        studio: item.studio || prev.studio,
+        rating: item.rating || prev.rating,
+        contentType: keepMovie ? "movie" : (item.contentType || prev.contentType),
+        type: keepMovie ? "Movie" : (item.type || prev.type),
+        status: keepMovie ? "Completed" : (item.status || prev.status),
+      };
+    });
     setGenreInput((item.genres || []).join(", "));
     setImportResults([]);
     notify(`Imported metadata for "${item.title}". You can now review and publish!`, "success");
@@ -412,7 +429,6 @@ export default function AdminPage() {
   }
 
   async function handleDeleteEpisode(number) {
-    if (!confirm(`Delete Episode ${number} from ${selectedSeries?.title}?`)) return;
     try {
       const res = await fetch("/api/admin/episodes", {
         method: "DELETE",
@@ -421,6 +437,7 @@ export default function AdminPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to delete episode");
+      setConfirmDeleteEp(null);
       notify(`Episode ${number} deleted.`, "success");
       await loadData();
     } catch (e) {
@@ -980,6 +997,19 @@ export default function AdminPage() {
                       >
                         {item.featured ? "Featured" : "Regular"}
                       </button>
+                      <button
+                        onClick={() =>
+                          handleTogglePatch(
+                            item.slug,
+                            "contentType",
+                            isMovie ? "series" : "movie"
+                          )
+                        }
+                        className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 font-semibold text-zinc-300 hover:border-orange-500 hover:text-white"
+                        title={isMovie ? "Move to Series" : "Move to Movies"}
+                      >
+                        {isMovie ? "→ Series" : "→ Movie"}
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-1">
@@ -1000,12 +1030,29 @@ export default function AdminPage() {
                       >
                         Edit
                       </button>
-                      <button
-                        onClick={() => handleDelete(item.slug, item.title)}
-                        className="rounded bg-red-950/80 px-2 py-1 font-semibold text-red-400 hover:bg-red-900"
-                      >
-                        Delete
-                      </button>
+                      {confirmDeleteSlug === item.slug ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => handleDelete(item.slug, item.title)}
+                            className="rounded bg-red-600 px-2 py-1 font-bold text-white hover:bg-red-500"
+                          >
+                            Confirm?
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteSlug(null)}
+                            className="rounded bg-zinc-800 px-1.5 py-1 text-zinc-400 hover:text-white"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteSlug(item.slug)}
+                          className="rounded bg-red-950/80 px-2 py-1 font-semibold text-red-400 hover:bg-red-900"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1647,12 +1694,29 @@ export default function AdminPage() {
                       >
                         Edit
                       </button>
-                      <button
-                        onClick={() => handleDeleteEpisode(ep.number)}
-                        className="rounded bg-red-950/80 px-2 py-1 text-xs font-semibold text-red-400 hover:bg-red-900"
-                      >
-                        ✕
-                      </button>
+                      {confirmDeleteEp === ep.number ? (
+                        <>
+                          <button
+                            onClick={() => handleDeleteEpisode(ep.number)}
+                            className="rounded bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-500"
+                          >
+                            Confirm?
+                          </button>
+                          <button
+                            onClick={() => setConfirmDeleteEp(null)}
+                            className="rounded bg-zinc-800 px-1.5 py-1 text-xs text-zinc-400 hover:text-white"
+                          >
+                            ✕
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteEp(ep.number)}
+                          className="rounded bg-red-950/80 px-2 py-1 text-xs font-semibold text-red-400 hover:bg-red-900"
+                        >
+                          ✕
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
