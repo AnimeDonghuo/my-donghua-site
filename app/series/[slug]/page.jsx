@@ -68,9 +68,9 @@ export default async function SeriesDetailsPage({ params }) {
           <img
             src={series.banner || series.cover}
             alt={series.title}
-            className="h-full w-full object-cover opacity-20 blur-sm brightness-50"
+            className="h-full w-full object-cover opacity-45 blur-[2px] brightness-90 saturate-110"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/80 to-zinc-950/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/70 to-zinc-950/25" />
         </div>
 
         {/* Content Details */}
@@ -131,7 +131,7 @@ export default async function SeriesDetailsPage({ params }) {
                   {series.status}
                 </span>
                 <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400">
-                  {series.releaseYear || "2026"}
+                  {series.releaseYear || new Date().getFullYear()}
                 </span>
                 <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400">
                   Sub: {series.subtitle || "English"}
@@ -268,7 +268,12 @@ export default async function SeriesDetailsPage({ params }) {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
-                  <span>{ep.releasedAt || "Available"}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span>{ep.releasedAt || "Available"}</span>
+                    {Number(ep.views || 0) > 0 && (
+                      <span className="text-zinc-500">· 👁 {Number(ep.views).toLocaleString()}</span>
+                    )}
+                  </span>
                   <span className="font-bold text-orange-400">▶ Stream</span>
                 </div>
               </Link>

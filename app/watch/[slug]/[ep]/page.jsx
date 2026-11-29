@@ -4,6 +4,7 @@ import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import { resolveServerList } from "@/lib/player-resolver";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
+import EpisodeEngagement, { EpisodeStatsBar } from "@/components/EpisodeEngagement";
 
 export const dynamic = "force-dynamic";
 
@@ -52,9 +53,10 @@ export default async function WatchPage({ params }) {
       number: 1,
       season: 1,
       title: series.title,
-      releasedAt: String(series.releaseYear || "2025"),
+      releasedAt: String(series.releaseYear || new Date().getFullYear()),
       subtitle: series.subtitle || fallbackEp?.subtitle || "English",
       quality: series.quality || fallbackEp?.quality || "4K",
+      views: Number(series.views || 0),
       servers: movieServers,
       downloadServers: movieDownloads,
     };
@@ -122,7 +124,14 @@ export default async function WatchPage({ params }) {
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <EpisodeStatsBar
+            slug={series.slug}
+            episodeNumber={episode.number}
+            initialViews={Number(episode.views || (isMovie ? series.views : 0) || 0)}
+            initialSeriesViews={Number(series.views || 0)}
+            isMovie={isMovie}
+          />
           <span className="rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-orange-400 font-bold">
             {episode.quality || "4K Ultra HD"}
           </span>
@@ -238,7 +247,15 @@ export default async function WatchPage({ params }) {
         </div>
       </div>
 
-      {/* 6. RECOMMENDED DONGHUA */}
+      {/* 6. PUBLIC EPISODE COMMENTS (Admin-only Delete Moderation) */}
+      <EpisodeEngagement
+        slug={series.slug}
+        seriesTitle={series.title}
+        episodeNumber={episode.number}
+        isMovie={isMovie}
+      />
+
+      {/* 7. RECOMMENDED DONGHUA */}
       {related.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between border-b border-zinc-800 pb-3">

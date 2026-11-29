@@ -119,7 +119,6 @@ export async function POST(request) {
             title: doc.title,
             season: doc.totalSeasons || 1,
             episodeNumber: isMovie ? null : (firstEp?.number || 1),
-            totalEpisodes: doc.episodes?.length || 1,
             subtitle: doc.subtitle || "English",
             quality: doc.quality || "4K",
             posterUrl: doc.cover,
@@ -182,6 +181,7 @@ export async function PUT(request) {
           const offset = Number(ep?.season || 1) * 100000 + Number(ep?.number || 0);
           return {
             ...ep,
+            views: Number(ep?.views ?? prev?.views ?? 0),
             addedAt: ep?.addedAt
               ? new Date(ep.addedAt)
               : prev?.addedAt
@@ -214,7 +214,6 @@ export async function PUT(request) {
           title: doc.title,
           season: latestEp?.season || doc.totalSeasons || 1,
           episodeNumber: isMovie ? null : latestEp?.number,
-          totalEpisodes: doc.episodes?.length || 1,
           subtitle: latestEp?.subtitle || doc.subtitle || "English",
           quality: latestEp?.quality || doc.quality || "4K",
           posterUrl: doc.cover,

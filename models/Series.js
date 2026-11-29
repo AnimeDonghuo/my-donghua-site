@@ -30,6 +30,7 @@ const EpisodeSchema = new mongoose.Schema(
     subtitle: { type: String, default: "English" }, // "English", "Indonesian", "Both"
     quality: { type: String, default: "4K" }, // "480p", "720p", "1080p", "4K"
     synopsis: { type: String, default: "" },
+    views: { type: Number, default: 0 },
     servers: { type: [ServerSchema], default: [] },
     downloadServers: { type: [DownloadServerSchema], default: [] },
     telegramAnnounced: { type: Boolean, default: false },

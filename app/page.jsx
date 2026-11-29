@@ -28,9 +28,18 @@ export default async function HomePage({ searchParams }) {
     new Set(allCatalog.flatMap((s) => s.genres || []))
   ).filter(Boolean);
 
-  const allYears = Array.from(
-    new Set(allCatalog.map((s) => s.releaseYear).filter(Boolean))
-  ).sort((a, b) => b - a);
+  // Distinct genres and auto-updating calendar years for filters:
+  // Automatically includes the live current year (`new Date().getFullYear()` — so the
+  // instant the calendar turns to 2027, 2028, 2029..., that year appears automatically
+  // with zero code edits!) plus the previous 4 rolling years AND any years in the DB.
+  const currentYear = new Date().getFullYear();
+  const rollingYears = Array.from({ length: 5 }, (_, idx) => currentYear - idx);
+  const catalogYears = allCatalog
+    .map((s) => Number(s.releaseYear))
+    .filter((y) => Number.isFinite(y) && y > 1990);
+  const allYears = Array.from(new Set([...rollingYears, ...catalogYears])).sort(
+    (a, b) => b - a
+  );
 
   // Filter series based on user query/filters
   const queryMatched = rawQuery ? matchCatalogItems(allCatalog, rawQuery) : allCatalog;
@@ -149,10 +158,30 @@ export default async function HomePage({ searchParams }) {
           ))}
 
           <span className="ml-3 text-zinc-500 font-bold uppercase">Year:</span>
-          {allYears.slice(0, 5).map((yr) => (
+          <Link
+            href={`/${
+              [
+                statusFilter ? `status=${encodeURIComponent(statusFilter)}` : "",
+                genreFilter ? `genre=${encodeURIComponent(genreFilter)}` : "",
+              ]
+                .filter(Boolean)
+                .join("&")
+                .replace(/^(.+)$/, "?$1")
+            }`}
+            className={`rounded-md px-2 py-0.5 transition ${
+              !yearFilter
+                ? "bg-orange-600/20 text-orange-400 font-bold border border-orange-600/40"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            All
+          </Link>
+          {allYears.slice(0, 6).map((yr) => (
             <Link
               key={yr}
-              href={`/?year=${yr}${statusFilter ? `&status=${statusFilter}` : ""}`}
+              href={`/?year=${yr}${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}${
+                genreFilter ? `&genre=${encodeURIComponent(genreFilter)}` : ""
+              }`}
               className={`rounded-md px-2 py-0.5 transition ${
                 yearFilter === String(yr)
                   ? "bg-orange-600/20 text-orange-400 font-bold border border-orange-600/40"
@@ -242,7 +271,12 @@ export default async function HomePage({ searchParams }) {
                         </h3>
                         <p className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                           <span>{ep.subtitle || "English"} Sub</span>
-                          <span>{ep.releasedAt || "Recent"}</span>
+                          <span className="flex items-center gap-1.5">
+                            {Number(ep.views || 0) > 0 && (
+                              <span className="text-zinc-500">👁 {Number(ep.views).toLocaleString()}</span>
+                            )}
+                            <span>{ep.releasedAt || "Recent"}</span>
+                          </span>
                         </p>
                       </div>
                     </Link>
@@ -520,7 +554,7 @@ function ContentCard({ item }) {
           {item.title}
         </h3>
         <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
-          <span>{item.releaseYear || "2026"}</span>
+          <span>{item.releaseYear || new Date().getFullYear()}</span>
           <span className="truncate max-w-[80px]">{(item.genres || []).slice(0, 1).join("")}</span>
         </div>
       </div>

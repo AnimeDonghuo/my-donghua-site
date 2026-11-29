@@ -129,16 +129,16 @@ export default function FeaturedCarousel({ items = [] }) {
               }}
               className="relative min-w-0 overflow-hidden min-h-[380px] sm:min-h-[420px] md:min-h-[450px] flex flex-col justify-end"
             >
-              {/* Background Poster / Banner */}
+              {/* Background Poster / Banner — vivid, crisp artwork with bottom text readability */}
               <img
                 src={item.banner || item.cover || "https://placehold.co/1200x600/111111/ea580c?text=Anime+Donghuo"}
                 alt={item.title}
-                className="absolute inset-0 h-full w-full object-cover object-center opacity-45 brightness-75 pointer-events-none"
+                className="absolute inset-0 h-full w-full object-cover object-center opacity-90 brightness-100 contrast-105 saturate-110 pointer-events-none"
               />
 
-              {/* Dark & Orange Atmospheric Gradients */}
-              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/75 to-zinc-950/20 pointer-events-none" />
-              <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/50 to-transparent pointer-events-none" />
+              {/* Subtle Bottom & Left Readability Vignette (keeps top/center artwork bright & vibrant!) */}
+              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/45 to-transparent pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-r from-zinc-950/80 via-zinc-950/25 to-transparent pointer-events-none" />
 
               {/* Foreground Content — strict w-full min-w-0 max-w-3xl overflow-hidden */}
               <div className="relative z-10 w-full min-w-0 max-w-3xl overflow-hidden flex flex-col justify-end p-5 pb-12 sm:p-10 sm:pb-14">

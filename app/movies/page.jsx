@@ -65,7 +65,7 @@ export default async function MoviesPage() {
                 {movie.title}
               </h3>
               <p className="mt-1 text-[11px] text-zinc-400">
-                {movie.releaseYear || "2025"} · {movie.subtitle || "English"} Sub
+                {movie.releaseYear || new Date().getFullYear()} · {movie.subtitle || "English"} Sub
               </p>
             </div>
           </Link>
