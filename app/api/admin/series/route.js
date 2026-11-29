@@ -105,6 +105,19 @@ export async function POST(request) {
       body.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
     }
 
+    // For Multi-Part Movies: if `streamingServers` wasn't explicitly set, mirror Part 1's
+    // servers into `streamingServers` so legacy callers / single-link fallbacks always work.
+    if (
+      body.contentType === "movie" &&
+      body.streamingServers.length === 0 &&
+      Array.isArray(body.episodes) &&
+      body.episodes.length > 0 &&
+      Array.isArray(body.episodes[0]?.servers) &&
+      body.episodes[0].servers.length > 0
+    ) {
+      body.streamingServers = body.episodes[0].servers;
+    }
+
     const doc = await Series.create(body);
     invalidateCatalogCache();
 
@@ -115,10 +128,12 @@ export async function POST(request) {
         if (config.isConfigured) {
           const isMovie = doc.contentType === "movie";
           const firstEp = doc.episodes?.[0];
+          const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
           await sendTelegramAnnouncement({
             title: doc.title,
             season: doc.totalSeasons || 1,
             episodeNumber: isMovie ? null : (firstEp?.number || 1),
+            totalEpisodes: moviePartsCount > 1 ? moviePartsCount : null,
             subtitle: doc.subtitle || "English",
             quality: doc.quality || "4K",
             posterUrl: doc.cover,
@@ -193,6 +208,17 @@ export async function PUT(request) {
         })
       );
       updates.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
+
+      // For Multi-Part Movies: sync Part 1's servers into `streamingServers` when empty
+      if (
+        updates.contentType === "movie" &&
+        updates.streamingServers.length === 0 &&
+        updates.episodes.length > 0 &&
+        Array.isArray(updates.episodes[0]?.servers) &&
+        updates.episodes[0].servers.length > 0
+      ) {
+        updates.streamingServers = updates.episodes[0].servers;
+      }
     } else {
       delete updates.episodes;
     }
@@ -210,10 +236,12 @@ export async function PUT(request) {
       try {
         const isMovie = doc.contentType === "movie";
         const latestEp = doc.episodes?.[doc.episodes.length - 1];
+        const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
         await sendTelegramAnnouncement({
           title: doc.title,
           season: latestEp?.season || doc.totalSeasons || 1,
           episodeNumber: isMovie ? null : latestEp?.number,
+          totalEpisodes: moviePartsCount > 1 ? moviePartsCount : null,
           subtitle: latestEp?.subtitle || doc.subtitle || "English",
           quality: latestEp?.quality || doc.quality || "4K",
           posterUrl: doc.cover,

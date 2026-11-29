@@ -19,6 +19,15 @@ export async function generateMetadata({ params }) {
   const siteName = siteConfig.siteName || "Anime Donghuo";
   if (!series) return { title: `Episode Not Found — ${siteName}` };
   const epNum = Number(ep);
+  const isMovie = series.contentType === "movie" || series.type === "Movie";
+  const isMultiPartMovie = isMovie && Array.isArray(series.episodes) && series.episodes.length > 1;
+  if (isMovie) {
+    const partSuffix = isMultiPartMovie ? ` Part ${epNum}` : "";
+    return {
+      title: `Watch ${series.title}${partSuffix} [Movie] ${series.quality || "4K"} — ${siteName}`,
+      description: `Stream or download ${series.title}${partSuffix} in ${series.quality || "4K"} Ultra HD with ${series.subtitle || "English"} subtitles on ${siteName}.`,
+    };
+  }
   return {
     title: `Watch ${series.title} Episode ${epNum} 4K — ${siteName}`,
     description: `Stream or download ${series.title} Episode ${epNum} in 4K Ultra HD with English subtitles on ${siteName}.`,
@@ -37,36 +46,75 @@ export default async function WatchPage({ params }) {
   if (!series) return notFound();
 
   const isMovie = series.contentType === "movie" || series.type === "Movie";
+  const sortedEpisodes = [...(series.episodes || [])].sort(
+    (a, b) => Number(a.number || 0) - Number(b.number || 0)
+  );
+  const isMultiPartMovie = isMovie && sortedEpisodes.length > 1;
 
-  // Locate the episode (or default to movie servers if movie)
-  let episode = (series.episodes || []).find((e) => e.number === epNumber);
+  // Locate the episode or movie part
+  let episode = sortedEpisodes.find((e) => Number(e.number) === epNumber);
 
-  // If it's a movie, prefer movie-level streamingServers with seamless fallback to
-  // any episode that holds servers (e.g. if converted from a series/special like Ep 504)
   if (isMovie) {
-    const epsWithServers = [...(series.episodes || [])]
-      .reverse()
-      .find((e) => Array.isArray(e?.servers) && e.servers.length > 0);
-    const fallbackEp = episode || epsWithServers || series.episodes?.[series.episodes.length - 1] || null;
-    const movieServers =
-      series.streamingServers && series.streamingServers.length > 0
-        ? series.streamingServers
-        : fallbackEp?.servers || [];
-    const movieDownloads =
-      series.downloadServers && series.downloadServers.length > 0
-        ? series.downloadServers
-        : fallbackEp?.downloadServers || [];
-    episode = {
-      number: 1,
-      season: 1,
-      title: series.title,
-      releasedAt: String(series.releaseYear || new Date().getFullYear()),
-      subtitle: series.subtitle || fallbackEp?.subtitle || "English",
-      quality: series.quality || fallbackEp?.quality || "4K",
-      views: Number(series.views || 0),
-      servers: movieServers,
-      downloadServers: movieDownloads,
-    };
+    if (isMultiPartMovie) {
+      // Multi-Part Movie (Part 1, Part 2, Part 3...):
+      // Match requested part number (`/watch/<slug>/1`, `/watch/<slug>/2`, ...),
+      // or gracefully fall back to Part 1 if someone opened `/watch/<slug>/1` before renumbering.
+      const matchedPart = episode || (epNumber === 1 ? sortedEpisodes[0] : null);
+      if (!matchedPart) return notFound();
+      const partServers =
+        Array.isArray(matchedPart.servers) && matchedPart.servers.length > 0
+          ? matchedPart.servers
+          : matchedPart.number === sortedEpisodes[0]?.number &&
+            Array.isArray(series.streamingServers) &&
+            series.streamingServers.length > 0
+          ? series.streamingServers
+          : [];
+      const partDownloads =
+        Array.isArray(matchedPart.downloadServers) && matchedPart.downloadServers.length > 0
+          ? matchedPart.downloadServers
+          : Array.isArray(series.downloadServers)
+          ? series.downloadServers
+          : [];
+      episode = {
+        ...matchedPart,
+        number: Number(matchedPart.number || 1),
+        season: 1,
+        title: matchedPart.title || `Part ${matchedPart.number || 1}`,
+        releasedAt: matchedPart.releasedAt || String(series.releaseYear || new Date().getFullYear()),
+        subtitle: matchedPart.subtitle || series.subtitle || "English",
+        quality: matchedPart.quality || series.quality || "4K",
+        views: Number(matchedPart.views || series.views || 0),
+        servers: partServers,
+        downloadServers: partDownloads,
+      };
+    } else {
+      // Single-Part Movie: prefer movie-level `streamingServers` with seamless fallback
+      // to `episodes[0]` or any episode that holds servers (100% backward-compatible).
+      const epsWithServers = [...sortedEpisodes]
+        .reverse()
+        .find((e) => Array.isArray(e?.servers) && e.servers.length > 0);
+      const fallbackEp =
+        episode || epsWithServers || sortedEpisodes[sortedEpisodes.length - 1] || null;
+      const movieServers =
+        series.streamingServers && series.streamingServers.length > 0
+          ? series.streamingServers
+          : fallbackEp?.servers || [];
+      const movieDownloads =
+        series.downloadServers && series.downloadServers.length > 0
+          ? series.downloadServers
+          : fallbackEp?.downloadServers || [];
+      episode = {
+        number: 1,
+        season: 1,
+        title: series.title,
+        releasedAt: String(series.releaseYear || new Date().getFullYear()),
+        subtitle: series.subtitle || fallbackEp?.subtitle || "English",
+        quality: series.quality || fallbackEp?.quality || "4K",
+        views: Number(series.views || 0),
+        servers: movieServers,
+        downloadServers: movieDownloads,
+      };
+    }
   }
 
   if (!episode) return notFound();
@@ -79,11 +127,26 @@ export default async function WatchPage({ params }) {
   //   eliminating both SSR wait AND Dailymotion iframe "forbidden" errors!
   const playerServers = await resolveServerList(episode.servers, { deadlineMs: 0 });
 
-  // Find previous and next episodes
-  const sortedEpisodes = [...(series.episodes || [])].sort((a, b) => a.number - b.number);
-  const currentIndex = sortedEpisodes.findIndex((e) => e.number === epNumber);
-  const prevEp = currentIndex > 0 ? sortedEpisodes[currentIndex - 1] : null;
-  const nextEp = currentIndex >= 0 && currentIndex < sortedEpisodes.length - 1 ? sortedEpisodes[currentIndex + 1] : null;
+  // Find previous and next episodes (or movie parts when multi-part movie)
+  const hasPartOrEpNav = !isMovie || isMultiPartMovie;
+  const currentIndex = hasPartOrEpNav
+    ? sortedEpisodes.findIndex((e) => Number(e.number) === Number(episode.number))
+    : -1;
+  const prevEp =
+    hasPartOrEpNav && currentIndex > 0 ? sortedEpisodes[currentIndex - 1] : null;
+  const nextEp =
+    hasPartOrEpNav && currentIndex >= 0 && currentIndex < sortedEpisodes.length - 1
+      ? sortedEpisodes[currentIndex + 1]
+      : null;
+
+  const unitLabel = isMovie ? "Part" : "Episode";
+  const currentPartSubtitle =
+    episode.title &&
+    episode.title !== `Episode ${episode.number}` &&
+    episode.title !== `Part ${episode.number}` &&
+    episode.title !== series.title
+      ? episode.title
+      : "";
 
   // Related recommendations
   const related = allCatalog.filter((s) => s.slug !== series.slug).slice(0, 6);
@@ -102,12 +165,24 @@ export default async function WatchPage({ params }) {
       <nav className="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-400">
         <Link href="/" className="hover:text-white transition">Home</Link>
         <span>/</span>
-        <Link href={isMovie ? "/movies" : `/series/${series.slug}`} className="hover:text-white transition">
+        {isMovie && (
+          <>
+            <Link href="/movies" className="hover:text-white transition">
+              Movies
+            </Link>
+            <span>/</span>
+          </>
+        )}
+        <Link href={`/series/${series.slug}`} className="hover:text-white transition">
           {series.title}
         </Link>
         <span>/</span>
         <span className="text-orange-400 font-bold">
-          {isMovie ? "Movie" : `Episode ${episode.number}`}
+          {isMultiPartMovie
+            ? `Part ${episode.number} of ${sortedEpisodes.length}`
+            : isMovie
+            ? "Movie"
+            : `Episode ${episode.number}`}
         </span>
       </nav>
 
@@ -115,11 +190,16 @@ export default async function WatchPage({ params }) {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-zinc-800/80 pb-3.5">
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-black text-white sm:text-2xl break-words">
-            {series.title} {isMovie ? "[Movie]" : `— Episode ${episode.number}`}
+            {series.title}{" "}
+            {isMultiPartMovie
+              ? `— Part ${episode.number}`
+              : isMovie
+              ? "[Movie]"
+              : `— Episode ${episode.number}`}
           </h1>
-          {episode.title && episode.title !== `Episode ${episode.number}` && (
+          {currentPartSubtitle && (
             <p className="text-xs font-semibold text-orange-400 mt-0.5">
-              {episode.title}
+              {currentPartSubtitle}
             </p>
           )}
         </div>
@@ -154,7 +234,7 @@ export default async function WatchPage({ params }) {
       {/* 1. VIDEO PLAYER (Multi-server, interactive controls, share, report) */}
       <VideoPlayer
         servers={playerServers}
-        title={series.title}
+        title={isMultiPartMovie ? `${series.title} (Part ${episode.number})` : series.title}
         episodeNumber={episode.number}
         slug={series.slug}
         siteName={siteConfig.siteName}
@@ -162,47 +242,116 @@ export default async function WatchPage({ params }) {
         prevEpUrl={prevEp ? `/watch/${series.slug}/${prevEp.number}` : null}
       />
 
-      {/* 2. EPISODE NAVIGATION TOOLBAR */}
-      <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-zinc-950 p-4 shadow-lg">
-        {prevEp ? (
-          <Link
-            href={`/watch/${series.slug}/${prevEp.number}`}
-            className="flex items-center gap-2 rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-2.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 transition"
-          >
-            <span>←</span>
-            <span>Episode {prevEp.number}</span>
-          </Link>
-        ) : (
-          <span className="rounded-xl bg-zinc-900/40 px-4 py-2.5 text-xs font-bold text-zinc-600 cursor-not-allowed">
-            ← First Episode
-          </span>
-        )}
+      {/* 1B. MOVIE PARTS QUICK SWITCHER (Shown right beneath player for Multi-Part Movies!) */}
+      {isMultiPartMovie && (
+        <section className="rounded-2xl border border-red-900/50 bg-gradient-to-r from-zinc-950 via-red-950/20 to-zinc-950 p-4 shadow-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
+                Multi-Part Movie
+              </span>
+              <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                Select Movie Part ({sortedEpisodes.length} Parts)
+              </h2>
+            </div>
+            <span className="text-xs font-semibold text-orange-400">
+              Playing Part {episode.number} of {sortedEpisodes.length}
+            </span>
+          </div>
 
-        <Link
-          href={`/series/${series.slug}`}
-          className="rounded-xl border border-orange-600/40 bg-orange-950/30 px-5 py-2.5 text-xs font-bold text-orange-400 hover:bg-orange-900/50 transition"
-        >
-          ☰ All Episodes
-        </Link>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {sortedEpisodes.map((part) => {
+              const isCurrent = Number(part.number) === Number(episode.number);
+              const customLabel =
+                part.title &&
+                part.title !== `Part ${part.number}` &&
+                part.title !== `Episode ${part.number}`
+                  ? part.title
+                  : `Part ${part.number}`;
+              return (
+                <Link
+                  key={part.number}
+                  href={`/watch/${series.slug}/${part.number}`}
+                  className={`flex flex-col justify-center rounded-xl border px-3.5 py-2.5 transition ${
+                    isCurrent
+                      ? "border-orange-500 bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-lg shadow-orange-600/30"
+                      : "border-zinc-800 bg-zinc-900/90 text-zinc-200 hover:border-orange-500 hover:bg-zinc-800"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-black">Part {part.number}</span>
+                    <span
+                      className={`text-[10px] font-bold ${
+                        isCurrent ? "text-white" : "text-orange-400"
+                      }`}
+                    >
+                      {isCurrent ? "● Playing" : "▶ Play"}
+                    </span>
+                  </div>
+                  {customLabel !== `Part ${part.number}` && (
+                    <span
+                      className={`mt-0.5 truncate text-[10px] ${
+                        isCurrent ? "text-orange-100" : "text-zinc-400"
+                      }`}
+                      title={customLabel}
+                    >
+                      {customLabel}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-        {nextEp ? (
+      {/* 2. EPISODE / MOVIE PART NAVIGATION TOOLBAR */}
+      {(!isMovie || isMultiPartMovie) && (
+        <div className="flex items-center justify-between rounded-2xl border border-zinc-800 bg-zinc-950 p-4 shadow-lg">
+          {prevEp ? (
+            <Link
+              href={`/watch/${series.slug}/${prevEp.number}`}
+              className="flex items-center gap-2 rounded-xl bg-zinc-900 border border-zinc-800 px-4 py-2.5 text-xs font-bold text-zinc-200 hover:bg-zinc-800 transition"
+            >
+              <span>←</span>
+              <span>
+                {unitLabel} {prevEp.number}
+              </span>
+            </Link>
+          ) : (
+            <span className="rounded-xl bg-zinc-900/40 px-4 py-2.5 text-xs font-bold text-zinc-600 cursor-not-allowed">
+              ← First {unitLabel}
+            </span>
+          )}
+
           <Link
-            href={`/watch/${series.slug}/${nextEp.number}`}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
+            href={`/series/${series.slug}`}
+            className="rounded-xl border border-orange-600/40 bg-orange-950/30 px-5 py-2.5 text-xs font-bold text-orange-400 hover:bg-orange-900/50 transition"
           >
-            <span>Episode {nextEp.number}</span>
-            <span>→</span>
+            ☰ {isMultiPartMovie ? "Movie Details & All Parts" : "All Episodes"}
           </Link>
-        ) : (
-          <span className="rounded-xl bg-zinc-900/40 px-4 py-2.5 text-xs font-bold text-zinc-600 cursor-not-allowed">
-            Latest Episode →
-          </span>
-        )}
-      </div>
+
+          {nextEp ? (
+            <Link
+              href={`/watch/${series.slug}/${nextEp.number}`}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
+            >
+              <span>
+                {unitLabel} {nextEp.number}
+              </span>
+              <span>→</span>
+            </Link>
+          ) : (
+            <span className="rounded-xl bg-zinc-900/40 px-4 py-2.5 text-xs font-bold text-zinc-600 cursor-not-allowed">
+              {isMultiPartMovie ? "Final Part →" : "Latest Episode →"}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* 3. PROMINENT DOWNLOAD PANEL (Only rendered when real download links exist) */}
       <DownloadPanel
-        title={series.title}
+        title={isMultiPartMovie ? `${series.title} — Part ${episode.number}` : series.title}
         season={episode.season || series.totalSeasons || 1}
         episodeNumber={episode.number}
         subtitle={episode.subtitle || series.subtitle || "English"}

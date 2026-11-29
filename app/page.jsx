@@ -600,6 +600,10 @@ function ContentCard({ item, hideEpisodeBadge = false }) {
           <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
             {subBadge}
           </span>
+        ) : isMovie && epCount > 1 ? (
+          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            {epCount} Parts
+          </span>
         ) : (
           !isMovie &&
           epCount > 0 && (

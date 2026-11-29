@@ -99,47 +99,52 @@ export async function POST(request) {
       fallbackTimestamp
     );
 
-    const episodeData = {
-      number: epNum,
-      season: Number(episode.season) || 1,
-      title: episode.title || `Episode ${epNum}`,
-      releasedAt: customLabel,
-      subtitle: episode.subtitle || "English",
-      quality: episode.quality || "4K",
-      synopsis: episode.synopsis || "",
-      views: Number(existingEp?.views || 0),
-      servers: await cleanServers(episode.servers),
-      downloadServers: cleanDownloads(episode.downloadServers),
-      telegramAnnounced: existingEp?.telegramAnnounced || false,
-      telegramMessageId: existingEp?.telegramMessageId || "",
-      addedAt: resolvedDate,
-    };
+      const isMovieTarget = series.contentType === "movie" || series.type === "Movie";
+      const episodeData = {
+        number: epNum,
+        season: Number(episode.season) || 1,
+        title: episode.title || (isMovieTarget ? `Part ${epNum}` : `Episode ${epNum}`),
+        releasedAt: customLabel,
+        subtitle: episode.subtitle || "English",
+        quality: episode.quality || "4K",
+        synopsis: episode.synopsis || "",
+        views: Number(existingEp?.views || 0),
+        servers: await cleanServers(episode.servers),
+        downloadServers: cleanDownloads(episode.downloadServers),
+        telegramAnnounced: existingEp?.telegramAnnounced || false,
+        telegramMessageId: existingEp?.telegramMessageId || "",
+        addedAt: resolvedDate,
+      };
 
-    if (existingIndex >= 0) {
-      series.episodes[existingIndex] = episodeData;
-    } else {
-      series.episodes.push(episodeData);
-    }
+      if (existingIndex >= 0) {
+        series.episodes[existingIndex] = episodeData;
+      } else {
+        series.episodes.push(episodeData);
+      }
 
-    series.episodes.sort((a, b) => a.number - b.number);
-    await series.save();
-    invalidateCatalogCache();
+      series.episodes.sort((a, b) => a.number - b.number);
+      if (isMovieTarget && epNum === 1 && episodeData.servers.length > 0) {
+        series.streamingServers = episodeData.servers;
+      }
+      await series.save();
+      invalidateCatalogCache();
 
-    let telegramResult = null;
-    if (announce) {
-      try {
-        const config = await getTelegramConfig();
-        if (config.isConfigured) {
-          telegramResult = await sendTelegramAnnouncement({
-            title: series.title,
-            season: episodeData.season,
-            episodeNumber: episodeData.number,
-            subtitle: episodeData.subtitle,
-            quality: episodeData.quality,
-            posterUrl: series.cover,
-            contentType: "series",
-            seriesSlug: series.slug,
-          });
+      let telegramResult = null;
+      if (announce) {
+        try {
+          const config = await getTelegramConfig();
+          if (config.isConfigured) {
+            telegramResult = await sendTelegramAnnouncement({
+              title: series.title,
+              season: episodeData.season,
+              episodeNumber: episodeData.number,
+              totalEpisodes: isMovieTarget ? series.episodes.length : null,
+              subtitle: episodeData.subtitle,
+              quality: episodeData.quality,
+              posterUrl: series.cover,
+              contentType: isMovieTarget ? "movie" : "series",
+              seriesSlug: series.slug,
+            });
 
           if (telegramResult.success) {
             const ep = series.episodes.find((e) => e.number === epNum);

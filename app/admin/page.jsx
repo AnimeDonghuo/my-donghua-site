@@ -124,6 +124,28 @@ export default function AdminPage() {
   const [movieShowPasteHtml, setMovieShowPasteHtml] = useState(false);
   const [moviePasteHtml, setMoviePasteHtml] = useState("");
 
+  // Multi-Part Movie states (split oversized feature films into Part 1, Part 2, Part 3... across any platform)
+  const createDefaultMovieParts = (part1Servers = null) => [
+    {
+      number: 1,
+      title: "Part 1",
+      servers:
+        Array.isArray(part1Servers) && part1Servers.length > 0
+          ? part1Servers.map((s) => ({ ...s }))
+          : [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+      downloadServers: [],
+    },
+    {
+      number: 2,
+      title: "Part 2",
+      servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+      downloadServers: [],
+    },
+  ];
+  const [moviePartMode, setMoviePartMode] = useState("single"); // "single" | "multipart"
+  const [movieParts, setMovieParts] = useState(() => createDefaultMovieParts());
+  const [activeMoviePartIndex, setActiveMoviePartIndex] = useState(0);
+
   // Site settings states (full white-label customization across the entire site)
   const [siteSettings, setSiteSettings] = useState({
     siteName: "Anime Donghuo",
@@ -250,6 +272,11 @@ export default function AdminPage() {
 
   function startEdit(item) {
     const isItemMovie = item.contentType === "movie" || item.type === "Movie";
+    const existingEps = Array.isArray(item.episodes)
+      ? [...item.episodes].sort((a, b) => Number(a.number || 0) - Number(b.number || 0))
+      : [];
+    const isItemMultiPartMovie = isItemMovie && existingEps.length > 1;
+
     setIsEditing(true);
     setEditingOriginalSlug(item.slug || "");
     setMovieAnimexinUrl("");
@@ -258,6 +285,30 @@ export default function AdminPage() {
     setMovieAnimexinStatus(null);
     setMovieShowPasteHtml(false);
     setMoviePasteHtml("");
+
+    if (isItemMultiPartMovie) {
+      setMoviePartMode("multipart");
+      setMovieParts(
+        existingEps.map((ep, idx) => ({
+          ...ep,
+          number: Number(ep.number || idx + 1),
+          title: ep.title || `Part ${Number(ep.number || idx + 1)}`,
+          servers:
+            Array.isArray(ep.servers) && ep.servers.length > 0
+              ? ep.servers.map((s) => ({ ...s }))
+              : [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+          downloadServers: Array.isArray(ep.downloadServers)
+            ? ep.downloadServers.map((d) => ({ ...d }))
+            : [],
+        }))
+      );
+      setActiveMoviePartIndex(0);
+    } else {
+      setMoviePartMode("single");
+      setMovieParts(createDefaultMovieParts(item.streamingServers));
+      setActiveMoviePartIndex(0);
+    }
+
     setForm({
       ...BLANK_FORM,
       ...item,
@@ -276,7 +327,87 @@ export default function AdminPage() {
     setIsEditing(false);
     setEditingOriginalSlug("");
     setForm(BLANK_FORM);
+    setMoviePartMode("single");
+    setMovieParts(createDefaultMovieParts());
+    setActiveMoviePartIndex(0);
+    setMovieAnimexinUrl("");
+    setMovieAnimexinMirrors([]);
+    setMovieAnimexinStatus(null);
     setGenreInput("Action, Cultivation, Fantasy");
+  }
+
+  function handleSwitchMoviePartMode(nextMode) {
+    if (nextMode === moviePartMode) return;
+    if (nextMode === "multipart") {
+      setMovieParts((prev) => {
+        if (Array.isArray(prev) && prev.length >= 2) {
+          const p0HasFilled = (prev[0]?.servers || []).some((s) => String(s?.embedUrl || "").trim());
+          const singleFilled = cleanServers(form.streamingServers);
+          if (!p0HasFilled && singleFilled.length > 0) {
+            const copy = prev.map((p) => ({ ...p }));
+            copy[0] = {
+              ...copy[0],
+              servers: singleFilled.map((s) => ({ ...s })),
+            };
+            return copy;
+          }
+          return prev;
+        }
+        return createDefaultMovieParts(form.streamingServers);
+      });
+      setActiveMoviePartIndex(0);
+    } else {
+      // Switching back to single full movie: copy Part 1 servers into streamingServers if empty
+      const p1Filled = cleanServers(movieParts?.[0]?.servers);
+      const curSingleFilled = cleanServers(form.streamingServers);
+      if (curSingleFilled.length === 0 && p1Filled.length > 0) {
+        setForm((p) => ({
+          ...p,
+          streamingServers: p1Filled.map((s) => ({ ...s })),
+        }));
+      }
+    }
+    setMoviePartMode(nextMode);
+  }
+
+  function handleAddMoviePart() {
+    setMovieParts((prev) => {
+      const maxNum = prev.reduce((m, p) => Math.max(m, Number(p?.number || 0)), 0);
+      const nextNum = maxNum + 1;
+      const nextList = [
+        ...prev,
+        {
+          number: nextNum,
+          title: `Part ${nextNum}`,
+          servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+          downloadServers: [],
+        },
+      ];
+      setActiveMoviePartIndex(nextList.length - 1);
+      return nextList;
+    });
+    setMovieAnimexinUrl("");
+    setMovieAnimexinMirrors([]);
+    setMovieAnimexinStatus(null);
+  }
+
+  function handleRemoveMoviePart(idxToRemove) {
+    setMovieParts((prev) => {
+      if (prev.length <= 2) return prev;
+      const filtered = prev
+        .filter((_, idx) => idx !== idxToRemove)
+        .map((part, idx) => {
+          const newNum = idx + 1;
+          const wasDefaultTitle = !part.title || /^Part\s+\d+$/i.test(part.title.trim());
+          return {
+            ...part,
+            number: newNum,
+            title: wasDefaultTitle ? `Part ${newNum}` : part.title,
+          };
+        });
+      setActiveMoviePartIndex((cur) => Math.min(cur, filtered.length - 1));
+      return filtered;
+    });
   }
 
   // Drop placeholder player/download rows that are still empty so a series or
@@ -301,8 +432,38 @@ export default function AdminPage() {
     try {
       const genres = genreInput.split(",").map((g) => g.trim()).filter(Boolean);
       const isMovieForm = form.contentType === "movie" || form.type === "Movie";
+      const isMultiPartMovieSave = isMovieForm && moviePartMode === "multipart";
+
       const { episodes: _omitEpisodesOnEdit, ...formWithoutEpisodes } = form;
-      const baseForm = isEditing ? formWithoutEpisodes : form;
+      const baseForm = isEditing || isMovieForm ? formWithoutEpisodes : form;
+
+      let finalStreamingServers = cleanServers(form.streamingServers);
+      let finalMovieEpisodesPayload = undefined;
+
+      if (isMovieForm) {
+        if (isMultiPartMovieSave) {
+          const normalizedParts = movieParts.map((part, idx) => {
+            const num = Number(part?.number || idx + 1);
+            return {
+              ...(part || {}),
+              number: num,
+              season: 1,
+              title: String(part?.title || "").trim() || `Part ${num}`,
+              subtitle: form.subtitle || "English",
+              quality: form.quality || "4K",
+              servers: cleanServers(part?.servers),
+              downloadServers: cleanDownloads(part?.downloadServers),
+            };
+          });
+          finalMovieEpisodesPayload = normalizedParts;
+          // Mirror Part 1's servers into `streamingServers` for seamless compatibility
+          finalStreamingServers = normalizedParts[0]?.servers || [];
+        } else {
+          // Single Full Movie mode: clear any old multi-part `episodes` array so it plays as 1 film
+          finalMovieEpisodesPayload = [];
+        }
+      }
+
       const payload = {
         ...baseForm,
         contentType: isMovieForm ? "movie" : "series",
@@ -310,8 +471,9 @@ export default function AdminPage() {
         genres,
         slug: slugify(form.slug || form.title),
         ...(isEditing && editingOriginalSlug ? { originalSlug: editingOriginalSlug } : {}),
-        streamingServers: cleanServers(form.streamingServers),
+        streamingServers: finalStreamingServers,
         downloadServers: cleanDownloads(form.downloadServers),
+        ...(finalMovieEpisodesPayload !== undefined ? { episodes: finalMovieEpisodesPayload } : {}),
       };
 
       const method = isEditing ? "PUT" : "POST";
@@ -848,10 +1010,23 @@ export default function AdminPage() {
       if (isMovieTarget) {
         setMovieAnimexinMirrors(allMirrors);
         if (targetPlayers.length > 0) {
-          setForm((prev) => ({
-            ...prev,
-            streamingServers: mergeScrapedServers(prev.streamingServers, targetPlayers),
-          }));
+          if (moviePartMode === "multipart") {
+            setMovieParts((prev) =>
+              prev.map((part, idx) =>
+                idx === activeMoviePartIndex
+                  ? {
+                      ...part,
+                      servers: mergeScrapedServers(part.servers, targetPlayers),
+                    }
+                  : part
+              )
+            );
+          } else {
+            setForm((prev) => ({
+              ...prev,
+              streamingServers: mergeScrapedServers(prev.streamingServers, targetPlayers),
+            }));
+          }
         }
       } else {
         setEpAnimexinMirrors(allMirrors);
@@ -932,10 +1107,23 @@ export default function AdminPage() {
       type: "embed",
     };
     if (target === "movie") {
-      setForm((prev) => ({
-        ...prev,
-        streamingServers: mergeScrapedServers(prev.streamingServers, [item]),
-      }));
+      if (moviePartMode === "multipart") {
+        setMovieParts((prev) =>
+          prev.map((part, idx) =>
+            idx === activeMoviePartIndex
+              ? {
+                  ...part,
+                  servers: mergeScrapedServers(part.servers, [item]),
+                }
+              : part
+          )
+        );
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          streamingServers: mergeScrapedServers(prev.streamingServers, [item]),
+        }));
+      }
     } else {
       setCurrentEpisodeForm((prev) => ({
         ...prev,
@@ -1494,7 +1682,12 @@ export default function AdminPage() {
                   <div>
                     <p className="font-semibold text-sm text-white">{p.title}</p>
                     <p className="text-xs text-zinc-400">
-                      {p.contentType === "movie" ? "Movie" : `${p.episodesCount} episodes`} · {p.status}
+                      {p.contentType === "movie"
+                        ? p.episodesCount > 1
+                          ? `Movie (${p.episodesCount} Parts)`
+                          : "Movie"
+                        : `${p.episodesCount} episodes`}{" "}
+                      · {p.status}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1605,7 +1798,9 @@ export default function AdminPage() {
                       </h3>
                       <p className="truncate text-xs text-zinc-400">{item.altTitle || item.slug}</p>
                       <p className="mt-2 text-xs text-zinc-400">
-                        {isMovie ? `Year: ${item.releaseYear}` : `${item.episodes?.length || 0} Episodes · S${item.totalSeasons || 1}`}
+                        {isMovie
+                          ? `Year: ${item.releaseYear}${(item.episodes?.length || 0) > 1 ? ` · ${item.episodes.length} Parts` : " · Full Movie"}`
+                          : `${item.episodes?.length || 0} Episodes · S${item.totalSeasons || 1}`}
                       </p>
                     </div>
                   </div>
@@ -2056,11 +2251,158 @@ export default function AdminPage() {
             {/* MOVIE SERVERS CONFIG (if contentType === 'movie') */}
             {form.contentType === "movie" && (
               <div className="space-y-4 rounded-xl border border-red-950/80 bg-red-950/20 p-4">
-                {/* Compact AnimeXin Scraper for Movies */}
+                {/* Single Full Movie vs Multi-Part Movie Mode Selector */}
+                <div className="flex flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                      🎞️ Movie Upload Structure
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Split oversized feature films into Part 1, Part 2, Part 3... across any platform (Dailymotion, OK.ru, Rumble, Odysee) with zero upload-size limits.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 rounded-lg border border-zinc-800 bg-zinc-900 p-1 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchMoviePartMode("single")}
+                      className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                        moviePartMode === "single"
+                          ? "bg-red-600 text-white shadow"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      🎬 Single Full Movie
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchMoviePartMode("multipart")}
+                      className={`rounded-md px-3 py-1.5 text-xs font-bold transition ${
+                        moviePartMode === "multipart"
+                          ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      🧩 Multi-Part Movie ({movieParts.length} Parts)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Multi-Part Tabs Bar (Only when in Multi-Part Mode) */}
+                {moviePartMode === "multipart" && (
+                  <div className="space-y-3 rounded-xl border border-orange-800/40 bg-zinc-950/80 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {movieParts.map((part, idx) => {
+                          const isActive = idx === activeMoviePartIndex;
+                          const filledCount = (part.servers || []).filter((s) =>
+                            String(s?.embedUrl || "").trim()
+                          ).length;
+                          return (
+                            <button
+                              key={`mp-tab-${idx}`}
+                              type="button"
+                              onClick={() => {
+                                setActiveMoviePartIndex(idx);
+                                setMovieAnimexinUrl("");
+                                setMovieAnimexinMirrors([]);
+                                setMovieAnimexinStatus(null);
+                              }}
+                              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-extrabold transition ${
+                                isActive
+                                  ? "border-orange-500 bg-gradient-to-r from-orange-600 to-red-600 text-white shadow"
+                                  : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                              }`}
+                            >
+                              <span>Part {part.number || idx + 1}</span>
+                              <span
+                                className={`rounded px-1.5 py-0.2 text-[10px] ${
+                                  isActive
+                                    ? "bg-black/30 text-white"
+                                    : filledCount > 0
+                                    ? "bg-emerald-950 text-emerald-400"
+                                    : "bg-zinc-800 text-zinc-500"
+                                }`}
+                              >
+                                {filledCount} srv
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          onClick={handleAddMoviePart}
+                          className="rounded-lg border border-dashed border-orange-500/60 bg-orange-950/30 px-3 py-1.5 text-xs font-extrabold text-orange-400 hover:bg-orange-900/40 hover:text-white transition"
+                        >
+                          + Add Part {movieParts.length + 1}
+                        </button>
+                      </div>
+
+                      {movieParts.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMoviePart(activeMoviePartIndex)}
+                          className="rounded-lg border border-red-900/60 bg-red-950/50 px-2.5 py-1 text-[11px] font-bold text-red-300 hover:bg-red-900/70 transition"
+                        >
+                          🗑 Remove Part {movieParts[activeMoviePartIndex]?.number || activeMoviePartIndex + 1}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Active Part Number & Optional Part Label */}
+                    {movieParts[activeMoviePartIndex] && (
+                      <div className="grid gap-3 sm:grid-cols-3 pt-1 border-t border-zinc-800/80">
+                        <div>
+                          <label className={labelClass}>Part Number</label>
+                          <input
+                            type="number"
+                            min="1"
+                            className={inputClass}
+                            value={movieParts[activeMoviePartIndex].number}
+                            onChange={(e) => {
+                              const nextNum = Math.max(1, Number(e.target.value || 1));
+                              setMovieParts((prev) =>
+                                prev.map((p, i) =>
+                                  i === activeMoviePartIndex ? { ...p, number: nextNum } : p
+                                )
+                              );
+                            }}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className={labelClass}>
+                            Part Title / Label (Shown on Watch &amp; Movie Page)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder={`e.g. Part ${movieParts[activeMoviePartIndex].number} — Opening Battle`}
+                            className={inputClass}
+                            value={movieParts[activeMoviePartIndex].title || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMovieParts((prev) =>
+                                prev.map((p, i) =>
+                                  i === activeMoviePartIndex ? { ...p, title: val } : p
+                                )
+                              );
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Compact AnimeXin Scraper for Movies (targets Single Movie OR Active Part!) */}
                 <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/25 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
-                      ⚡ AnimeXin Scraper (Auto-Grab Dailymotion · Odysee · Rumble Eng)
+                      ⚡ AnimeXin Scraper{" "}
+                      {moviePartMode === "multipart"
+                        ? `(Auto-Fill into Part ${
+                            movieParts[activeMoviePartIndex]?.number || activeMoviePartIndex + 1
+                          })`
+                        : "(Auto-Grab Dailymotion · Odysee · Rumble Eng)"}
                     </span>
                     {movieAnimexinMirrors.length > 0 && (
                       <button
@@ -2078,7 +2420,13 @@ export default function AdminPage() {
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       type="url"
-                      placeholder="Paste AnimeXin link e.g. https://animexin.dev/..."
+                      placeholder={
+                        moviePartMode === "multipart"
+                          ? `Paste AnimeXin link for Part ${
+                              movieParts[activeMoviePartIndex]?.number || activeMoviePartIndex + 1
+                            }...`
+                          : "Paste AnimeXin link e.g. https://animexin.dev/..."
+                      }
                       value={movieAnimexinUrl}
                       onChange={(e) => setMovieAnimexinUrl(e.target.value)}
                       onKeyDown={(e) => {
@@ -2129,76 +2477,302 @@ export default function AdminPage() {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
-                      🎬 Movie Streaming Servers
-                    </h3>
-                    <p className="text-[11px] text-zinc-400">
-                      Paste a Dailymotion / Odysee / Rumble / YouTube link — or auto-fill with AnimeXin Scraper above and edit freely.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm((p) => ({
-                        ...p,
-                        streamingServers: [
-                          ...p.streamingServers,
-                          { name: `Server ${p.streamingServers.length + 1}`, embedUrl: "" },
-                        ],
-                      }))
-                    }
-                    className="rounded bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-500"
-                  >
-                    + Add Player Server
-                  </button>
-                </div>
-
-                {form.streamingServers.map((srv, idx) => (
-                  <div key={idx} className="flex gap-2 items-center">
-                    <input
-                      type="text"
-                      placeholder="Server Name (e.g. Server 1 4K)"
-                      className="w-1/3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
-                      value={srv.name}
-                      onChange={(e) => {
-                        const copy = [...form.streamingServers];
-                        copy[idx].name = e.target.value;
-                        setForm((p) => ({ ...p, streamingServers: copy }));
-                      }}
-                    />
-                    <input
-                      type="url"
-                      placeholder="Video link (Dailymotion auto-converted)"
-                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
-                      value={srv.embedUrl}
-                      onChange={(e) => {
-                        const copy = [...form.streamingServers];
-                        copy[idx].embedUrl = e.target.value;
-                        setForm((p) => ({ ...p, streamingServers: copy }));
-                      }}
-                    />
-                    {form.streamingServers.length > 1 && (
+                {moviePartMode === "single" ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
+                          🎬 Movie Streaming Servers
+                        </h3>
+                        <p className="text-[11px] text-zinc-400">
+                          Paste a Dailymotion / OK.ru / Odysee / Rumble / YouTube link — or auto-fill with AnimeXin Scraper above and edit freely.
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          const copy = form.streamingServers.filter((_, i) => i !== idx);
-                          setForm((p) => ({ ...p, streamingServers: copy }));
-                        }}
-                        className="rounded bg-zinc-800 px-2.5 py-2 text-xs text-red-400 hover:bg-red-950"
+                        onClick={() =>
+                          setForm((p) => ({
+                            ...p,
+                            streamingServers: [
+                              ...p.streamingServers,
+                              { name: `Server ${p.streamingServers.length + 1}`, embedUrl: "" },
+                            ],
+                          }))
+                        }
+                        className="rounded bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-500"
                       >
-                        ✕
+                        + Add Player Server
                       </button>
-                    )}
-                  </div>
-                ))}
+                    </div>
 
-                {/* Movie Download Servers */}
+                    {form.streamingServers.map((srv, idx) => (
+                      <div key={idx} className="flex gap-2 items-center">
+                        <input
+                          type="text"
+                          placeholder="Server Name (e.g. Dailymotion (Fast HD))"
+                          className="w-1/3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                          value={srv.name}
+                          onChange={(e) => {
+                            const copy = [...form.streamingServers];
+                            copy[idx] = { ...copy[idx], name: e.target.value };
+                            setForm((p) => ({ ...p, streamingServers: copy }));
+                          }}
+                        />
+                        <input
+                          type="url"
+                          placeholder="Video link (Dailymotion / OK.ru / Rumble / Odysee / MP4)"
+                          className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                          value={srv.embedUrl}
+                          onChange={(e) => {
+                            const copy = [...form.streamingServers];
+                            copy[idx] = { ...copy[idx], embedUrl: e.target.value };
+                            setForm((p) => ({ ...p, streamingServers: copy }));
+                          }}
+                        />
+                        {form.streamingServers.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const copy = form.streamingServers.filter((_, i) => i !== idx);
+                              setForm((p) => ({ ...p, streamingServers: copy }));
+                            }}
+                            className="rounded bg-zinc-800 px-2.5 py-2 text-xs text-red-400 hover:bg-red-950"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  /* Multi-Part Active Part Streaming + Per-Part Download Servers */
+                  movieParts[activeMoviePartIndex] && (
+                    <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                            🎬 Part {movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1} Streaming Servers
+                          </h3>
+                          <p className="text-[11px] text-zinc-400">
+                            Add Dailymotion, OK.ru, Rumble, Odysee, YouTube, or direct MP4/HLS links for Part{" "}
+                            {movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1}.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMovieParts((prev) =>
+                              prev.map((part, i) =>
+                                i === activeMoviePartIndex
+                                  ? {
+                                      ...part,
+                                      servers: [
+                                        ...(part.servers || []),
+                                        {
+                                          name: `Server ${(part.servers?.length || 0) + 1}`,
+                                          embedUrl: "",
+                                          type: "embed",
+                                        },
+                                      ],
+                                    }
+                                  : part
+                              )
+                            )
+                          }
+                          className="rounded bg-orange-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-orange-500"
+                        >
+                          + Add Part {movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1} Server
+                        </button>
+                      </div>
+
+                      {(movieParts[activeMoviePartIndex].servers || []).map((srv, idx) => (
+                        <div key={idx} className="flex gap-2 items-center">
+                          <input
+                            type="text"
+                            placeholder="Server Name (e.g. Dailymotion (Fast HD), OK.ru HD)"
+                            className="w-1/3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                            value={srv.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMovieParts((prev) =>
+                                prev.map((part, i) => {
+                                  if (i !== activeMoviePartIndex) return part;
+                                  const copy = [...(part.servers || [])];
+                                  copy[idx] = { ...copy[idx], name: val };
+                                  return { ...part, servers: copy };
+                                })
+                              );
+                            }}
+                          />
+                          <input
+                            type="url"
+                            placeholder={`Part ${
+                              movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1
+                            } video link (any platform)`}
+                            className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                            value={srv.embedUrl}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setMovieParts((prev) =>
+                                prev.map((part, i) => {
+                                  if (i !== activeMoviePartIndex) return part;
+                                  const copy = [...(part.servers || [])];
+                                  copy[idx] = { ...copy[idx], embedUrl: val };
+                                  return { ...part, servers: copy };
+                                })
+                              );
+                            }}
+                          />
+                          {(movieParts[activeMoviePartIndex].servers || []).length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovieParts((prev) =>
+                                  prev.map((part, i) => {
+                                    if (i !== activeMoviePartIndex) return part;
+                                    return {
+                                      ...part,
+                                      servers: (part.servers || []).filter((_, j) => j !== idx),
+                                    };
+                                  })
+                                );
+                              }}
+                              className="rounded bg-zinc-800 px-2.5 py-2 text-xs text-red-400 hover:bg-red-950"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      ))}
+
+                      {/* Optional Per-Part Download Links */}
+                      <div className="pt-3 border-t border-zinc-800/80">
+                        <div className="flex items-center justify-between mb-2">
+                          <div>
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-orange-300">
+                              ⬇️ Part {movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1} Download Links (Optional)
+                            </h4>
+                            <p className="text-[10px] text-zinc-500">
+                              Leave empty if you prefer a single Full-Movie download link below.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMovieParts((prev) =>
+                                prev.map((part, i) =>
+                                  i === activeMoviePartIndex
+                                    ? {
+                                        ...part,
+                                        downloadServers: [
+                                          ...(part.downloadServers || []),
+                                          {
+                                            name: `Part ${part.number || i + 1} Download`,
+                                            url: "",
+                                            quality: "1080p",
+                                            type: "direct",
+                                            format: "MKV",
+                                          },
+                                        ],
+                                      }
+                                    : part
+                                )
+                              )
+                            }
+                            className="rounded border border-orange-600/50 bg-orange-950/40 px-2.5 py-1 text-[11px] font-bold text-orange-300 hover:bg-orange-900/50"
+                          >
+                            + Add Part {movieParts[activeMoviePartIndex].number || activeMoviePartIndex + 1} Download
+                          </button>
+                        </div>
+
+                        {(movieParts[activeMoviePartIndex].downloadServers || []).map((dl, idx) => (
+                          <div key={idx} className="grid grid-cols-12 gap-2 mb-2 items-center">
+                            <input
+                              type="text"
+                              placeholder="Source Name (e.g. Part 1 Telegram)"
+                              className="col-span-3 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                              value={dl.name}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMovieParts((prev) =>
+                                  prev.map((part, i) => {
+                                    if (i !== activeMoviePartIndex) return part;
+                                    const copy = [...(part.downloadServers || [])];
+                                    copy[idx] = { ...copy[idx], name: val };
+                                    return { ...part, downloadServers: copy };
+                                  })
+                                );
+                              }}
+                            />
+                            <input
+                              type="url"
+                              placeholder="Target Download URL"
+                              className="col-span-5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-white"
+                              value={dl.url}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMovieParts((prev) =>
+                                  prev.map((part, i) => {
+                                    if (i !== activeMoviePartIndex) return part;
+                                    const copy = [...(part.downloadServers || [])];
+                                    copy[idx] = { ...copy[idx], url: val };
+                                    return { ...part, downloadServers: copy };
+                                  })
+                                );
+                              }}
+                            />
+                            <select
+                              className="col-span-2 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-white"
+                              value={dl.quality}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMovieParts((prev) =>
+                                  prev.map((part, i) => {
+                                    if (i !== activeMoviePartIndex) return part;
+                                    const copy = [...(part.downloadServers || [])];
+                                    copy[idx] = { ...copy[idx], quality: val };
+                                    return { ...part, downloadServers: copy };
+                                  })
+                                );
+                              }}
+                            >
+                              <option value="4K">4K</option>
+                              <option value="2K">2K</option>
+                              <option value="1080p">1080p</option>
+                              <option value="720p">720p</option>
+                              <option value="480p">480p</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMovieParts((prev) =>
+                                  prev.map((part, i) => {
+                                    if (i !== activeMoviePartIndex) return part;
+                                    return {
+                                      ...part,
+                                      downloadServers: (part.downloadServers || []).filter(
+                                        (_, j) => j !== idx
+                                      ),
+                                    };
+                                  })
+                                );
+                              }}
+                              className="col-span-2 rounded bg-zinc-800 py-2 text-xs text-red-400 hover:bg-red-950"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                )}
+
+                {/* Full Movie Download Servers (Shared across movie / detail page) */}
                 <div className="pt-3 border-t border-red-950">
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-red-400">
-                      ⬇️ Movie Download Servers
+                      ⬇️ {moviePartMode === "multipart" ? "Full Movie Download Servers (Shared)" : "Movie Download Servers"}
                     </h3>
                     <button
                       type="button"

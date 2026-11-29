@@ -153,11 +153,41 @@ export async function POST(request) {
         quality = "4K",
         streamingServers = [],
         downloadServers = [],
+        episodes = [],
+        parts = [],
         announce = false,
       } = body;
 
       if (!title) return NextResponse.json({ error: "Title is required" }, { status: 400 });
       const finalSlug = slug ? slugify(slug) : slugify(title);
+
+      const rawParts = Array.isArray(parts) && parts.length > 0 ? parts : Array.isArray(episodes) ? episodes : [];
+      const baseTime = Date.now();
+      const resolvedParts = await Promise.all(
+        rawParts.map(async (part, idx) => {
+          const num = Number(part?.number || idx + 1);
+          return {
+            number: num,
+            season: 1,
+            title: part?.title || `Part ${num}`,
+            releasedAt: String(releaseYear || new Date().getFullYear()),
+            subtitle: part?.subtitle || subtitle || "English",
+            quality: part?.quality || quality || "4K",
+            addedAt: part?.addedAt ? new Date(part.addedAt) : new Date(baseTime + num),
+            servers: await resolveServerList(part?.servers || part?.streamingServers || []),
+            downloadServers: Array.isArray(part?.downloadServers) ? part.downloadServers : [],
+          };
+        })
+      );
+      resolvedParts.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
+
+      const topServers = await resolveServerList(streamingServers);
+      const effectiveTopServers =
+        topServers.length > 0
+          ? topServers
+          : resolvedParts[0]?.servers?.length
+          ? resolvedParts[0].servers
+          : [];
 
       const movieDoc = await Series.create({
         title,
@@ -175,8 +205,9 @@ export async function POST(request) {
         synopsis: synopsis || "",
         subtitle,
         quality,
-        streamingServers: await resolveServerList(streamingServers),
+        streamingServers: effectiveTopServers,
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
+        episodes: resolvedParts,
         published: true,
       });
       invalidateCatalogCache();

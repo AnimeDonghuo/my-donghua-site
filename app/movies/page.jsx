@@ -62,6 +62,11 @@ export default async function MoviesPage() {
               <span className="absolute bottom-2 left-2 rounded-md bg-zinc-950/90 border border-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
                 {movie.quality || "4K"}
               </span>
+              {(movie.episodes?.length || 0) > 1 && (
+                <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
+                  {movie.episodes.length} Parts
+                </span>
+              )}
             </div>
 
             <div className="p-3">

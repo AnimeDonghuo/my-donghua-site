@@ -940,6 +940,69 @@ export default function VideoPlayer({
               }}
               className="h-full w-full bg-black"
             />
+          ) : isOkruServer ? (
+            okruMode === "direct" && okruStreamInfo ? (
+              <NativeStreamVideo
+                key={`okru-direct-${okruVideoId}-${reloadNonce}`}
+                streamInfo={okruStreamInfo}
+                videoRef={nativeVideoRef}
+                resumeTimeRef={resumeTimeRef}
+                title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
+                usingProxySegments={true}
+                onFatalError={() => setOkruMode("embed")}
+                onEnded={() => {
+                  if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+                }}
+              />
+            ) : okruMode === "embed" && embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`okru-embed-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || "Anime Donghuo Video Player"}
+                className="h-full w-full border-0"
+                referrerPolicy="origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : okruState.loading ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
+                <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+                <p className="text-xs font-bold text-zinc-200">
+                  Connecting OK.ru Direct HD stream (ISP Bypass)…
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOkruMode("embed")}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-zinc-300 hover:border-orange-500 hover:text-white transition"
+                >
+                  Switch to OK.ru Embed
+                </button>
+              </div>
+            ) : embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`okru-fallback-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || "Anime Donghuo Video Player"}
+                className="h-full w-full border-0"
+                referrerPolicy="origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+                <p className="text-sm font-bold text-white">Could not load OK.ru video automatically.</p>
+                <a
+                  href={currentSrc}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 transition"
+                >
+                  ▶ Open Video on OK.ru
+                </a>
+              </div>
+            )
           ) : isRumbleServer ? (
             rumbleMode === "direct" && rumbleStreamInfo ? (
               <NativeStreamVideo

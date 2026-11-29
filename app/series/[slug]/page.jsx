@@ -57,6 +57,7 @@ export default async function SeriesDetailsPage({ params }) {
 
   const firstEp = episodesAsc[0];
   const latestEp = episodesAsc[episodesAsc.length - 1];
+  const isMultiPartMovie = isMovie && episodesAsc.length > 1;
 
   return (
     <div className="space-y-10">
@@ -104,12 +105,24 @@ export default async function SeriesDetailsPage({ params }) {
             {/* Quick Watch Buttons under poster */}
             <div className="mt-4 space-y-2">
               {isMovie ? (
-                <Link
-                  href={`/watch/${series.slug}/1`}
-                  className="block w-full text-center rounded-xl bg-gradient-to-r from-orange-600 to-red-600 py-3 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
-                >
-                  ▶ Stream Movie Now
-                </Link>
+                <>
+                  <Link
+                    href={`/watch/${series.slug}/${isMultiPartMovie ? firstEp?.number || 1 : 1}`}
+                    className="block w-full text-center rounded-xl bg-gradient-to-r from-orange-600 to-red-600 py-3 text-xs sm:text-sm font-extrabold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 transition"
+                  >
+                    {isMultiPartMovie
+                      ? `▶ Watch Part ${firstEp?.number || 1} (of ${episodesAsc.length})`
+                      : "▶ Stream Movie Now"}
+                  </Link>
+                  {isMultiPartMovie && episodesAsc[1] && (
+                    <Link
+                      href={`/watch/${series.slug}/${episodesAsc[1].number}`}
+                      className="block w-full text-center rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-bold text-zinc-300 hover:border-orange-500 hover:text-white transition"
+                    >
+                      Continue Part {episodesAsc[1].number} →
+                    </Link>
+                  )}
+                </>
               ) : latestEp ? (
                 <Link
                   href={`/watch/${series.slug}/${latestEp.number}`}
@@ -202,19 +215,97 @@ export default async function SeriesDetailsPage({ params }) {
                 <span className="font-bold text-orange-400">{series.quality || "4K Ultra HD"}</span>
               </div>
               <div>
-                <span className="text-zinc-500 block">Episodes:</span>
+                <span className="text-zinc-500 block">{isMovie ? "Format:" : "Episodes:"}</span>
                 <span className="font-bold text-zinc-200">
-                  {isMovie ? "Feature Film" : `${episodesDesc.length} Episodes`}
+                  {isMultiPartMovie
+                    ? `Feature Film (${episodesAsc.length} Parts)`
+                    : isMovie
+                    ? "Feature Film"
+                    : `${episodesDesc.length} Episodes`}
                 </span>
               </div>
               <div>
-                <span className="text-zinc-500 block">Seasons:</span>
-                <span className="font-bold text-zinc-200">{series.totalSeasons || 1} Season(s)</span>
+                <span className="text-zinc-500 block">{isMultiPartMovie ? "Parts:" : "Seasons:"}</span>
+                <span className="font-bold text-zinc-200">
+                  {isMultiPartMovie
+                    ? `Part 1 – Part ${episodesAsc[episodesAsc.length - 1]?.number || episodesAsc.length}`
+                    : `${series.totalSeasons || 1} Season(s)`}
+                </span>
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      {/* MULTI-PART MOVIE SELECTOR SECTION (Part 1 -> Part N in watch order!) */}
+      {isMultiPartMovie && (
+        <section className="rounded-3xl border border-red-900/50 bg-zinc-950 p-6 sm:p-8 shadow-xl space-y-6">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800 pb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-md bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
+                  Multi-Part Movie
+                </span>
+                <h2 className="text-lg font-black uppercase tracking-tight text-white">
+                  Movie Parts ({episodesAsc.length} Parts)
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-zinc-400">
+                Watch the complete feature film seamlessly in order from Part 1 to Part {episodesAsc.length}.
+              </p>
+            </div>
+            <span className="text-xs font-bold text-orange-400">
+              Autoplay Next Part Supported
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+            {episodesAsc.map((part) => {
+              const partTitle =
+                part.title &&
+                part.title !== `Part ${part.number}` &&
+                part.title !== `Episode ${part.number}`
+                  ? part.title
+                  : `${series.title} — Part ${part.number}`;
+              const serverCount = Array.isArray(part.servers) ? part.servers.length : 0;
+              return (
+                <Link
+                  key={`part-${part.number}`}
+                  href={`/watch/${series.slug}/${part.number}`}
+                  className="group flex flex-col justify-between rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4 transition hover:border-orange-500 hover:bg-zinc-800/80 shadow-md"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-1 text-xs font-black text-white shadow">
+                        PART {part.number}
+                      </span>
+                      <span className="rounded bg-zinc-950/80 border border-zinc-800 px-2 py-0.5 text-[10px] font-bold text-orange-400">
+                        {part.quality || series.quality || "4K"}
+                      </span>
+                    </div>
+                    <h3
+                      className="mt-2.5 line-clamp-1 text-xs sm:text-sm font-bold text-white group-hover:text-orange-400 transition"
+                      title={partTitle}
+                    >
+                      {partTitle}
+                    </h3>
+                  </div>
+
+                  <div className="mt-3.5 flex items-center justify-between border-t border-zinc-800/80 pt-2.5 text-[11px] text-zinc-400">
+                    <span>
+                      {serverCount > 0 ? `${serverCount} Server${serverCount > 1 ? "s" : ""}` : "Ready"} ·{" "}
+                      {part.subtitle || series.subtitle || "English"} Sub
+                    </span>
+                    <span className="font-extrabold text-orange-400 group-hover:translate-x-0.5 transition">
+                      ▶ Watch Part {part.number}
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* MOVIE DOWNLOAD PANEL (If content is a Movie & has download links) */}
       {isMovie && (
