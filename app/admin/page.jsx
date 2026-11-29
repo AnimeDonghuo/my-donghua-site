@@ -93,6 +93,8 @@ export default function AdminPage() {
   const [dmBusy, setDmBusy] = useState(false);
   const [ownerInput, setOwnerInput] = useState("");
   const [loginCodeInput, setLoginCodeInput] = useState("");
+  const [pasteInput, setPasteInput] = useState("");
+  const [dmResults, setDmResults] = useState([]);
 
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
@@ -525,6 +527,31 @@ export default function AdminPage() {
       if (wh.ok) setWhInfo(await wh.json());
     } catch (e) {
       // ignore
+    }
+  }
+
+  // Bulk proxy check (file upload or paste) — same engine as the bot
+  async function runFileCheck(text) {
+    setDmBusy(true);
+    setDmResults([]);
+    try {
+      const res = await fetch("/api/admin/proxies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "check_file", text }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setDmResults(data.lines || []);
+        notify(data.message || "Done", "success");
+      } else {
+        notify(data.error || "Check failed", "error");
+      }
+      await loadDmStatus();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setDmBusy(false);
     }
   }
 
@@ -2234,6 +2261,66 @@ export default function AdminPage() {
                   </p>
                 </div>
 
+                {/* Bulk check: upload a file or paste a list — no bot needed */}
+                <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    📄 Check a proxy list here (no bot needed)
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      accept=".txt,text/plain"
+                      className="min-w-0 flex-1 text-[11px] text-zinc-400 file:mr-2 file:rounded-lg file:border-0 file:bg-orange-600 file:px-3 file:py-2 file:text-[11px] file:font-bold file:text-white hover:file:bg-orange-500 file:cursor-pointer"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f) return;
+                        if (f.size > 512 * 1024) {
+                          notify("File too large (max 512 KB)", "error");
+                          return;
+                        }
+                        f.text().then((txt) => runFileCheck(txt));
+                      }}
+                    />
+                  </div>
+                  <textarea
+                    placeholder="…or paste proxies here (one per line: http://host:port)"
+                    rows={3}
+                    value={pasteInput}
+                    onChange={(e) => setPasteInput(e.target.value)}
+                    className="w-full resize-y rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-[11px] text-white focus:outline-none focus:border-orange-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={dmBusy || !pasteInput.trim()}
+                    onClick={() => {
+                      runFileCheck(pasteInput);
+                      setPasteInput("");
+                    }}
+                    className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                  >
+                    {dmBusy ? "Checking…" : "Check & Save (only the ones that reach Dailymotion)"}
+                  </button>
+                  {dmResults.length > 0 && (
+                    <div className="max-h-44 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 p-2 space-y-0.5">
+                      {dmResults.map((l, i) => (
+                        <p
+                          key={i}
+                          className={`whitespace-pre-wrap text-[11px] font-mono ${
+                            l.startsWith("✅")
+                              ? "text-emerald-400"
+                              : l.startsWith("❌")
+                              ? "text-red-400"
+                              : "text-zinc-300 font-bold"
+                          }`}
+                        >
+                          {l || " "}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {/* Proxy list */}
                 {(dmStatus?.proxies || []).length > 0 && (
                   <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
@@ -2397,6 +2484,10 @@ export default function AdminPage() {
                     <p className="text-[11px] text-zinc-500">
                       Easiest: send <code className="text-orange-400">/login AYU</code> to the bot — that chat instantly
                       becomes the owner (no /admin, no env vars, no redeploy).
+                    </p>
+                    <p className="text-[11px] text-zinc-500">
+                      The webhook no longer uses a secret — the login code (above) is the gate, so set a
+                      code only you know.
                     </p>
                   </div>
 

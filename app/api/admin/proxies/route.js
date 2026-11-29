@@ -4,7 +4,7 @@ import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
 import { getTelegramConfig, getSiteUrl } from "@/lib/telegram";
-import { WEBHOOK_BUILD_ID } from "@/lib/telegram-webhook-handler";
+import { WEBHOOK_BUILD_ID, parseProxyList, checkManyAndSave } from "@/lib/telegram-webhook-handler";
 import {
   loadDmPool,
   addAndCheckProxy,
@@ -130,6 +130,27 @@ export async function POST(request) {
         ok: true,
         ownerChatId: raw,
         message: raw ? `Owner set to chat #${raw} — only that chat can use the bot.` : "Owner cleared.",
+      });
+    }
+
+    // Bulk check from the panel: raw text (uploaded file or pasted lines),
+    // one proxy per line. Checks all in parallel, saves ONLY the ones that
+    // reach Dailymotion. Same engine as the bot's file flow.
+    if (action === "check_file") {
+      const urls = [...new Set(parseProxyList(String(body.text || "")))];
+      if (!urls.length) {
+        return NextResponse.json({ ok: false, error: "No proxy URLs found — use one per line: http://host:port" }, { status: 400 });
+      }
+      const toCheck = urls.slice(0, 30);
+      const lines = await checkManyAndSave(toCheck);
+      const good = lines.filter((l) => l.startsWith("✅")).length;
+      return NextResponse.json({
+        ok: true,
+        total: urls.length,
+        checked: toCheck.length,
+        good,
+        lines,
+        message: `Checked ${toCheck.length} proxy${toCheck.length === 1 ? "" : "es"}: ${good} reached Dailymotion and were saved.`,
       });
     }
 
