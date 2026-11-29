@@ -10,34 +10,33 @@ import {
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
-/* Client-side Dailymotion Studio Player ID resolver & self-healer.    */
+/* Dailymotion Proxy-Powered Direct HLS Player + Geo-Embed Engine      */
 /*                                                                     */
-/* Why Dailymotion sometimes showed "forbidden" after working at first:*/
-/* When the server's in-memory cache expired or Koyeb restarted with   */
-/* blocked cloud IPs, `resolvePlayerUrl` fell back to the generic      */
-/* `https://geo.dailymotion.com/player.html?video=<id>` (NO Studio     */
-/* `<playerId>`). Previously, `VideoPlayer` checked                    */
-/* `!isDailymotionGeoPlayerUrl(currentSrc)` which returned FALSE on    */
-/* `player.html?video=<id>` — so the browser NEVER upgraded it to      */
-/* `/player/<pid>.html?video=<id>`!                                    */
+/* WHY ALREADY-UPLOADED VIDEOS SHOWED "forbidden":                     */
+/* Dailymotion's iframe embed (`geo.dailymotion.com/player...` and     */
+/* `dailymotion.com/embed/video/...`) enforces channel/video embed     */
+/* syndication locks — returning `"forbidden"` inside ANY third-party  */
+/* `<iframe>` when embedding is restricted by Dailymotion!             */
 /*                                                                     */
-/* Fix:                                                                */
-/* 1. Render the geo-player iframe IMMEDIATELY (0ms spinner wait!).    */
-/* 2. Whenever a Dailymotion URL lacks an explicit `/player/<pid>.html`*/
-/*    (`!hasDailymotionPlayerId`), query:                              */
-/*      a) Browser-direct Dailymotion Data API (`embed_url,embed_html`)*/
-/*      b) Browser-direct Dailymotion `/services/oembed`               */
-/*      c) Server `/api/player/resolve` (DB cache + proxy pool)        */
-/*    using the user's real residential IP (never blocked by DataDome).*/
-/* 3. As soon as `<pid>` is found, seamlessly upgrade the iframe to    */
-/*    `https://geo.dailymotion.com/player/<pid>.html?video=<id>` AND   */
-/*    POST `<pid>` back to `/api/player/resolve` so MongoDB saves it   */
-/*    permanently for all future loads!                                */
+/* HOW WE SOLVE IT PERMANENTLY (WITHOUT RE-UPLOADING ANYTHING):        */
+/* 1. For every Dailymotion server (including ALL already-uploaded     */
+/*    episodes & movies!), we default to **Proxy Direct HLS** mode:    */
+/*    `/api/player/dm-stream` uses your saved Dailymotion Proxy Pool   */
+/*    (`dm_proxy_pool`) to query `/player/metadata/video/<id>`,        */
+/*    extracts the native `.m3u8` HLS stream + subtitle tracks, and    */
+/*    plays it directly in a native HTML5 `<video>` (via `hls.js` +    */
+/*    native Safari HLS) — ZERO Dailymotion iframe, ZERO `"forbidden"`,*/
+/*    ZERO Dailymotion ads, plus quality selector (1080p/720p/480p)!   */
+/* 2. If `dmcdn.net` ever blocks direct browser segments, it           */
+/*    automatically retries with full proxy segment tunneling (`seg=1`)*/
+/*    and falls back to the upgraded Studio Geo-Embed iframe if needed.*/
+/* 3. Users can also toggle `⚡ Direct HLS (Proxy)` <-> `🌐 Embed Mode` */
+/*    anytime with 1 tap in the player toolbar!                        */
 /* ------------------------------------------------------------------ */
 
 const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v3";
-const DM_CLIENT_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days for verified Studio playerId
-const dmMemory = new Map(); // videoId -> { url, hasPid }
+const DM_CLIENT_TTL = 7 * 24 * 60 * 60 * 1000;
+const dmMemory = new Map();
 
 function dmReadCache() {
   try {
@@ -49,13 +48,13 @@ function dmReadCache() {
 }
 
 function dmWriteCache(videoId, url) {
-  if (!hasDailymotionPlayerId(url)) return; // ONLY cache confirmed /player/<pid>.html URLs!
+  if (!hasDailymotionPlayerId(url)) return;
   try {
     const all = dmReadCache();
     all[videoId] = { url, at: Date.now() };
     localStorage.setItem(DM_CLIENT_CACHE_KEY, JSON.stringify(all));
   } catch {
-    // storage full/blocked: memory cache still works
+    // ignore storage errors
   }
 }
 
@@ -85,8 +84,6 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   const mem = dmMemory.get(videoId);
   if (mem?.hasPid) return mem.url;
 
-  // Race browser-direct Data API + browser-direct oEmbed in parallel first
-  // (runs from the viewer's residential/mobile IP, bypassing Koyeb IP blocks)
   const apiPromise = (async () => {
     const res = await fetchWithTimeout(
       `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,embed_url,embed_html`,
@@ -114,7 +111,6 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   if (clientPid) {
     const resolved = `https://geo.dailymotion.com/player/${clientPid}.html?video=${videoId}`;
     dmMemory.set(videoId, { url: resolved, hasPid: true });
-    // Persist back to MongoDB in the background so future SSR loads already have `<pid>`!
     fetch("/api/player/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -123,8 +119,6 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
     return resolved;
   }
 
-  // Fallback: ask our server resolver (checks persistent DB cache + proxy pool,
-  // e.g. for unlisted `k...` videos whose public Data API may require oEmbed/page)
   const serverRes = await fetchWithTimeout(
     `/api/player/resolve?video=${encodeURIComponent(videoId)}${slug ? `&slug=${encodeURIComponent(slug)}` : ""}`,
     3000
@@ -137,11 +131,192 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
         return sData.url;
       }
     } catch {
-      // ignore json parse error
+      // ignore
     }
   }
 
   return null;
+}
+
+/**
+ * Native HTML5 + hls.js player for Dailymotion Direct HLS / MP4 streams.
+ * Supports quality selector (Auto / 1080p / 720p / 480p...), VTT subtitles,
+ * Picture-in-Picture, and automatic proxy-segment escalation (`seg=1`).
+ */
+function NativeDmHlsVideo({
+  streamInfo,
+  videoRef,
+  title,
+  onFatalError,
+  onRequestProxySegments,
+  usingProxySegments,
+}) {
+  const hlsRef = useRef(null);
+  const [levels, setLevels] = useState([]); // [{ index, height }]
+  const [selectedLevel, setSelectedLevel] = useState(-1); // -1 = Auto
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !streamInfo?.streamUrl) return;
+
+    let cancelled = false;
+    let hlsInstance = null;
+    setLevels([]);
+    setSelectedLevel(-1);
+
+    if (streamInfo.streamType === "mp4") {
+      video.src = streamInfo.streamUrl;
+      video.load();
+      return;
+    }
+
+    // Prefer hls.js on MSE browsers (Chrome/Android/Desktop/Firefox) for quality switching & error recovery;
+    // use native HLS on iOS Safari where MSE isn't available.
+    (async () => {
+      try {
+        const HlsMod = await import("hls.js");
+        const Hls = HlsMod.default || HlsMod;
+        if (cancelled) return;
+
+        if (Hls && Hls.isSupported()) {
+          hlsInstance = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+            maxBufferLength: 30,
+            backBufferLength: 30,
+          });
+          hlsRef.current = hlsInstance;
+
+          hlsInstance.loadSource(streamInfo.streamUrl);
+          hlsInstance.attachMedia(video);
+
+          hlsInstance.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            if (cancelled) return;
+            const parsedLevels = (data?.levels || [])
+              .map((lvl, idx) => ({
+                index: idx,
+                height: lvl.height || 0,
+                bitrate: lvl.bitrate || 0,
+              }))
+              .filter((l) => l.height > 0);
+
+            // Deduplicate by height (keep highest bitrate per height)
+            const byHeight = new Map();
+            for (const l of parsedLevels) {
+              const prev = byHeight.get(l.height);
+              if (!prev || l.bitrate > prev.bitrate) {
+                byHeight.set(l.height, l);
+              }
+            }
+            const sorted = [...byHeight.values()].sort((a, b) => b.height - a.height);
+            setLevels(sorted);
+          });
+
+          let mediaRecoveries = 0;
+          hlsInstance.on(Hls.Events.ERROR, (_, data) => {
+            if (cancelled || !data?.fatal) return;
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+              mediaRecoveries += 1;
+              hlsInstance.recoverMediaError();
+              return;
+            }
+            // If direct CDN segments failed (e.g. IP-pinned segments), escalate to full proxy segment mode (`seg=1`)!
+            if (!usingProxySegments && onRequestProxySegments) {
+              onRequestProxySegments();
+              return;
+            }
+            if (onFatalError) onFatalError();
+          });
+          return;
+        }
+
+        // Native Safari / iOS HLS fallback
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = streamInfo.streamUrl;
+          video.load();
+          return;
+        }
+
+        if (onFatalError) onFatalError();
+      } catch {
+        if (!cancelled && onFatalError) onFatalError();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      hlsRef.current = null;
+      if (hlsInstance) {
+        try {
+          hlsInstance.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [streamInfo?.streamUrl, streamInfo?.streamType, usingProxySegments]);
+
+  function handleQualityChange(levelIdx) {
+    setSelectedLevel(levelIdx);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIdx;
+    }
+  }
+
+  return (
+    <div className="relative h-full w-full bg-black group">
+      <video
+        ref={videoRef}
+        poster={streamInfo.poster || undefined}
+        title={title}
+        controls
+        playsInline
+        crossOrigin="anonymous"
+        onEnded={onEnded}
+        onError={() => {
+          if (!usingProxySegments && onRequestProxySegments) {
+            onRequestProxySegments();
+          } else if (onFatalError) {
+            onFatalError();
+          }
+        }}
+        className="h-full w-full bg-black"
+      >
+        {(streamInfo.subtitles || []).map((sub, i) => (
+          <track
+            key={`${sub.lang}-${i}`}
+            kind="subtitles"
+            src={sub.src}
+            srcLang={sub.lang}
+            label={sub.label}
+            default={i === 0 || /en/i.test(sub.lang) || /english/i.test(sub.label)}
+          />
+        ))}
+      </video>
+
+      {/* Floating Quality Selector Pill (Top-Right inside player) */}
+      {levels.length > 1 && (
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-950/85 px-2 py-1 text-[11px] font-bold text-zinc-200 backdrop-blur-md opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition">
+          <span className="text-orange-400 mr-0.5">HD</span>
+          <select
+            aria-label="Select video quality"
+            value={selectedLevel}
+            onChange={(e) => handleQualityChange(Number(e.target.value))}
+            className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer"
+          >
+            <option value={-1} className="bg-zinc-900 text-white">
+              Auto
+            </option>
+            {levels.map((lvl) => (
+              <option key={lvl.height} value={lvl.index} className="bg-zinc-900 text-white">
+                {lvl.height}p
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function VideoPlayer({
@@ -159,7 +334,20 @@ export default function VideoPlayer({
   const [reportModal, setReportModal] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  // Dailymotion playback mode:
+  // "direct" = Proxy-extracted native HLS player (never shows Dailymotion "forbidden"!)
+  // "embed"  = Geo-player iframe fallback
+  const [dmMode, setDmMode] = useState("direct");
+  const [dmDirectState, setDmDirectState] = useState({
+    loading: false,
+    streamInfo: null,
+    error: "",
+  });
+  const [useProxySegments, setUseProxySegments] = useState(false);
+
   const iframeRef = useRef(null);
+  const nativeVideoRef = useRef(null);
 
   // Reset server index when switching episodes if out of range
   useEffect(() => {
@@ -228,12 +416,13 @@ export default function VideoPlayer({
   }
 
   function handleMiniPlayer() {
-    if (iframeRef.current) {
+    const targetEl = nativeVideoRef.current || iframeRef.current;
+    if (targetEl) {
       try {
         if (document.pictureInPictureElement) {
           document.exitPictureInPicture();
-        } else if (iframeRef.current.requestPictureInPicture) {
-          iframeRef.current.requestPictureInPicture();
+        } else if (targetEl.requestPictureInPicture) {
+          targetEl.requestPictureInPicture();
         } else {
           setShareToast("Mini-player / PiP is not supported on this device/stream.");
           setTimeout(() => setShareToast(""), 3000);
@@ -248,17 +437,75 @@ export default function VideoPlayer({
   const currentServer = servers?.[activeIndex];
   const currentSrc = unwrapIframeSrc(currentServer?.embedUrl || "");
   const dmId = currentSrc ? getDailymotionVideoId(currentSrc) : null;
+  const isDmServer = Boolean(currentServer && dmId && !isDirectVideoFile(currentSrc));
   const alreadyHasDmPid = currentSrc ? hasDailymotionPlayerId(currentSrc) : false;
 
-  // Upgrade any Dailymotion URL missing an explicit `/player/<pid>.html`
-  // WITHOUT blocking initial iframe render!
+  // Reset proxy-segment escalation & switch back to direct HLS when changing servers/episodes
+  useEffect(() => {
+    setUseProxySegments(false);
+    setDmMode("direct");
+  }, [dmId, activeIndex]);
+
+  // 1) Fetch Proxy-Extracted Direct HLS Stream for ANY Dailymotion video (new OR already uploaded!)
+  useEffect(() => {
+    let cancelled = false;
+    if (!isDmServer || !dmId || dmMode !== "direct") {
+      setDmDirectState({ loading: false, streamInfo: null, error: "" });
+      return;
+    }
+
+    setDmDirectState((prev) => ({
+      loading: true,
+      streamInfo: prev.streamInfo?.videoId === dmId ? prev.streamInfo : null,
+      error: "",
+    }));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+
+    (async () => {
+      try {
+        const qs = new URLSearchParams();
+        qs.set("video", dmId);
+        if (reloadNonce > 0) qs.set("refresh", "1");
+        if (useProxySegments) qs.set("seg", "1");
+
+        const res = await fetch(`/api/player/dm-stream?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (res.ok && data?.ok && data?.streamUrl) {
+          setDmDirectState({ loading: false, streamInfo: data, error: "" });
+        } else {
+          // Automatically fall back to upgraded Geo-Embed iframe if server/proxies couldn't extract HLS
+          setDmDirectState({
+            loading: false,
+            streamInfo: null,
+            error: data?.error || "Direct stream unavailable",
+          });
+          setDmMode("embed");
+        }
+      } catch {
+        if (cancelled) return;
+        setDmDirectState({ loading: false, streamInfo: null, error: "Direct stream timed out" });
+        setDmMode("embed");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isDmServer, dmId, dmMode, reloadNonce, useProxySegments]);
+
+  // 2) Keep Studio `<pid>` geo-player URL ready in parallel for Embed Mode fallback
   const [upgradedDmUrl, setUpgradedDmUrl] = useState(null);
-  const needsPidUpgrade = Boolean(
-    currentServer &&
-      dmId &&
-      !alreadyHasDmPid &&
-      !isDirectVideoFile(currentSrc)
-  );
+  const needsPidUpgrade = Boolean(isDmServer && !alreadyHasDmPid);
 
   useEffect(() => {
     let cancelled = false;
@@ -267,7 +514,6 @@ export default function VideoPlayer({
       return;
     }
 
-    // Instant upgrade from localStorage if we already resolved `<pid>` earlier
     const cached = dmReadCache()[dmId];
     if (
       cached?.url &&
@@ -279,7 +525,6 @@ export default function VideoPlayer({
     }
 
     setUpgradedDmUrl(null);
-
     (async () => {
       const discovered = await dmDiscoverPlayerIdUrl(dmId, slug);
       if (cancelled || !discovered) return;
@@ -297,7 +542,7 @@ export default function VideoPlayer({
     embedSrc = upgradedDmUrl;
   }
 
-  async function handleRefreshPlayer() {
+  function handleRefreshPlayer() {
     if (dmId) {
       dmMemory.delete(dmId);
       try {
@@ -308,8 +553,10 @@ export default function VideoPlayer({
         // ignore
       }
     }
+    setUseProxySegments(false);
+    if (isDmServer) setDmMode("direct");
     setReloadNonce((n) => n + 1);
-    setShareToast("Reloading stream…");
+    setShareToast("Reloading stream via proxy…");
     setTimeout(() => setShareToast(""), 2000);
   }
 
@@ -327,13 +574,43 @@ export default function VideoPlayer({
         {currentServer ? (
           isDirectVideoFile(currentSrc) ? (
             <video
+              ref={nativeVideoRef}
               key={`${currentSrc}-${reloadNonce}`}
               src={currentSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
               controls
               playsInline
+              onEnded={() => {
+                if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+              }}
               className="h-full w-full bg-black"
             />
+          ) : isDmServer && dmMode === "direct" ? (
+            dmDirectState.streamInfo ? (
+              <NativeDmHlsVideo
+                key={`${dmId}-${useProxySegments ? "seg" : "cdn"}-${reloadNonce}`}
+                streamInfo={dmDirectState.streamInfo}
+                videoRef={nativeVideoRef}
+                title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
+                usingProxySegments={useProxySegments}
+                onRequestProxySegments={() => setUseProxySegments(true)}
+                onFatalError={() => setDmMode("embed")}
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
+                <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+                <p className="text-xs font-bold text-zinc-200">
+                  Connecting direct HD stream via proxy…
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDmMode("embed")}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-zinc-300 hover:border-orange-500 hover:text-white transition"
+                >
+                  Switch to Embed Player
+                </button>
+              </div>
+            )
           ) : (
             <iframe
               ref={iframeRef}
@@ -377,6 +654,22 @@ export default function VideoPlayer({
               {server.name || `Server ${idx + 1}`}
             </button>
           ))}
+
+          {/* Dailymotion Direct HLS (Proxy) <-> Embed Mode Switch */}
+          {isDmServer && (
+            <button
+              type="button"
+              onClick={() => setDmMode((m) => (m === "direct" ? "embed" : "direct"))}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                dmMode === "direct"
+                  ? "border-orange-500/60 bg-orange-950/50 text-orange-300 hover:bg-orange-900/50"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
+              }`}
+              title="Switch between Proxy Direct HLS player (bypasses 'forbidden') and Dailymotion Embed iframe"
+            >
+              {dmMode === "direct" ? "⚡ Proxy HLS" : "🌐 Switch to Proxy HLS"}
+            </button>
+          )}
         </div>
 
         {/* Action Controls: Reload, Autoplay, MiniPlayer, Share, MyList, Report */}
@@ -385,7 +678,7 @@ export default function VideoPlayer({
           <button
             onClick={handleRefreshPlayer}
             className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
-            title="Reload video player"
+            title="Reload video stream"
           >
             <span>↻</span>
             <span>Reload</span>

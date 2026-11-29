@@ -62,11 +62,13 @@ export default async function WatchPage({ params }) {
 
   if (!episode) return notFound();
 
-  // Resolve player links cleanly without blocking SSR for 2.5s:
-  // - Cached/DB-persisted Studio playerIds resolve in <5ms.
-  // - Uncached Dailymotion links wait at most 400ms on the server (continuing in
-  //   the background) while VideoPlayer upgrades & persists `<pid>` client-side!
-  const playerServers = await resolveServerList(episode.servers, { deadlineMs: 400 });
+  // Instant non-blocking normalization for WatchPage SSR:
+  // - Non-Dailymotion hosts (YouTube, Vimeo, OK.ru, MP4, etc.) pass through untouched.
+  // - Dailymotion links (both new & ALL already-uploaded DB links!) resolve in 0ms
+  //   (`deadlineMs: 0` uses memory/DB cache or clean geo URL) because VideoPlayer
+  //   automatically plays them via Proxy Direct HLS (`/api/player/dm-stream`),
+  //   eliminating both SSR wait AND Dailymotion iframe "forbidden" errors!
+  const playerServers = await resolveServerList(episode.servers, { deadlineMs: 0 });
 
   // Find previous and next episodes
   const sortedEpisodes = [...(series.episodes || [])].sort((a, b) => a.number - b.number);
