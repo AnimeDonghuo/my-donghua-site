@@ -78,7 +78,7 @@ export default function AdminPage() {
   const [confirmDeleteEp, setConfirmDeleteEp] = useState(null);
 
   // Metadata import states
-  const [importProvider, setImportProvider] = useState("anilist");
+  const [importProvider, setImportProvider] = useState("all");
   const [importQuery, setImportQuery] = useState("");
   const [importResults, setImportResults] = useState([]);
   const [importLoading, setImportLoading] = useState(false);
@@ -536,32 +536,50 @@ export default function AdminPage() {
     }
   }
 
-  // Metadata Import
+  // Metadata Import (Fast parallel race: Browser-direct Jikan + Multi-source Server API)
   async function fetchMalClientSide(q) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 3200);
     try {
-      const res = await fetch(
-        `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=10&sfw=true`,
-        { signal: controller.signal, headers: { Accept: "application/json" } }
-      );
+      // Do NOT pass `&sfw=true` — Jikan's sfw filter hides Chinese Donghua ONAs whose age rating is pending/null!
+      const malIdMatch = String(q).match(/myanimelist\.net\/anime\/(\d+)/i);
+      const endpoint = malIdMatch
+        ? `https://api.jikan.moe/v4/anime/${malIdMatch[1]}/full`
+        : `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=12`;
+      const res = await fetch(endpoint, {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
       if (!res.ok) return null;
       const data = await res.json();
-      if (!Array.isArray(data?.data) || data.data.length === 0) return null;
-      return data.data.map((item) => {
+      const rawItems = malIdMatch
+        ? data?.data
+          ? [data.data]
+          : []
+        : Array.isArray(data?.data)
+        ? data.data
+        : [];
+      if (rawItems.length === 0) return null;
+
+      return rawItems.map((item) => {
         const eng =
           item.title_english ||
           (Array.isArray(item.titles) ? item.titles.find((t) => t.type === "English")?.title : "") ||
           item.title ||
           "Untitled";
-        const alt = item.title_japanese || (item.title !== eng ? item.title : "") || "";
-        const isMovie = item.type === "Movie";
+        const alt =
+          (item.title && item.title !== eng ? item.title : "") ||
+          item.title_japanese ||
+          "";
+        const isMovie = String(item.type || "").toLowerCase() === "movie";
         const year =
           item.year ||
           (item.aired?.from ? new Date(item.aired.from).getFullYear() : new Date().getFullYear());
         const genres = [
-          ...(item.genres || []).map((g) => g.name),
-          ...(item.themes || []).map((g) => g.name),
+          ...(item.genres || []).map((g) => g?.name),
+          ...(item.explicit_genres || []).map((g) => g?.name),
+          ...(item.themes || []).map((t) => t?.name),
+          ...(item.demographics || []).map((d) => d?.name),
         ].filter(Boolean);
         return {
           source: "MyAnimeList",
@@ -581,10 +599,10 @@ export default function AdminPage() {
             item.images?.webp?.large_image_url ||
             item.images?.jpg?.large_image_url ||
             "",
-          genres: genres.length ? genres.slice(0, 6) : ["Action", "Fantasy"],
+          genres: genres.length ? Array.from(new Set(genres)).slice(0, 7) : ["Action", "Adventure", "Fantasy"],
           releaseYear: year,
           rating: item.score ? Number(item.score).toFixed(1) : "9.0",
-          studio: item.studios?.[0]?.name || "",
+          studio: item.studios?.[0]?.name || item.producers?.[0]?.name || "",
           contentType: isMovie ? "movie" : "series",
           type: isMovie ? "Movie" : "3D Donghua",
           status:
@@ -609,21 +627,38 @@ export default function AdminPage() {
     if (!q) return;
     setImportLoading(true);
     try {
-      // For MyAnimeList, try browser-direct Jikan v4 first (avoids cloud-IP rate limits),
-      // then seamlessly fall back to the server route (proxy pool + MAL-ID graph fallback).
+      // Run browser-direct Jikan AND our parallel server endpoint at the EXACT SAME TIME
+      // so MyAnimeList never stalls on a 5-second timeout and merges MAL direct autocomplete + pinyin aliases!
+      const serverPromise = fetch(
+        `/api/admin/import?provider=${encodeURIComponent(importProvider)}&q=${encodeURIComponent(q)}`
+      ).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+
       if (importProvider === "mal") {
-        const directResults = await fetchMalClientSide(q);
-        if (directResults && directResults.length > 0) {
-          setImportResults(directResults);
-          setImportLoading(false);
-          return;
+        const [directResults, serverRes] = await Promise.all([
+          fetchMalClientSide(q),
+          serverPromise.catch(() => ({ ok: false, data: {} })),
+        ]);
+        const serverResults = Array.isArray(serverRes?.data?.results) ? serverRes.data.results : [];
+        const combined = [];
+        const seenIds = new Set();
+        for (const item of [...(directResults || []), ...serverResults]) {
+          if (!item) continue;
+          const k = `${item.source || "MAL"}::${item.sourceId || item.title}`;
+          if (seenIds.has(k)) continue;
+          seenIds.add(k);
+          combined.push(item);
         }
+        setImportLoading(false);
+        setImportResults(combined);
+        if (!combined.length) {
+          notify("No MyAnimeList entry found — try 'All Sources' to search AniList, Kitsu, Shikimori & Bangumi together!", "info");
+        }
+        return;
       }
 
-      const res = await fetch(`/api/admin/import?provider=${importProvider}&q=${encodeURIComponent(q)}`);
-      const data = await res.json();
+      const { ok, data } = await serverPromise;
       setImportLoading(false);
-      if (res.ok) {
+      if (ok) {
         setImportResults(data.results || []);
         if (!data.results?.length) notify("No anime or Donghua found matching your query.", "info");
       } else {
@@ -636,30 +671,64 @@ export default function AdminPage() {
   }
 
   function applyImportResult(item) {
+    // Parse clean genres (e.g. Action, Adventure, Cultivation, Fantasy, Martial Arts)
+    const importedGenres = Array.isArray(item.genres)
+      ? item.genres.map((g) => String(g || "").trim()).filter(Boolean)
+      : typeof item.genres === "string"
+      ? item.genres
+          .split(",")
+          .map((g) => g.trim())
+          .filter(Boolean)
+      : [];
+
+    // Detect season number from title if present (e.g. "Battle Through the Heavens Season 5" -> 5)
+    const seasonMatch = String(item.title || "").match(/\b(?:season|part|cour)\s*(\d+)\b/i);
+    const detectedSeasons = seasonMatch ? Math.max(1, Number(seasonMatch[1])) : null;
+
+    const parsedScore = Number(item.rating);
+    const cleanRating =
+      Number.isFinite(parsedScore) && parsedScore > 0
+        ? parsedScore.toFixed(1)
+        : String(item.rating || "").trim();
+
     setForm((prev) => {
-      // Preserve "movie" selection when the admin explicitly clicked "+ New Movie"
-      // or chose Standalone Movie (AniList/MAL often tag Donghua movies as ONA -> "series").
-      const keepMovie = prev.contentType === "movie" || item.contentType === "movie";
+      // Preserve "movie" selection ONLY if the imported item itself is a Movie, OR if creating
+      // a brand-new standalone movie and the admin explicitly selected Movie beforehand.
+      const itemIsMovie = item.contentType === "movie" || String(item.type || "").toLowerCase() === "movie";
+      const keepMovie = itemIsMovie || (!isEditing && prev.contentType === "movie");
+      const nextGenres = importedGenres.length > 0 ? importedGenres : prev.genres;
+
       return {
         ...prev,
         title: item.title || prev.title,
-        altTitle: item.altTitle || prev.altTitle,
+        altTitle: item.altTitle !== undefined && item.altTitle !== "" ? item.altTitle : prev.altTitle,
         slug: isEditing ? prev.slug : slugify(item.title || prev.title),
         synopsis: item.synopsis || prev.synopsis,
         cover: item.cover || prev.cover,
-        banner: item.banner || prev.banner,
-        genres: item.genres?.length ? item.genres : prev.genres,
-        releaseYear: item.releaseYear || prev.releaseYear,
+        banner: item.banner || item.cover || prev.banner,
+        genres: nextGenres,
+        releaseYear: Number(item.releaseYear) || prev.releaseYear,
         studio: item.studio || prev.studio,
-        rating: item.rating || prev.rating,
-        contentType: keepMovie ? "movie" : (item.contentType || prev.contentType),
-        type: keepMovie ? "Movie" : (item.type || prev.type),
-        status: keepMovie ? "Completed" : (item.status || prev.status),
+        rating: cleanRating || prev.rating,
+        totalSeasons: detectedSeasons || Number(item.totalSeasons) || prev.totalSeasons || 1,
+        contentType: keepMovie ? "movie" : "series",
+        type: keepMovie ? "Movie" : item.type || prev.type || "3D Donghua",
+        status: keepMovie ? "Completed" : item.status || prev.status,
       };
     });
-    setGenreInput((item.genres || []).join(", "));
+
+    // Always update the visible Genres / Categories input (`Action, Adventure, ...`) immediately!
+    if (importedGenres.length > 0) {
+      setGenreInput(importedGenres.join(", "));
+    }
+
     setImportResults([]);
-    notify(`Imported metadata for "${item.title}". You can now review and publish!`, "success");
+    notify(
+      `Imported "${item.title}" from ${item.source || "Database"} — Rating ★ ${
+        cleanRating || "9.0"
+      } & Categories (${(importedGenres.length ? importedGenres : form.genres).join(", ")}) applied!`,
+      "success"
+    );
   }
 
   // Episode management
@@ -1911,46 +1980,53 @@ export default function AdminPage() {
         <div className="space-y-6">
           {/* Metadata Importer Box */}
           <div className="rounded-2xl border border-orange-950/60 bg-gradient-to-br from-zinc-950 to-orange-950/20 p-5 shadow-lg">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-orange-400">
-                  ⚡ Auto-Import Metadata (AniList / MyAnimeList)
+                  ⚡ Fast Multi-Site Metadata Importer (No API Key / No Login Needed)
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Search any Donghua or anime title to automatically fill title, poster, banner, genres, and synopsis.
+                  Search by English, Pinyin/Chinese name, or direct MAL/AniList link — auto-fills title, poster, banner, rating, categories (Action, Adventure, etc.), year, studio &amp; synopsis.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setImportProvider("anilist")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                    importProvider === "anilist"
-                      ? "bg-blue-600 text-white"
-                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
-                  }`}
-                >
-                  AniList
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setImportProvider("mal")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                    importProvider === "mal"
-                      ? "bg-purple-600 text-white"
-                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
-                  }`}
-                >
-                  MyAnimeList
-                </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "all", label: "⚡ All Free Sites", activeClass: "bg-orange-600 text-white shadow-orange-950/60 shadow" },
+                  { id: "anilist", label: "AniList", activeClass: "bg-blue-600 text-white" },
+                  { id: "mal", label: "MyAnimeList", activeClass: "bg-purple-600 text-white" },
+                  { id: "kitsu", label: "Kitsu", activeClass: "bg-rose-600 text-white" },
+                  { id: "shikimori", label: "Shikimori", activeClass: "bg-emerald-600 text-white" },
+                  { id: "bangumi", label: "Bangumi (Donghua)", activeClass: "bg-pink-600 text-white" },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setImportProvider(p.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                      importProvider === p.id
+                        ? p.activeClass
+                        : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
             </div>
 
             <form onSubmit={handleImportSearch} className="mt-4 flex gap-2">
               <input
                 type="text"
-                placeholder={`Search ${importProvider === "anilist" ? "AniList" : "MyAnimeList"} (e.g. Battle Through the Heavens, Perfect World)...`}
+                placeholder={
+                  importProvider === "all"
+                    ? "Search across ALL 5 sites at once (e.g. Battle Through the Heavens, Renegade Immortal, Tales of Herding Gods)..."
+                    : importProvider === "mal"
+                    ? "Search MyAnimeList or paste https://myanimelist.net/anime/... link..."
+                    : importProvider === "bangumi"
+                    ? "Search Bangumi.tv (Chinese/English Donghua, e.g. Shrouding the Heavens, 遮天, Sword of Coming)..."
+                    : `Search ${importProvider.toUpperCase()} (e.g. Soul Land, Perfect World, Throne of Seal)...`
+                }
                 className={inputClass}
                 value={importQuery}
                 onChange={(e) => setImportQuery(e.target.value)}
@@ -1966,31 +2042,44 @@ export default function AdminPage() {
 
             {/* Results Grid */}
             {importResults.length > 0 && (
-              <div className="mt-4 grid gap-3 max-h-96 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+              <div className="mt-4 grid gap-3 max-h-[28rem] overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
                 {importResults.map((item, idx) => (
                   <div
-                    key={idx}
-                    className="flex gap-3 rounded-xl border border-zinc-800 bg-zinc-900/90 p-3 items-center justify-between"
+                    key={`${item.source || "src"}-${item.sourceId || idx}-${idx}`}
+                    className="flex gap-3 rounded-xl border border-zinc-800 bg-zinc-900/90 p-3 items-center justify-between hover:border-orange-500/40 transition"
                   >
                     <img
-                      src={item.cover}
+                      src={item.cover || "https://placehold.co/80x120/1a1a1a/orange?text=No+Img"}
                       alt={item.title}
-                      className="h-16 w-12 rounded object-cover shrink-0 bg-zinc-800"
+                      className="h-20 w-14 rounded-lg object-cover shrink-0 bg-zinc-800"
                       onError={(e) => (e.target.src = "https://placehold.co/80x120/1a1a1a/orange?text=No+Img")}
                     />
-                    <div className="flex-1 min-w-0 text-left">
-                      <p className="truncate text-xs font-bold text-white">{item.title}</p>
-                      <p className="text-[11px] text-zinc-400">
-                        {item.releaseYear} · {item.type} · ★ {item.rating}
+                    <div className="flex-1 min-w-0 text-left space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-block rounded bg-zinc-800 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-orange-400">
+                          {item.source || "Info"}
+                        </span>
+                        <span className="text-[10px] font-semibold text-amber-400">
+                          ★ {item.rating || "9.0"}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs font-bold text-white" title={item.title}>
+                        {item.title}
                       </p>
-                      <p className="truncate text-[10px] text-zinc-500">
-                        {(item.genres || []).slice(0, 3).join(", ")}
+                      <p className="text-[11px] text-zinc-400">
+                        {item.releaseYear} · {item.type} · {item.status || "Ongoing"}
+                      </p>
+                      <p
+                        className="truncate text-[10px] text-emerald-400/90"
+                        title={(item.genres || []).join(", ")}
+                      >
+                        {(item.genres || []).slice(0, 4).join(", ")}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => applyImportResult(item)}
-                      className="shrink-0 rounded bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-500"
+                      className="shrink-0 rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 shadow"
                     >
                       Use This
                     </button>
@@ -2164,41 +2253,122 @@ export default function AdminPage() {
             </div>
 
             {/* Genres & Details */}
-            <div className="grid gap-4 sm:grid-cols-4">
-              <div className="sm:col-span-2">
-                <label className={labelClass}>Genres (Comma Separated)</label>
-                <input
-                  type="text"
-                  placeholder="Action, Cultivation, Fantasy, Martial Arts"
-                  className={inputClass}
-                  value={genreInput}
-                  onChange={(e) => setGenreInput(e.target.value)}
-                />
+            <div className="space-y-3">
+              <div className="grid gap-4 sm:grid-cols-4">
+                <div className="sm:col-span-2">
+                  <label className={labelClass}>Categories / Genres (Comma Separated)</label>
+                  <input
+                    type="text"
+                    placeholder="Action, Adventure, Cultivation, Fantasy, Martial Arts"
+                    className={inputClass}
+                    value={genreInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGenreInput(val);
+                      setForm((p) => ({
+                        ...p,
+                        genres: val
+                          .split(",")
+                          .map((g) => g.trim())
+                          .filter(Boolean),
+                      }));
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Release Year</label>
+                  <input
+                    type="number"
+                    className={inputClass}
+                    value={form.releaseYear}
+                    onChange={(e) => setForm((p) => ({ ...p, releaseYear: Number(e.target.value) }))}
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Rating Score (1-10)</label>
+                  <input
+                    type="text"
+                    placeholder="9.0"
+                    className={inputClass}
+                    value={form.rating ?? "9.0"}
+                    onChange={(e) => setForm((p) => ({ ...p, rating: e.target.value }))}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className={labelClass}>Release Year</label>
-                <input
-                  type="number"
-                  className={inputClass}
-                  value={form.releaseYear}
-                  onChange={(e) => setForm((p) => ({ ...p, releaseYear: Number(e.target.value) }))}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Rating Score (1-10)</label>
-                <input
-                  type="text"
-                  placeholder="9.8"
-                  className={inputClass}
-                  value={form.rating || "9.5"}
-                  onChange={(e) => setForm((p) => ({ ...p, rating: e.target.value }))}
-                />
+              {/* Quick Category / Genre Pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-zinc-500 mr-1">Categories:</span>
+                {[
+                  "Action",
+                  "Adventure",
+                  "Cultivation",
+                  "Fantasy",
+                  "Martial Arts",
+                  "Romance",
+                  "Sci-Fi",
+                  "Historical",
+                  "Supernatural",
+                  "Comedy",
+                  "Mystery",
+                  "Drama",
+                ].map((cat) => {
+                  const activeGenres = genreInput
+                    .split(",")
+                    .map((g) => g.trim())
+                    .filter(Boolean);
+                  const isSelected = activeGenres.some(
+                    (g) => g.toLowerCase() === cat.toLowerCase()
+                  );
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => {
+                        const next = isSelected
+                          ? activeGenres.filter((g) => g.toLowerCase() !== cat.toLowerCase())
+                          : [...activeGenres, cat];
+                        const nextStr = next.join(", ");
+                        setGenreInput(nextStr);
+                        setForm((p) => ({ ...p, genres: next }));
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold border transition ${
+                        isSelected
+                          ? "border-orange-500 bg-orange-600/20 text-orange-300"
+                          : "border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                      }`}
+                    >
+                      {isSelected ? `✓ ${cat}` : `+ ${cat}`}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-4">
+              <div>
+                <label className={labelClass}>Animation Format / Type</label>
+                <select
+                  className={inputClass}
+                  value={form.contentType === "movie" ? "Movie" : form.type || "3D Donghua"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "Movie") {
+                      setForm((p) => ({ ...p, contentType: "movie", type: "Movie", status: "Completed" }));
+                    } else {
+                      setForm((p) => ({ ...p, contentType: "series", type: val }));
+                    }
+                  }}
+                >
+                  <option value="3D Donghua">3D Donghua</option>
+                  <option value="2D Donghua">2D Donghua</option>
+                  <option value="Anime">Anime (TV / ONA)</option>
+                  <option value="Movie">Movie</option>
+                </select>
+              </div>
+
               <div>
                 <label className={labelClass}>Subtitle Language</label>
                 <select

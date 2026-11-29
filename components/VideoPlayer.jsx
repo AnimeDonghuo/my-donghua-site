@@ -158,14 +158,38 @@ function NativeStreamVideo({
   onEnded,
 }) {
   const hlsRef = useRef(null);
+  const qualityMenuRef = useRef(null);
   const [levels, setLevels] = useState([]); // [{ index, height, url? }]
   const [selectedLevel, setSelectedLevel] = useState(-1); // -1 = Auto
   const [activeMp4Url, setActiveMp4Url] = useState(null);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
 
   const mp4Qualities = Array.isArray(streamInfo?.mp4Qualities) ? streamInfo.mp4Qualities : [];
   const isMp4ListMode = mp4Qualities.length > 0 && streamInfo?.streamType === "mp4";
 
+  const formatMp4Label = (q, idx) =>
+    String(
+      q?.quality ||
+        q?.label ||
+        (q?.height ? `${q.height}p` : q?.name ? String(q.name).toUpperCase() : `Quality ${idx + 1}`)
+    );
+
   useEffect(() => {
+    function handleOutsideClick(e) {
+      if (qualityMenuRef.current && !qualityMenuRef.current.contains(e.target)) {
+        setQualityMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("touchstart", handleOutsideClick);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("touchstart", handleOutsideClick);
+    };
+  }, []);
+
+  useEffect(() => {
+    setQualityMenuOpen(false);
     if (isMp4ListMode) {
       setActiveMp4Url(mp4Qualities[0]?.url || streamInfo.streamUrl);
       setSelectedLevel(0);
@@ -317,6 +341,7 @@ function NativeStreamVideo({
 
   function handleHlsQualityChange(levelIdx) {
     setSelectedLevel(levelIdx);
+    setQualityMenuOpen(false);
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIdx;
     }
@@ -330,6 +355,7 @@ function NativeStreamVideo({
     }
     setSelectedLevel(qIdx);
     setActiveMp4Url(chosen.url);
+    setQualityMenuOpen(false);
   }
 
   return (
@@ -371,44 +397,95 @@ function NativeStreamVideo({
         ))}
       </video>
 
-      {/* Quality Selector for HLS Streams */}
+      {/* Custom Dark Quality Popover for HLS Streams (works identically on Desktop & Mobile!) */}
       {!isMp4ListMode && levels.length > 1 && (
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-950/85 px-2 py-1 text-[11px] font-bold text-zinc-200 backdrop-blur-md opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition">
-          <span className="text-orange-400 mr-0.5">HD</span>
-          <select
+        <div ref={qualityMenuRef} className="absolute top-3 right-3 z-30">
+          <button
+            type="button"
             aria-label="Select video quality"
-            value={selectedLevel}
-            onChange={(e) => handleHlsQualityChange(Number(e.target.value))}
-            className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer"
+            onClick={() => setQualityMenuOpen((v) => !v)}
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow-lg backdrop-blur-md hover:border-orange-500 transition"
           >
-            <option value={-1} className="bg-zinc-900 text-white">
-              Auto
-            </option>
-            {levels.map((lvl) => (
-              <option key={lvl.height} value={lvl.index} className="bg-zinc-900 text-white">
-                {lvl.height}p
-              </option>
-            ))}
-          </select>
+            <span className="text-orange-400">HD</span>
+            <span>
+              {selectedLevel === -1
+                ? "Auto"
+                : `${levels.find((l) => l.index === selectedLevel)?.height || ""}p`}
+            </span>
+            <span className="text-[9px] text-zinc-400">{qualityMenuOpen ? "▲" : "▼"}</span>
+          </button>
+
+          {qualityMenuOpen && (
+            <div className="mt-1.5 min-w-[130px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => handleHlsQualityChange(-1)}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                  selectedLevel === -1
+                    ? "bg-orange-600 text-white"
+                    : "text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                }`}
+              >
+                <span>Auto</span>
+                {selectedLevel === -1 && <span>✓</span>}
+              </button>
+              {levels.map((lvl) => (
+                <button
+                  key={lvl.height}
+                  type="button"
+                  onClick={() => handleHlsQualityChange(lvl.index)}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                    selectedLevel === lvl.index
+                      ? "bg-orange-600 text-white"
+                      : "text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                  }`}
+                >
+                  <span>{lvl.height}p</span>
+                  {selectedLevel === lvl.index && <span>✓</span>}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Quality Selector for Rumble Multi-MP4 Streams */}
+      {/* Custom Dark Quality Popover for OK.ru & Rumble Multi-MP4 Streams */}
       {isMp4ListMode && mp4Qualities.length > 1 && (
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-950/85 px-2 py-1 text-[11px] font-bold text-zinc-200 backdrop-blur-md opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition">
-          <span className="text-orange-400 mr-0.5">HD</span>
-          <select
+        <div ref={qualityMenuRef} className="absolute top-3 right-3 z-30">
+          <button
+            type="button"
             aria-label="Select MP4 quality"
-            value={selectedLevel}
-            onChange={(e) => handleMp4QualityChange(Number(e.target.value))}
-            className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer"
+            onClick={() => setQualityMenuOpen((v) => !v)}
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-2.5 py-1.5 text-[11px] font-extrabold text-white shadow-lg backdrop-blur-md hover:border-orange-500 transition"
           >
-            {mp4Qualities.map((q, idx) => (
-              <option key={`${q.quality}-${idx}`} value={idx} className="bg-zinc-900 text-white">
-                {q.quality}
-              </option>
-            ))}
-          </select>
+            <span className="text-orange-400">HD</span>
+            <span>{formatMp4Label(mp4Qualities[selectedLevel] || mp4Qualities[0], selectedLevel)}</span>
+            <span className="text-[9px] text-zinc-400">{qualityMenuOpen ? "▲" : "▼"}</span>
+          </button>
+
+          {qualityMenuOpen && (
+            <div className="mt-1.5 min-w-[140px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
+              {mp4Qualities.map((q, idx) => {
+                const labelText = formatMp4Label(q, idx);
+                const isSelected = selectedLevel === idx;
+                return (
+                  <button
+                    key={`${labelText}-${idx}`}
+                    type="button"
+                    onClick={() => handleMp4QualityChange(idx)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                      isSelected
+                        ? "bg-orange-600 text-white"
+                        : "text-zinc-200 hover:bg-zinc-800 hover:text-white"
+                    }`}
+                  >
+                    <span>{labelText}</span>
+                    {isSelected && <span>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -143,8 +143,10 @@ export async function GET(request) {
     const mp4Qualities = (data.qualities || []).map((q) => {
       const qs = new URLSearchParams({ stream: "1", u: q.cdnUrl });
       if (data.proxyUrl) qs.set("p", data.proxyUrl);
+      const label = q.label || (q.height ? `${q.height}p` : "HD");
       return {
-        label: q.label,
+        quality: label,
+        label,
         height: q.height,
         url: `/api/player/okru?${qs.toString()}`,
       };
