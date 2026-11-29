@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getSeriesCatalog, getLatestEpisodes, getAllMovies } from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
+import FeaturedCarousel from "@/components/FeaturedCarousel";
 
 export const dynamic = "force-dynamic";
 
@@ -36,11 +37,17 @@ export default async function HomePage({ searchParams }) {
     return matchStatus && matchGenre && matchYear;
   });
 
-  // Highlight featured item
-  const featured =
-    allCatalog.find((s) => s.featured) ||
-    allCatalog.find((s) => (s.episodes || []).length > 0) ||
-    allCatalog[0];
+  // Build Featured Hero Carousel list:
+  // - All items marked `featured` appear first.
+  // - If fewer than 2 items are explicitly marked `featured`, fill up to 5 slides
+  //   from the catalog so the auto-scrolling hero showcases multiple titles right away.
+  const explicitFeatured = allCatalog.filter((s) => s.featured);
+  let featuredItems = explicitFeatured;
+  if (explicitFeatured.length < 2) {
+    const seen = new Set(explicitFeatured.map((s) => s.slug));
+    const fillers = allCatalog.filter((s) => !seen.has(s.slug));
+    featuredItems = [...explicitFeatured, ...fillers].slice(0, 5);
+  }
 
   // Specific content buckets
   const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");
@@ -52,79 +59,9 @@ export default async function HomePage({ searchParams }) {
 
   return (
     <div className="space-y-10">
-      {/* 1. HERO FEATURED BANNER (Shown when no active search) */}
-      {!hasFilter && featured && (
-        <section className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
-          <div className="relative h-80 sm:h-96 md:h-[430px] w-full">
-            <img
-              src={featured.banner || featured.cover}
-              alt={featured.title}
-              className="h-full w-full object-cover object-center opacity-40 brightness-75 transition duration-700 hover:scale-105"
-            />
-            {/* Dark & Orange Atmospheric Gradient */}
-            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/70 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/40 to-transparent" />
-
-            <div className="absolute inset-0 flex flex-col justify-end p-6 sm:p-10 max-w-3xl">
-              <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                <span className="rounded-md bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-white shadow-md shadow-orange-600/30">
-                  🔥 Featured Donghua
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs font-bold text-amber-400">
-                  ★ {featured.rating || "9.5"}
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
-                  {featured.status}
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">
-                  {featured.type || "3D Donghua"}
-                </span>
-              </div>
-
-              <h1 className="text-2xl font-black tracking-tight text-white sm:text-4xl md:text-5xl line-clamp-2">
-                {featured.title}
-              </h1>
-
-              {featured.altTitle && (
-                <p className="mt-1 text-xs font-semibold text-orange-400">
-                  {featured.altTitle}
-                </p>
-              )}
-
-              <p className="mt-2.5 line-clamp-2 text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                {featured.synopsis}
-              </p>
-
-              {/* Action Buttons */}
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                {featured.episodes && featured.episodes.length > 0 ? (
-                  <Link
-                    href={`/watch/${featured.slug}/${featured.episodes[featured.episodes.length - 1].number}`}
-                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-6 py-3 text-xs sm:text-sm font-extrabold text-white shadow-xl shadow-orange-600/30 transition hover:from-orange-500 hover:to-red-500 hover:scale-105"
-                  >
-                    <span>▶</span>
-                    <span>Watch Ep {featured.episodes[featured.episodes.length - 1].number}</span>
-                  </Link>
-                ) : (
-                  <Link
-                    href={`/series/${featured.slug}`}
-                    className="flex items-center gap-2 rounded-xl bg-orange-600 px-6 py-3 text-xs sm:text-sm font-extrabold text-white transition hover:bg-orange-500"
-                  >
-                    <span>▶</span>
-                    <span>Watch Now</span>
-                  </Link>
-                )}
-
-                <Link
-                  href={`/series/${featured.slug}`}
-                  className="rounded-xl border border-zinc-700 bg-zinc-900/90 backdrop-blur-sm px-5 py-3 text-xs sm:text-sm font-bold text-white transition hover:bg-zinc-800"
-                >
-                  Series Details &amp; Downloads
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
+      {/* 1. AUTO-SCROLLING FEATURED HERO CAROUSEL (Shown when no active search) */}
+      {!hasFilter && featuredItems.length > 0 && (
+        <FeaturedCarousel items={featuredItems} />
       )}
 
       {/* 2. GENRE & YEAR FILTER BAR */}
@@ -437,7 +374,7 @@ export default async function HomePage({ searchParams }) {
                         ★ {item.rating || "9.0"} · {item.releaseYear}
                       </p>
                       <p className="text-[10px] text-zinc-500">
-                        {item.contentType === "movie" ? "Movie" : `${item.episodes?.length || 0} eps`}
+                        {item.contentType === "movie" || item.type === "Movie" ? "Movie" : `${item.episodes?.length || 0} eps`}
                       </p>
                     </div>
                   </Link>

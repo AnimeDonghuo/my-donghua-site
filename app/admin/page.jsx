@@ -318,12 +318,90 @@ export default function AdminPage() {
   }
 
   // Metadata Import
+  async function fetchMalClientSide(q) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(
+        `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=10&sfw=true`,
+        { signal: controller.signal, headers: { Accept: "application/json" } }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!Array.isArray(data?.data) || data.data.length === 0) return null;
+      return data.data.map((item) => {
+        const eng =
+          item.title_english ||
+          (Array.isArray(item.titles) ? item.titles.find((t) => t.type === "English")?.title : "") ||
+          item.title ||
+          "Untitled";
+        const alt = item.title_japanese || (item.title !== eng ? item.title : "") || "";
+        const isMovie = item.type === "Movie";
+        const year =
+          item.year ||
+          (item.aired?.from ? new Date(item.aired.from).getFullYear() : new Date().getFullYear());
+        const genres = [
+          ...(item.genres || []).map((g) => g.name),
+          ...(item.themes || []).map((g) => g.name),
+        ].filter(Boolean);
+        return {
+          source: "MyAnimeList",
+          sourceId: item.mal_id,
+          title: eng,
+          altTitle: alt !== eng ? alt : "",
+          synopsis: String(item.synopsis || "")
+            .replace(/\[Written by MAL Rewrite\]/gi, "")
+            .trim(),
+          cover:
+            item.images?.webp?.large_image_url ||
+            item.images?.jpg?.large_image_url ||
+            item.images?.jpg?.image_url ||
+            "",
+          banner:
+            item.trailer?.images?.maximum_image_url ||
+            item.images?.webp?.large_image_url ||
+            item.images?.jpg?.large_image_url ||
+            "",
+          genres: genres.length ? genres.slice(0, 6) : ["Action", "Fantasy"],
+          releaseYear: year,
+          rating: item.score ? Number(item.score).toFixed(1) : "9.0",
+          studio: item.studios?.[0]?.name || "",
+          contentType: isMovie ? "movie" : "series",
+          type: isMovie ? "Movie" : "3D Donghua",
+          status:
+            item.status === "Finished Airing"
+              ? "Completed"
+              : item.status === "Not yet aired"
+              ? "Upcoming"
+              : "Ongoing",
+          episodesCount: item.episodes || 0,
+        };
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function handleImportSearch(e) {
     e.preventDefault();
-    if (!importQuery.trim()) return;
+    const q = importQuery.trim();
+    if (!q) return;
     setImportLoading(true);
     try {
-      const res = await fetch(`/api/admin/import?provider=${importProvider}&q=${encodeURIComponent(importQuery.trim())}`);
+      // For MyAnimeList, try browser-direct Jikan v4 first (avoids cloud-IP rate limits),
+      // then seamlessly fall back to the server route (proxy pool + MAL-ID graph fallback).
+      if (importProvider === "mal") {
+        const directResults = await fetchMalClientSide(q);
+        if (directResults && directResults.length > 0) {
+          setImportResults(directResults);
+          setImportLoading(false);
+          return;
+        }
+      }
+
+      const res = await fetch(`/api/admin/import?provider=${importProvider}&q=${encodeURIComponent(q)}`);
       const data = await res.json();
       setImportLoading(false);
       if (res.ok) {

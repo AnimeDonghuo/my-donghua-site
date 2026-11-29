@@ -29,9 +29,13 @@ export default async function WatchPage({ params }) {
   // Locate the episode (or default to movie servers if movie)
   let episode = (series.episodes || []).find((e) => e.number === epNumber);
 
-  // If it's a movie, prefer movie-level streamingServers with seamless fallback to Episode 1 servers
+  // If it's a movie, prefer movie-level streamingServers with seamless fallback to
+  // any episode that holds servers (e.g. if converted from a series/special like Ep 504)
   if (isMovie) {
-    const fallbackEp = episode || series.episodes?.[0] || null;
+    const epsWithServers = [...(series.episodes || [])]
+      .reverse()
+      .find((e) => Array.isArray(e?.servers) && e.servers.length > 0);
+    const fallbackEp = episode || epsWithServers || series.episodes?.[series.episodes.length - 1] || null;
     const movieServers =
       series.streamingServers && series.streamingServers.length > 0
         ? series.streamingServers
