@@ -6,8 +6,17 @@ import { useState, useEffect, useRef } from "react";
 
 const queryCache = new Map();
 
-export default function Navbar() {
+export default function Navbar({
+  siteName = "Anime Donghuo",
+  siteTagline = "Original Streaming",
+  telegramChannelUrl = "",
+  telegramBotUrl = "",
+  apkDownloadUrl = "/download",
+}) {
   const router = useRouter();
+  const brandParts = String(siteName || "Anime Donghuo").trim().split(/\s+/);
+  const brandPrimary = brandParts[0] || "Anime";
+  const brandAccent = brandParts.slice(1).join(" ");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -224,12 +233,19 @@ export default function Navbar() {
               🔥
             </div>
             <div className="flex flex-col">
-              <span className="text-lg font-black tracking-tighter text-white sm:text-xl">
-                ANIME <span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-transparent">DONGHUO</span>
+              <span className="text-lg font-black tracking-tighter text-white uppercase sm:text-xl">
+                {brandPrimary}{" "}
+                {brandAccent && (
+                  <span className="bg-gradient-to-r from-orange-500 to-red-500 bg-clip-text text-transparent">
+                    {brandAccent}
+                  </span>
+                )}
               </span>
-              <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-500">
-                Original Streaming
-              </span>
+              {siteTagline && (
+                <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-500">
+                  {siteTagline}
+                </span>
+              )}
             </div>
           </Link>
 
@@ -311,25 +327,29 @@ export default function Navbar() {
           </button>
 
           {/* Telegram Channel button */}
-          <a
-            href="https://t.me/AnimeDonghuo"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden items-center gap-1.5 rounded-xl border border-blue-900/60 bg-blue-950/40 px-3 py-1.5 text-xs font-bold text-blue-400 hover:border-blue-500 transition md:flex"
-            title="Join Anime Donghuo Telegram Channel"
-          >
-            <span>✈</span>
-            <span>Telegram</span>
-          </a>
+          {telegramChannelUrl && (
+            <a
+              href={telegramChannelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden items-center gap-1.5 rounded-xl border border-blue-900/60 bg-blue-950/40 px-3 py-1.5 text-xs font-bold text-blue-400 hover:border-blue-500 transition md:flex"
+              title={`Join ${siteName} Telegram Channel`}
+            >
+              <span>✈</span>
+              <span>Telegram</span>
+            </a>
+          )}
 
           {/* Download APK Link */}
-          <Link
-            href="/download"
-            className="hidden items-center gap-1.5 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-700 transition lg:flex"
-          >
-            <span>📱</span>
-            <span>Get APK</span>
-          </Link>
+          {apkDownloadUrl && (
+            <Link
+              href={apkDownloadUrl}
+              className="hidden items-center gap-1.5 rounded-xl bg-zinc-800 px-3 py-1.5 text-xs font-bold text-zinc-200 hover:bg-zinc-700 transition lg:flex"
+            >
+              <span>📱</span>
+              <span>Get APK</span>
+            </Link>
+          )}
 
           {/* Mobile Menu Hamburger */}
           <button
@@ -426,21 +446,35 @@ export default function Navbar() {
             >
               ★ My Watchlist
             </Link>
-            <Link
-              href="/download"
-              onClick={() => setMobileMenuOpen(false)}
-              className="rounded-lg p-2 text-orange-400 hover:bg-zinc-900 transition"
-            >
-              📱 Download Android App / APK
-            </Link>
-            <a
-              href="https://t.me/AnimeDonghuo"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-lg p-2 text-blue-400 hover:bg-zinc-900 transition"
-            >
-              ✈ Official Telegram Channel
-            </a>
+            {apkDownloadUrl && (
+              <Link
+                href={apkDownloadUrl}
+                onClick={() => setMobileMenuOpen(false)}
+                className="rounded-lg p-2 text-orange-400 hover:bg-zinc-900 transition"
+              >
+                📱 Download Android App / APK
+              </Link>
+            )}
+            {telegramChannelUrl && (
+              <a
+                href={telegramChannelUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg p-2 text-blue-400 hover:bg-zinc-900 transition"
+              >
+                ✈ Official Telegram Channel
+              </a>
+            )}
+            {telegramBotUrl && (
+              <a
+                href={telegramBotUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg p-2 text-sky-400 hover:bg-zinc-900 transition"
+              >
+                🤖 Official Telegram Bot
+              </a>
+            )}
             <Link
               href="/admin"
               onClick={() => setMobileMenuOpen(false)}

@@ -7,6 +7,7 @@ import {
   getSeriesTotalViews,
 } from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
+import { getPublicSiteConfig } from "@/lib/site-config";
 import FeaturedCarousel from "@/components/FeaturedCarousel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
@@ -20,8 +21,11 @@ export default async function HomePage({ searchParams }) {
   const genreFilter = params?.genre || "";
   const yearFilter = params?.year || "";
 
-  // Fetch real data from MongoDB or catalog fallback (in-memory cached)
-  const allCatalog = await getSeriesCatalog();
+  // Fetch real data from MongoDB or catalog fallback + site branding in parallel
+  const [allCatalog, siteConfig] = await Promise.all([
+    getSeriesCatalog(),
+    getPublicSiteConfig(),
+  ]);
   const latestEpisodes = await getLatestEpisodes(allCatalog);
   const allMovies = await getAllMovies(allCatalog);
 
@@ -461,58 +465,75 @@ export default async function HomePage({ searchParams }) {
             </div>
 
             {/* Telegram Community Card */}
-            <div className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-zinc-950 via-zinc-950 to-blue-950/40 p-5 shadow-xl space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white shadow-md shadow-blue-600/30">
-                  ✈
-                </span>
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                    Anime Donghuo Telegram
-                  </h4>
-                  <p className="text-[11px] text-blue-400 font-semibold">Instant Episode Alerts</p>
+            {(siteConfig.telegramChannelUrl || siteConfig.telegramBotUrl) && (
+              <div className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-zinc-950 via-zinc-950 to-blue-950/40 p-5 shadow-xl space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white shadow-md shadow-blue-600/30">
+                    ✈
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                      {siteConfig.resolvedTelegramCardTitle}
+                    </h4>
+                    <p className="text-[11px] text-blue-400 font-semibold">Instant Episode Alerts</p>
+                  </div>
                 </div>
+
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Join our official channel to get release alerts, updates, and community discussions.
+                </p>
+
+                {siteConfig.telegramChannelUrl && (
+                  <a
+                    href={siteConfig.telegramChannelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
+                  >
+                    Join Channel Now →
+                  </a>
+                )}
+
+                {siteConfig.telegramBotUrl && (
+                  <a
+                    href={siteConfig.telegramBotUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center rounded-xl border border-sky-700/60 bg-sky-950/40 py-2 text-xs font-bold text-sky-300 hover:bg-sky-900/40 transition"
+                  >
+                    🤖 Open Telegram Bot →
+                  </a>
+                )}
               </div>
-
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Join our official channel to get direct 4K video downloads, release alerts, and community discussions.
-              </p>
-
-              <a
-                href="https://t.me/AnimeDonghuo"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block text-center rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
-              >
-                Join Channel Now →
-              </a>
-            </div>
+            )}
 
             {/* Android APK Banner */}
-            <div className="rounded-2xl border border-orange-950/80 bg-gradient-to-br from-zinc-950 via-zinc-950 to-orange-950/30 p-5 shadow-xl space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-orange-600 to-red-600 text-sm font-bold text-white shadow-md shadow-orange-600/30">
-                  📱
-                </span>
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                    Official Android App
-                  </h4>
-                  <p className="text-[11px] text-orange-400 font-semibold">TWA / Signed APK</p>
+            {siteConfig.apkDownloadUrl && (
+              <div className="rounded-2xl border border-orange-950/80 bg-gradient-to-br from-zinc-950 via-zinc-950 to-orange-950/30 p-5 shadow-xl space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-orange-600 to-red-600 text-sm font-bold text-white shadow-md shadow-orange-600/30">
+                    📱
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                      Official Android App
+                    </h4>
+                    <p className="text-[11px] text-orange-400 font-semibold">TWA / Signed APK</p>
+                  </div>
                 </div>
+
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Enjoy ad-free streaming, picture-in-picture mini player, and smooth mobile playback on your Android device.
+                </p>
+
+                <Link
+                  href={siteConfig.apkDownloadUrl}
+                  className="block text-center rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:bg-orange-500 transition"
+                >
+                  Download App →
+                </Link>
               </div>
-
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Enjoy ad-free streaming, picture-in-picture mini player, and background downloads on your Android device.
-              </p>
-
-              <Link
-                href="/download"
-                className="block text-center rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:bg-orange-500 transition"
-              >
-                Download App →
-              </Link>
-            </div>
+            )}
           </aside>
         </div>
       )}

@@ -1,11 +1,15 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Link from "next/link";
 
 export default function AppPage() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [installed, setInstalled] = useState(false);
+  const [site, setSite] = useState({
+    siteName: "Anime Donghuo",
+    telegramChannelUrl: "https://t.me/AnimeDonghuo",
+    telegramBotUrl: "",
+  });
 
   useEffect(() => {
     const handler = (e) => {
@@ -18,6 +22,19 @@ export default function AppPage() {
     if (window.matchMedia("(display-mode: standalone)").matches) {
       setInstalled(true);
     }
+
+    fetch("/api/admin/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.siteName) {
+          setSite({
+            siteName: data.siteName,
+            telegramChannelUrl: data.telegramChannelUrl ?? "",
+            telegramBotUrl: data.telegramBotUrl ?? "",
+          });
+        }
+      })
+      .catch(() => {});
 
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
@@ -43,10 +60,10 @@ export default function AppPage() {
           🔥
         </div>
         <h1 className="text-3xl font-black uppercase tracking-tight text-white sm:text-4xl">
-          Get <span className="text-orange-500">Anime Donghuo</span> Mobile App
+          Get <span className="text-orange-500">{site.siteName}</span> Mobile App
         </h1>
         <p className="max-w-xl mx-auto text-xs sm:text-sm text-zinc-400">
-          Install Anime Donghuo on your Android device for native app performance, picture-in-picture mode, and high-speed downloads.
+          Install {site.siteName} on your Android device for native app performance, picture-in-picture mode, and high-speed streaming.
         </p>
       </div>
 
@@ -60,7 +77,7 @@ export default function AppPage() {
             </span>
             <h2 className="text-xl font-black text-white">1-Click Progressive Web App</h2>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Installs directly onto your Android home screen in 2 seconds without requiring large APK downloads. Uses the exact same account and bookmark system with automatic updates.
+              Installs directly onto your Android home screen in 2 seconds without requiring large APK downloads. Uses the exact same bookmark system with automatic updates.
             </p>
             <ul className="text-xs space-y-1.5 text-zinc-400">
               <li>✓ Instant zero-megabyte setup</li>
@@ -85,23 +102,29 @@ export default function AppPage() {
             </span>
             <h2 className="text-xl font-black text-white">Android TWA / APK Source</h2>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              We maintain a complete Trusted Web Activity (TWA) Android source project located in the <code className="text-blue-400 font-mono">android/</code> directory of our repository for signed APK distribution.
+              Signed Android APK releases and updates are shared directly on our official Telegram channel.
             </p>
             <ul className="text-xs space-y-1.5 text-zinc-400">
               <li>✓ Native Android Chrome Custom Tab wrapper</li>
               <li>✓ Digital Asset Links URL verification</li>
-              <li>✓ Direct APK files posted on Telegram channel</li>
+              <li>✓ Direct APK files posted on Telegram</li>
             </ul>
           </div>
 
-          <a
-            href="https://t.me/AnimeDonghuo"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="block w-full text-center rounded-xl bg-blue-600 py-3 text-sm font-extrabold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
-          >
-            ✈ Get APK via Telegram Channel
-          </a>
+          {site.telegramChannelUrl ? (
+            <a
+              href={site.telegramChannelUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block w-full text-center rounded-xl bg-blue-600 py-3 text-sm font-extrabold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
+            >
+              ✈ Get APK via Telegram Channel
+            </a>
+          ) : (
+            <span className="block w-full text-center rounded-xl bg-zinc-800 py-3 text-xs font-bold text-zinc-400">
+              Use 1-Click PWA Install on the left
+            </span>
+          )}
         </div>
       </div>
 
@@ -111,10 +134,10 @@ export default function AppPage() {
           How to Install Manually on Chrome / Android
         </h3>
         <ol className="list-decimal pl-5 space-y-2 text-xs sm:text-sm text-zinc-300">
-          <li>Open <strong>Anime Donghuo</strong> in Google Chrome on your phone.</li>
+          <li>Open <strong>{site.siteName}</strong> in Google Chrome on your phone.</li>
           <li>Tap the three vertical dots (<strong>⋮</strong>) in the top-right corner.</li>
           <li>Tap <strong>&quot;Install app&quot;</strong> or <strong>&quot;Add to Home Screen&quot;</strong>.</li>
-          <li>Confirm the prompt. The Anime Donghuo flame icon will appear in your app drawer!</li>
+          <li>Confirm the prompt. The {site.siteName} icon will appear in your app drawer!</li>
         </ol>
       </section>
 
@@ -124,7 +147,7 @@ export default function AppPage() {
         <div>
           <p className="font-bold text-white">Security &amp; Privacy Verified</p>
           <p className="text-zinc-400 text-[11px] mt-0.5">
-            The Anime Donghuo application does not request invasive permissions (such as contacts, camera, or SMS). All streaming connections use secure TLS encryption.
+            The {site.siteName} application does not request invasive permissions (such as contacts, camera, or SMS). All streaming connections use secure TLS encryption.
           </p>
         </div>
       </div>

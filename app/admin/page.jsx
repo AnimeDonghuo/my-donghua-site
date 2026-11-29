@@ -26,8 +26,8 @@ const BLANK_FORM = {
   quality: "4K",
   totalSeasons: 1,
   synopsis: "",
-  streamingServers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
-  downloadServers: [{ name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "" }],
+  streamingServers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+  downloadServers: [],
   announceTelegram: false,
 };
 
@@ -39,8 +39,8 @@ const BLANK_EPISODE = {
   releaseDate: "",
   subtitle: "English",
   quality: "4K",
-  servers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
-  downloadServers: [{ name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "1.2 GB" }],
+  servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+  downloadServers: [],
   announce: false,
 };
 
@@ -124,13 +124,21 @@ export default function AdminPage() {
   const [movieShowPasteHtml, setMovieShowPasteHtml] = useState(false);
   const [moviePasteHtml, setMoviePasteHtml] = useState("");
 
-  // Site settings states
+  // Site settings states (full white-label customization across the entire site)
   const [siteSettings, setSiteSettings] = useState({
     siteName: "Anime Donghuo",
+    siteTagline: "Original Streaming",
     siteUrl: "https://app.animedonghua.nx.kg",
     description: "",
+    footerDescription: "",
+    copyrightText: "© {year} {siteName}. All rights reserved.",
+    footerSubtext: "Cinematic Donghua Streaming • Mobile First • Ultra HD Quality",
     contactEmail: "contact@animedonghua.nx.kg",
     telegramChannelUrl: "https://t.me/AnimeDonghuo",
+    telegramBotUrl: "",
+    telegramButtonLabel: "Join Official Telegram",
+    telegramCardTitle: "{siteName} Telegram",
+    telegramAnnouncementFooter: "Stream original Donghua in Ultra HD on {siteName}!",
     apkDownloadUrl: "/download",
     hasPublishKey: false,
   });
@@ -155,6 +163,11 @@ export default function AdminPage() {
         fetch("/api/comments?all=1"),
       ]);
 
+      if (rSite.ok) {
+        const loaded = await rSite.json();
+        setSiteSettings((prev) => ({ ...prev, ...loaded }));
+      }
+
       if (rSeries.status === 401) {
         setLogged(false);
         return;
@@ -177,9 +190,6 @@ export default function AdminPage() {
         setTgAutoAnnounce(tgData.autoAnnounce !== false);
         setTgDefaultSub(tgData.defaultSubtitle || "English");
         setTgApkUrl(tgData.apkUrl || "");
-      }
-      if (rSite.ok) {
-        setSiteSettings(await rSite.json());
       }
       if (rDm.ok) setDmStatus(await rDm.json());
       if (rComments && rComments.ok) {
@@ -210,7 +220,7 @@ export default function AdminPage() {
       if (res.ok) {
         setPassword("");
         setLogged(true);
-        notify("Welcome to Anime Donghuo Admin Dashboard!", "success");
+        notify(`Welcome to ${siteSettings.siteName || "Admin"} Dashboard!`, "success");
         await loadData();
       } else {
         notify(data.error || "Login failed", "error");
@@ -254,7 +264,7 @@ export default function AdminPage() {
       contentType: isItemMovie ? "movie" : "series",
       type: isItemMovie ? "Movie" : item.type || "3D Donghua",
       streamingServers: item.streamingServers?.length ? item.streamingServers : BLANK_FORM.streamingServers,
-      downloadServers: item.downloadServers?.length ? item.downloadServers : BLANK_FORM.downloadServers,
+      downloadServers: Array.isArray(item.downloadServers) ? item.downloadServers : [],
       announceTelegram: false,
     });
     setGenreInput((item.genres || []).join(", "));
@@ -508,11 +518,8 @@ export default function AdminPage() {
       title: `Episode ${nextEpNum}`,
       subtitle: selectedSeries?.subtitle || "English",
       quality: selectedSeries?.quality || "4K",
-      servers: [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }],
-      downloadServers: [
-        { name: "Telegram Channel", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV", size: "1.2 GB" },
-        { name: "Direct Fast Download [1080p]", url: "https://t.me/AnimeDonghuo", quality: "1080p", type: "direct", format: "MP4", size: "650 MB" },
-      ],
+      servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
+      downloadServers: [],
       announce: tgAutoAnnounce,
     });
   }
@@ -529,7 +536,7 @@ export default function AdminPage() {
       releasedAt: customLabel || "",
       releaseDate: timestampMs ? toDatetimeLocalValue(timestampMs) : "",
       servers: ep.servers?.length ? ep.servers : BLANK_EPISODE.servers,
-      downloadServers: ep.downloadServers?.length ? ep.downloadServers : BLANK_EPISODE.downloadServers,
+      downloadServers: Array.isArray(ep.downloadServers) ? ep.downloadServers : [],
       announce: false,
     });
   }
@@ -634,7 +641,7 @@ export default function AdminPage() {
     const merged = [...existingFilled, ...added];
     return merged.length > 0
       ? merged
-      : [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }];
+      : [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }];
   }
 
   async function fetchAnimexinViaBrowserRelay(targetUrl, signal) {
@@ -920,7 +927,7 @@ export default function AdminPage() {
 
   function addSingleAnimexinMirror(mirror, target = "episode") {
     const item = {
-      name: mirror.originalLabel || mirror.name || "Server",
+      name: mirror.name || mirror.originalLabel || "Server",
       embedUrl: mirror.embedUrl,
       type: "embed",
     };
@@ -1234,10 +1241,19 @@ export default function AdminPage() {
         <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-8 shadow-2xl">
           <div className="mb-6 text-center">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-orange-600 font-black text-black">
-              AD
+              🔥
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-white">
-              ANIME <span className="text-orange-500">DONGHUO</span>
+            <h1 className="text-2xl font-black tracking-tight text-white uppercase">
+              {(() => {
+                const parts = String(siteSettings.siteName || "Anime Donghuo").trim().split(/\s+/);
+                const first = parts[0] || "Anime";
+                const rest = parts.slice(1).join(" ");
+                return (
+                  <>
+                    {first} {rest && <span className="text-orange-500">{rest}</span>}
+                  </>
+                );
+              })()}
             </h1>
             <p className="mt-1 text-xs text-zinc-400">Admin Control Center</p>
           </div>
@@ -1288,8 +1304,17 @@ export default function AdminPage() {
             <span className="rounded-md bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-1 text-xs font-black text-white">
               ADMIN
             </span>
-            <h1 className="text-2xl font-black tracking-tight text-white">
-              ANIME <span className="text-orange-500">DONGHUO</span>
+            <h1 className="text-2xl font-black tracking-tight text-white uppercase">
+              {(() => {
+                const parts = String(siteSettings.siteName || "Anime Donghuo").trim().split(/\s+/);
+                const first = parts[0] || "Anime";
+                const rest = parts.slice(1).join(" ");
+                return (
+                  <>
+                    {first} {rest && <span className="text-orange-500">{rest}</span>}
+                  </>
+                );
+              })()}
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-zinc-400">
@@ -2087,6 +2112,9 @@ export default function AdminPage() {
                           <span className="truncate text-zinc-300">
                             <strong className="text-zinc-500 mr-1">#{m.index}</strong>
                             {m.originalLabel}
+                            {m.name && m.name !== m.originalLabel ? (
+                              <span className="ml-1.5 text-emerald-400 font-semibold">→ {m.name}</span>
+                            ) : null}
                           </span>
                           <button
                             type="button"
@@ -2179,7 +2207,7 @@ export default function AdminPage() {
                           ...p,
                           downloadServers: [
                             ...p.downloadServers,
-                            { name: "Telegram File", url: "https://t.me/AnimeDonghuo", quality: "4K", type: "telegram", format: "MKV" },
+                            { name: "Direct Download", url: "", quality: "1080p", type: "direct", format: "MKV" },
                           ],
                         }))
                       }
@@ -2610,9 +2638,9 @@ export default function AdminPage() {
                   {renderAnimexinStatusBar(epAnimexinStatus, "episode")}
 
                   <p className="text-[10px] text-zinc-400">
-                    Auto-extracts <strong className="text-zinc-200">Hardsub English Dailymotion AX</strong>,{" "}
-                    <strong className="text-zinc-200">Hardsub English Odysee AX</strong>, and{" "}
-                    <strong className="text-zinc-200">Hardsub English Rumble AX</strong> directly into your editable Video Player Servers below.
+                    Auto-extracts Dailymotion AX as <strong className="text-zinc-200">Dailymotion (Fast HD)</strong>, Odysee AX as{" "}
+                    <strong className="text-zinc-200">ODYSEE</strong>, and Rumble AX as{" "}
+                    <strong className="text-zinc-200">Rumble</strong> directly into your editable Video Player Servers below.
                   </p>
 
                   {epShowAllMirrors && epAnimexinMirrors.length > 0 && (
@@ -2625,6 +2653,9 @@ export default function AdminPage() {
                           <span className="truncate text-zinc-300">
                             <strong className="text-zinc-500 mr-1">#{m.index}</strong>
                             {m.originalLabel}
+                            {m.name && m.name !== m.originalLabel ? (
+                              <span className="ml-1.5 text-emerald-400 font-semibold">→ {m.name}</span>
+                            ) : null}
                           </span>
                           <button
                             type="button"
@@ -2725,11 +2756,11 @@ export default function AdminPage() {
                           ...p.downloadServers,
                           {
                             name: "Direct Download",
-                            url: "https://t.me/AnimeDonghuo",
+                            url: "",
                             quality: "1080p",
                             type: "direct",
                             format: "MP4",
-                            size: "650 MB",
+                            size: "",
                           },
                         ],
                       }))
@@ -2985,7 +3016,7 @@ export default function AdminPage() {
 
 ⬇ DOWNLOAD APK: ${tgApkUrl || `${previewSiteUrl}/download`}
 
-🍿 Stream original Donghua in Ultra HD on Anime Donghuo!`}
+🍿 ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
                 </div>
               </div>
 
@@ -3394,8 +3425,14 @@ export default function AdminPage() {
                   });
                   const data = await res.json();
                   setBusy(false);
-                  if (res.ok) notify("Website settings updated!", "success");
-                  else notify(data.error || "Failed", "error");
+                  if (res.ok) {
+                    if (data.settings) {
+                      setSiteSettings((prev) => ({ ...prev, ...data.settings }));
+                    }
+                    notify("Website & branding settings updated across your entire site!", "success");
+                  } else {
+                    notify(data.error || "Failed", "error");
+                  }
                 } catch (err) {
                   setBusy(false);
                   notify(err.message, "error");
@@ -3404,57 +3441,197 @@ export default function AdminPage() {
               className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 space-y-4"
             >
               <h3 className="text-sm font-black text-white border-b border-zinc-800 pb-3">
-                🌐 Website & App Branding Settings
+                🌐 Full Website, Branding, Telegram &amp; Copyright Settings
               </h3>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>Site Name (Navbar, Footer, Titles, Legal)</label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="e.g. Anime Donghuo"
+                    value={siteSettings.siteName || ""}
+                    onChange={(e) => setSiteSettings((p) => ({ ...p, siteName: e.target.value }))}
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Header Tagline (Under Logo)</label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="e.g. Original Streaming"
+                    value={siteSettings.siteTagline ?? ""}
+                    onChange={(e) => setSiteSettings((p) => ({ ...p, siteTagline: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>Site Public URL</label>
+                  <input
+                    type="url"
+                    className={inputClass}
+                    value={siteSettings.siteUrl || ""}
+                    onChange={(e) => setSiteSettings((p) => ({ ...p, siteUrl: e.target.value }))}
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Official Contact / DMCA Email</label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="contact@yourdomain.com"
+                    value={siteSettings.contactEmail ?? ""}
+                    onChange={(e) => setSiteSettings((p) => ({ ...p, contactEmail: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-blue-900/40 bg-blue-950/15 p-3.5 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-400">
+                  ✈ Public Telegram &amp; Bot Links (Leave empty to hide button on site)
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass}>Telegram Channel Public Link</label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="https://t.me/YourChannel (or leave empty to hide)"
+                      value={siteSettings.telegramChannelUrl ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, telegramChannelUrl: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Telegram Bot Public Link (Optional)</label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="https://t.me/YourBot (optional)"
+                      value={siteSettings.telegramBotUrl ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, telegramBotUrl: e.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass}>Sidebar Telegram Card Title</label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="{siteName} Telegram"
+                      value={siteSettings.telegramCardTitle ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, telegramCardTitle: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>Footer Telegram Button Label</label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="Join Official Telegram"
+                      value={siteSettings.telegramButtonLabel ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, telegramButtonLabel: e.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className={labelClass}>Telegram Broadcast Footer Text</label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="Stream original Donghua in Ultra HD on {siteName}!"
+                    value={siteSettings.telegramAnnouncementFooter ?? ""}
+                    onChange={(e) =>
+                      setSiteSettings((p) => ({
+                        ...p,
+                        telegramAnnouncementFooter: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className={labelClass}>Site Name</label>
+                <label className={labelClass}>Android APK / App Download Link (Leave empty to hide)</label>
                 <input
                   type="text"
                   className={inputClass}
-                  value={siteSettings.siteName}
-                  onChange={(e) => setSiteSettings((p) => ({ ...p, siteName: e.target.value }))}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Site Public URL</label>
-                <input
-                  type="url"
-                  className={inputClass}
-                  value={siteSettings.siteUrl}
-                  onChange={(e) => setSiteSettings((p) => ({ ...p, siteUrl: e.target.value }))}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Official Contact Email</label>
-                <input
-                  type="email"
-                  className={inputClass}
-                  value={siteSettings.contactEmail}
-                  onChange={(e) => setSiteSettings((p) => ({ ...p, contactEmail: e.target.value }))}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Telegram Channel Public Link</label>
-                <input
-                  type="url"
-                  className={inputClass}
-                  value={siteSettings.telegramChannelUrl}
-                  onChange={(e) => setSiteSettings((p) => ({ ...p, telegramChannelUrl: e.target.value }))}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass}>Android APK Download Link</label>
-                <input
-                  type="text"
-                  className={inputClass}
-                  value={siteSettings.apkDownloadUrl}
+                  placeholder="/download or https://..."
+                  value={siteSettings.apkDownloadUrl ?? ""}
                   onChange={(e) => setSiteSettings((p) => ({ ...p, apkDownloadUrl: e.target.value }))}
                 />
+              </div>
+
+              <div>
+                <label className={labelClass}>SEO Meta Description</label>
+                <textarea
+                  rows={2}
+                  className={inputClass}
+                  placeholder="Watch and download high-quality original Chinese 3D & 2D Donghua..."
+                  value={siteSettings.description ?? ""}
+                  onChange={(e) => setSiteSettings((p) => ({ ...p, description: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Footer About Paragraph</label>
+                <textarea
+                  rows={2}
+                  className={inputClass}
+                  placeholder="Short description shown in the website footer..."
+                  value={siteSettings.footerDescription ?? ""}
+                  onChange={(e) =>
+                    setSiteSettings((p) => ({ ...p, footerDescription: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>
+                    Copyright Text <span className="text-[10px] text-zinc-500">(supports {"{year}"} &amp; {"{siteName}"})</span>
+                  </label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="© {year} {siteName}. All rights reserved."
+                    value={siteSettings.copyrightText ?? ""}
+                    onChange={(e) =>
+                      setSiteSettings((p) => ({ ...p, copyrightText: e.target.value }))
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className={labelClass}>Footer Right Tagline</label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="Cinematic Donghua Streaming • Mobile First • Ultra HD Quality"
+                    value={siteSettings.footerSubtext ?? ""}
+                    onChange={(e) =>
+                      setSiteSettings((p) => ({ ...p, footerSubtext: e.target.value }))
+                    }
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end pt-2">
@@ -3463,7 +3640,7 @@ export default function AdminPage() {
                   disabled={busy}
                   className="rounded-lg bg-orange-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
                 >
-                  {busy ? "Saving..." : "Save Website Settings"}
+                  {busy ? "Saving..." : "Save All Website & Branding Settings"}
                 </button>
               </div>
             </form>

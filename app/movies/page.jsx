@@ -1,12 +1,16 @@
 import Link from "next/link";
 import { getAllMovies } from "@/data/catalog";
+import { getPublicSiteConfig } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
-  title: "Donghua Movies — Anime Donghuo",
-  description: "Browse and watch high-definition original Chinese animation feature films in Ultra HD 4K.",
-};
+export async function generateMetadata() {
+  const site = await getPublicSiteConfig();
+  return {
+    title: `Donghua Movies — ${site.siteName}`,
+    description: "Browse and watch high-definition original Chinese animation feature films in Ultra HD 4K.",
+  };
+}
 
 export default async function MoviesPage() {
   const movies = await getAllMovies();

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import { resolveServerList } from "@/lib/player-resolver";
+import { getPublicSiteConfig } from "@/lib/site-config";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 import EpisodeEngagement, { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -11,22 +12,27 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }) {
   const { slug, ep } = await params;
-  const series = await getSeriesBySlug(slug);
-  if (!series) return { title: "Episode Not Found — Anime Donghuo" };
+  const [series, siteConfig] = await Promise.all([
+    getSeriesBySlug(slug),
+    getPublicSiteConfig(),
+  ]);
+  const siteName = siteConfig.siteName || "Anime Donghuo";
+  if (!series) return { title: `Episode Not Found — ${siteName}` };
   const epNum = Number(ep);
   return {
-    title: `Watch ${series.title} Episode ${epNum} 4K — Anime Donghuo`,
-    description: `Stream or download ${series.title} Episode ${epNum} in 4K Ultra HD with English subtitles on Anime Donghuo.`,
+    title: `Watch ${series.title} Episode ${epNum} 4K — ${siteName}`,
+    description: `Stream or download ${series.title} Episode ${epNum} in 4K Ultra HD with English subtitles on ${siteName}.`,
   };
 }
 
 export default async function WatchPage({ params }) {
   const { slug, ep } = await params;
   const epNumber = Number(ep);
-  // Fetch target series + cached browse catalog in parallel (saves a full DB roundtrip)
-  const [series, allCatalog] = await Promise.all([
+  // Fetch target series + cached browse catalog + site branding in parallel
+  const [series, allCatalog, siteConfig] = await Promise.all([
     getSeriesBySlug(slug),
     getSeriesCatalog(),
+    getPublicSiteConfig(),
   ]);
   if (!series) return notFound();
 
@@ -82,20 +88,13 @@ export default async function WatchPage({ params }) {
   // Related recommendations
   const related = allCatalog.filter((s) => s.slug !== series.slug).slice(0, 6);
 
-  // Download servers: fallback to series level if episode level empty
+  // Download servers: ONLY real download servers entered by admin (never inject fake 4K links!)
   const downloadServers =
     episode.downloadServers && episode.downloadServers.length > 0
       ? episode.downloadServers
-      : series.downloadServers || [
-          {
-            name: "Telegram Channel",
-            url: "https://t.me/AnimeDonghuo",
-            quality: "4K",
-            type: "telegram",
-            format: "MKV",
-            size: "1.2 GB",
-          },
-        ];
+      : Array.isArray(series.downloadServers)
+      ? series.downloadServers
+      : [];
 
   return (
     <div className="space-y-8">
@@ -158,6 +157,7 @@ export default async function WatchPage({ params }) {
         title={series.title}
         episodeNumber={episode.number}
         slug={series.slug}
+        siteName={siteConfig.siteName}
         nextEpUrl={nextEp ? `/watch/${series.slug}/${nextEp.number}` : null}
         prevEpUrl={prevEp ? `/watch/${series.slug}/${prevEp.number}` : null}
       />
@@ -200,7 +200,7 @@ export default async function WatchPage({ params }) {
         )}
       </div>
 
-      {/* 3. PROMINENT DOWNLOAD PANEL (Matches Reference Screenshot) */}
+      {/* 3. PROMINENT DOWNLOAD PANEL (Only rendered when real download links exist) */}
       <DownloadPanel
         title={series.title}
         season={episode.season || series.totalSeasons || 1}
@@ -208,6 +208,9 @@ export default async function WatchPage({ params }) {
         subtitle={episode.subtitle || series.subtitle || "English"}
         downloadServers={downloadServers}
         contentType={isMovie ? "movie" : "series"}
+        siteName={siteConfig.siteName}
+        telegramChannelUrl={siteConfig.telegramChannelUrl}
+        apkDownloadUrl={siteConfig.apkDownloadUrl}
       />
 
       {/* 4. EPISODE SELECTOR GRID (Newest -> Oldest for fast jumping to latest) */}

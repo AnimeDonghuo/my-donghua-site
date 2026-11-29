@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSeriesBySlug, getSeriesCatalog, getSeriesTotalViews } from "@/data/catalog";
+import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
+import { getPublicSiteConfig } from "@/lib/site-config";
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 import { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -9,19 +10,24 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
-  const series = await getSeriesBySlug(slug);
-  if (!series) return { title: "Content Not Found — Anime Donghuo" };
+  const [series, siteConfig] = await Promise.all([
+    getSeriesBySlug(slug),
+    getPublicSiteConfig(),
+  ]);
+  const siteName = siteConfig.siteName || "Anime Donghuo";
+  if (!series) return { title: `Content Not Found — ${siteName}` };
   return {
-    title: `${series.title} — Anime Donghuo`,
-    description: series.synopsis?.substring(0, 160) || `Watch ${series.title} in 4K Ultra HD on Anime Donghuo.`,
+    title: `${series.title} — ${siteName}`,
+    description: series.synopsis?.substring(0, 160) || `Watch ${series.title} in 4K Ultra HD on ${siteName}.`,
   };
 }
 
 export default async function SeriesDetailsPage({ params }) {
   const { slug } = await params;
-  const [series, allCatalog] = await Promise.all([
+  const [series, allCatalog, siteConfig] = await Promise.all([
     getSeriesBySlug(slug),
     getSeriesCatalog(),
+    getPublicSiteConfig(),
   ]);
   if (!series) return notFound();
 
@@ -210,7 +216,7 @@ export default async function SeriesDetailsPage({ params }) {
         </div>
       </section>
 
-      {/* MOVIE DOWNLOAD PANEL (If content is a Movie) */}
+      {/* MOVIE DOWNLOAD PANEL (If content is a Movie & has download links) */}
       {isMovie && (
         <DownloadPanel
           title={series.title}
@@ -219,6 +225,9 @@ export default async function SeriesDetailsPage({ params }) {
           subtitle={series.subtitle || "English"}
           downloadServers={series.downloadServers || []}
           contentType="movie"
+          siteName={siteConfig.siteName}
+          telegramChannelUrl={siteConfig.telegramChannelUrl}
+          apkDownloadUrl={siteConfig.apkDownloadUrl}
         />
       )}
 

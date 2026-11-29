@@ -1,9 +1,16 @@
-export const metadata = {
-  title: "Community Guidelines — Anime Donghuo",
-  description: "Rules, etiquette, and guidelines for the Anime Donghuo community and discussions.",
-};
+import { getPublicSiteConfig } from "@/lib/site-config";
 
-export default function GuidelinesPage() {
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata() {
+  const site = await getPublicSiteConfig();
+  return {
+    title: `Community Guidelines — ${site.siteName}`,
+    description: `Rules, etiquette, and guidelines for the ${site.siteName} community and discussions.`,
+  };
+}
+
+export default async function GuidelinesPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-8 rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-10 shadow-2xl text-zinc-300">
       <div className="border-b border-zinc-800 pb-4">

@@ -420,6 +420,7 @@ export default function VideoPlayer({
   nextEpUrl = null,
   prevEpUrl = null,
   slug = "",
+  siteName = "Anime Donghuo",
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [autoplayNext, setAutoplayNext] = useState(true);
@@ -500,7 +501,7 @@ export default function VideoPlayer({
       try {
         await navigator.share({
           title: `${title} - Episode ${episodeNumber}`,
-          text: `Watch ${title} Episode ${episodeNumber} on Anime Donghuo!`,
+          text: `Watch ${title} Episode ${episodeNumber} on ${siteName}!`,
           url,
         });
         return;
@@ -932,17 +933,20 @@ export default function VideoPlayer({
         )}
       </div>
 
-      {/* Player Toolbar: Server Selectors & Interactive Controls */}
+      {/* Player Toolbar: Server Select Dropdown & Interactive Controls */}
       <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 lg:flex-row lg:items-center lg:justify-between shadow-lg">
-        {/* Servers switcher: Native Select Dropdown + Quick Pills */}
+        {/* Clean single Server Select Dropdown (no duplicate outer server buttons) */}
         <div className="flex flex-wrap items-center gap-2">
           {servers.length > 0 && (
-            <div className="relative">
+            <div className="relative flex items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Server:
+              </span>
               <select
                 aria-label="Select Video Server"
                 value={activeIndex}
                 onChange={(e) => setActiveIndex(Number(e.target.value))}
-                className="rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2 pr-8 text-xs font-bold text-white shadow focus:border-orange-500 focus:outline-none cursor-pointer"
+                className="rounded-xl border border-orange-500/40 bg-zinc-900 px-3.5 py-2 pr-8 text-xs font-bold text-white shadow focus:border-orange-500 focus:outline-none cursor-pointer"
               >
                 {servers.map((server, idx) => (
                   <option key={idx} value={idx} className="bg-zinc-900 text-white">
@@ -950,25 +954,6 @@ export default function VideoPlayer({
                   </option>
                 ))}
               </select>
-            </div>
-          )}
-
-          {servers.length > 1 && (
-            <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-              {servers.map((server, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setActiveIndex(idx)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                    idx === activeIndex
-                      ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-md shadow-orange-600/30"
-                      : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white"
-                  }`}
-                >
-                  {server.name || `Server ${idx + 1}`}
-                </button>
-              ))}
             </div>
           )}
 
@@ -1081,7 +1066,7 @@ export default function VideoPlayer({
           <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-2xl">
             <h3 className="text-base font-bold text-white mb-2">Report Stream Issue</h3>
             <p className="text-xs text-zinc-400 mb-4">
-              Thank you for helping us maintain high streaming quality for Anime Donghuo.
+              Thank you for helping us maintain high streaming quality for {siteName}.
             </p>
 
             {reportSuccess ? (

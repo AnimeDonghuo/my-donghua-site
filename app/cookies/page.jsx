@@ -1,9 +1,18 @@
-export const metadata = {
-  title: "Cookie Policy — Anime Donghuo",
-  description: "Understand how cookies and local storage are utilized on Anime Donghuo.",
-};
+import { getPublicSiteConfig } from "@/lib/site-config";
 
-export default function CookiesPage() {
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata() {
+  const site = await getPublicSiteConfig();
+  return {
+    title: `Cookie Policy — ${site.siteName}`,
+    description: `Understand how cookies and local storage are utilized on ${site.siteName}.`,
+  };
+}
+
+export default async function CookiesPage() {
+  const site = await getPublicSiteConfig();
+
   return (
     <div className="mx-auto max-w-4xl space-y-8 rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-10 shadow-2xl text-zinc-300">
       <div className="border-b border-zinc-800 pb-4">
@@ -21,7 +30,7 @@ export default function CookiesPage() {
       </section>
 
       <section className="space-y-3 text-xs sm:text-sm leading-relaxed">
-        <h2 className="text-base font-bold text-white uppercase tracking-wider">2. How Anime Donghuo Uses Cookies</h2>
+        <h2 className="text-base font-bold text-white uppercase tracking-wider">2. How {site.siteName} Uses Cookies</h2>
         <ul className="list-disc pl-5 space-y-2 text-zinc-400">
           <li>
             <strong>Essential Admin Security Cookies:</strong> When authorized administrators log into the management console, an encrypted HTTP-only cookie (<code className="text-orange-400 font-mono">admin_token</code>) is issued with SameSite protection to verify admin privileges.
@@ -30,7 +39,7 @@ export default function CookiesPage() {
             <strong>HTML5 Local Storage (Watchlist):</strong> When you click &quot;Add to List&quot; on a series or player page, your saved bookmark is retained locally in your browser storage so your list persists across sessions without requiring account creation.
           </li>
           <li>
-            <strong>No Third-Party Tracking Cookies:</strong> Anime Donghuo does not deploy cross-site tracking cookies or behavioral advertising trackers.
+            <strong>No Third-Party Tracking Cookies:</strong> {site.siteName} does not deploy cross-site tracking cookies or behavioral advertising trackers.
           </li>
         </ul>
       </section>
@@ -38,7 +47,7 @@ export default function CookiesPage() {
       <section className="space-y-3 text-xs sm:text-sm leading-relaxed">
         <h2 className="text-base font-bold text-white uppercase tracking-wider">3. Managing Preferences</h2>
         <p>
-          You can delete or disable cookies through your browser settings at any time. Disabling cookies will not affect your ability to view public Donghua episodes on Anime Donghuo.
+          You can delete or disable cookies through your browser settings at any time. Disabling cookies will not affect your ability to view public Donghua episodes on {site.siteName}.
         </p>
       </section>
     </div>
