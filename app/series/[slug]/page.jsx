@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
+import { getSeriesBySlug, getSeriesCatalog, getSeriesTotalViews } from "@/data/catalog";
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
+import { EpisodeStatsBar } from "@/components/EpisodeEngagement";
+
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
@@ -137,6 +140,15 @@ export default async function SeriesDetailsPage({ params }) {
                 <span className="rounded-md bg-zinc-800 px-2.5 py-1 text-xs text-zinc-400">
                   Sub: {series.subtitle || "English"}
                 </span>
+                <EpisodeStatsBar
+                  slug={series.slug}
+                  episodeNumber={1}
+                  initialViews={getSeriesTotalViews(series)}
+                  initialSeriesViews={getSeriesTotalViews(series)}
+                  isMovie={isMovie}
+                  seriesOnly
+                  showCommentJump={false}
+                />
               </div>
 
               <h1 className="text-2xl font-black tracking-tight text-white sm:text-4xl">

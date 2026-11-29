@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { applyViewIncrementToCache } from "@/data/catalog";
 
 export const runtime = "nodejs";
 
@@ -53,15 +54,17 @@ export async function GET(request) {
 
 /**
  * POST /api/episodes/views
- * Body: { slug, episodeNumber }
- * Increments episode view count + series total views (rate-limited per IP+episode
- * so refresh spam does not artificially inflate numbers).
+ * Body: { slug, episodeNumber, seriesOnly }
+ * Increments episode view count + series total views (or series-only views when
+ * `seriesOnly: true` on `/series/[slug]`), rate-limited per IP so refresh spam
+ * does not artificially inflate numbers, and updates in-memory caches immediately!
  */
 export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
     const slug = String(body.slug || "").trim().toLowerCase();
-    const ep = Number(body.episodeNumber || 1);
+    const seriesOnly = Boolean(body.seriesOnly);
+    const ep = seriesOnly ? 0 : Number(body.episodeNumber || 1);
 
     if (!slug) {
       return NextResponse.json({ error: "slug is required" }, { status: 400 });
@@ -73,8 +76,9 @@ export async function POST(request) {
     }
 
     const ip = getClientIp(request);
-    // Count at most 1 view per IP per episode every 15 minutes
-    const rate = checkRateLimit(`ep_view:${ip}:${slug}:${ep}`, 1, 15 * 60 * 1000);
+    const rateKey = seriesOnly ? `series_view:${ip}:${slug}` : `ep_view:${ip}:${slug}:${ep}`;
+    // Count at most 1 view per IP per episode/post every 15 minutes
+    const rate = checkRateLimit(rateKey, 1, 15 * 60 * 1000);
 
     const doc = await Series.findOne(
       { slug },
@@ -86,27 +90,32 @@ export async function POST(request) {
     }
 
     const isMovie = doc.contentType === "movie" || doc.type === "Movie";
+    const baseSeriesViews = Math.max(
+      Number(doc.views || 0),
+      (doc.episodes || []).reduce((acc, e) => acc + Number(e?.views || 0), 0)
+    );
 
     if (!rate.allowed) {
       const curEp = (doc.episodes || []).find((e) => Number(e.number) === ep);
       return NextResponse.json({
         ok: true,
         counted: false,
-        views: isMovie ? Number(doc.views || 0) : Number(curEp?.views || 0),
-        seriesViews: Number(doc.views || 0),
+        views: isMovie || seriesOnly ? baseSeriesViews : Number(curEp?.views || 0),
+        seriesViews: baseSeriesViews,
       });
     }
 
-    // Use collection.updateOne with `timestamps: false` behavior so incrementing
-    // views NEVER mutates `Series.updatedAt` (keeping Latest Releases order untouched!)
-    if (isMovie) {
+    // Use collection.updateOne so incrementing views NEVER mutates `Series.updatedAt`
+    // (keeping Latest Releases order untouched!), and sync in-memory catalog cache immediately!
+    if (isMovie || seriesOnly) {
       await Series.collection.updateOne({ slug }, { $inc: { views: 1 } });
-      const nextViews = Number(doc.views || 0) + 1;
+      const nextSeriesViews = baseSeriesViews + 1;
+      applyViewIncrementToCache(slug, 0, nextSeriesViews, null);
       return NextResponse.json({
         ok: true,
         counted: true,
-        views: nextViews,
-        seriesViews: nextViews,
+        views: nextSeriesViews,
+        seriesViews: nextSeriesViews,
       });
     }
 
@@ -117,20 +126,25 @@ export async function POST(request) {
         { $inc: { views: 1, "episodes.$.views": 1 } }
       );
       const curEp = (doc.episodes || []).find((e) => Number(e.number) === ep);
+      const nextEpViews = Number(curEp?.views || 0) + 1;
+      const nextSeriesViews = baseSeriesViews + 1;
+      applyViewIncrementToCache(slug, ep, nextSeriesViews, nextEpViews);
       return NextResponse.json({
         ok: true,
         counted: true,
-        views: Number(curEp?.views || 0) + 1,
-        seriesViews: Number(doc.views || 0) + 1,
+        views: nextEpViews,
+        seriesViews: nextSeriesViews,
       });
     }
 
     await Series.collection.updateOne({ slug }, { $inc: { views: 1 } });
+    const nextSeriesViews = baseSeriesViews + 1;
+    applyViewIncrementToCache(slug, 0, nextSeriesViews, null);
     return NextResponse.json({
       ok: true,
       counted: true,
-      views: Number(doc.views || 0) + 1,
-      seriesViews: Number(doc.views || 0) + 1,
+      views: nextSeriesViews,
+      seriesViews: nextSeriesViews,
     });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });

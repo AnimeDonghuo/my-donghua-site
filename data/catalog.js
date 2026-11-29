@@ -233,6 +233,51 @@ export function invalidateCatalogCache() {
   slugCache.clear();
 }
 
+/**
+ * Updates cached view counts in-place in memory so both Watch/Series pages and
+ * Homepage "Top Ranked Donghua" reflect real-time views immediately without
+ * needing extra MongoDB queries or shifting `updatedAt`!
+ */
+export function applyViewIncrementToCache(slug, episodeNumber, seriesViews, episodeViews) {
+  if (!slug) return;
+  const targetSlug = String(slug).toLowerCase();
+  const epNum = Number(episodeNumber || 0);
+
+  if (catalogCache.data && Array.isArray(catalogCache.data)) {
+    for (const item of catalogCache.data) {
+      if (item.slug === targetSlug) {
+        if (typeof seriesViews === "number") item.views = seriesViews;
+        if (epNum && Array.isArray(item.episodes) && typeof episodeViews === "number") {
+          const ep = item.episodes.find((e) => Number(e.number) === epNum);
+          if (ep) ep.views = episodeViews;
+        }
+        break;
+      }
+    }
+  }
+
+  const slugEntry = slugCache.get(targetSlug);
+  if (slugEntry?.data) {
+    if (typeof seriesViews === "number") slugEntry.data.views = seriesViews;
+    if (epNum && Array.isArray(slugEntry.data.episodes) && typeof episodeViews === "number") {
+      const ep = slugEntry.data.episodes.find((e) => Number(e.number) === epNum);
+      if (ep) ep.views = episodeViews;
+    }
+  }
+}
+
+/**
+ * Computes total real views of a series or movie (max of series-level `views`
+ * and sum of all per-episode `views`).
+ */
+export function getSeriesTotalViews(item) {
+  const docViews = Number(item?.views || 0);
+  const epsSum = Array.isArray(item?.episodes)
+    ? item.episodes.reduce((acc, ep) => acc + Number(ep?.views || 0), 0)
+    : 0;
+  return Math.max(docViews, epsSum);
+}
+
 async function fetchCatalogFromDB(filter = {}) {
   const conn = await connectDB();
   if (!conn) return null;

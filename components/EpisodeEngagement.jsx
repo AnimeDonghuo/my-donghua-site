@@ -10,7 +10,7 @@ function formatViews(n) {
 }
 
 /**
- * Displays live episode view count + comment count pill and records 1 view on mount.
+ * Displays live episode/post view count + optional comment jump pill and records 1 view on mount.
  */
 export function EpisodeStatsBar({
   slug,
@@ -18,6 +18,8 @@ export function EpisodeStatsBar({
   initialViews = 0,
   initialSeriesViews = 0,
   isMovie = false,
+  seriesOnly = false,
+  showCommentJump = true,
 }) {
   const [views, setViews] = useState(Number(initialViews || 0));
   const [seriesViews, setSeriesViews] = useState(Number(initialSeriesViews || 0));
@@ -29,7 +31,12 @@ export function EpisodeStatsBar({
     fetch("/api/episodes/views", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ slug, episodeNumber: Number(episodeNumber || 1) }),
+      cache: "no-store",
+      body: JSON.stringify({
+        slug,
+        episodeNumber: Number(episodeNumber || 1),
+        seriesOnly: Boolean(seriesOnly),
+      }),
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -42,30 +49,45 @@ export function EpisodeStatsBar({
     return () => {
       cancelled = true;
     };
-  }, [slug, episodeNumber]);
+  }, [slug, episodeNumber, seriesOnly]);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
+    <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
       <span
-        className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 font-bold text-zinc-200"
+        className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 border border-orange-500/40 px-2.5 py-1 font-bold text-white shadow-sm"
         title={
-          !isMovie && seriesViews > views
+          !isMovie && !seriesOnly && seriesViews > views
             ? `${views.toLocaleString()} episode views · ${seriesViews.toLocaleString()} total series views`
             : `${views.toLocaleString()} views`
         }
       >
-        <span className="text-orange-400">👁</span>
-        <span>{formatViews(views)}</span>
-        <span className="text-zinc-400 font-semibold">{views === 1 ? "View" : "Views"}</span>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-3.5 w-3.5 text-orange-400 shrink-0"
+          aria-hidden="true"
+        >
+          <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+        <span suppressHydrationWarning>{formatViews(views)}</span>
+        <span className="text-zinc-300 font-semibold">{views === 1 ? "View" : "Views"}</span>
       </span>
 
-      <a
-        href="#episode-comments"
-        className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 font-bold text-zinc-300 hover:border-orange-500 hover:text-orange-400 transition"
-      >
-        <span>💬</span>
-        <span>Comments</span>
-      </a>
+      {showCommentJump && (
+        <a
+          href="#episode-comments"
+          className="inline-flex items-center gap-1.5 rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 font-bold text-zinc-200 hover:border-orange-500 hover:text-orange-400 transition"
+        >
+          <span>💬</span>
+          <span>Comments</span>
+        </a>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   getLatestEpisodes,
   getAllMovies,
   getNewestEpisodeOfSeries,
+  getSeriesTotalViews,
 } from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
 import FeaturedCarousel from "@/components/FeaturedCarousel";
@@ -87,7 +88,17 @@ export default async function HomePage({ searchParams }) {
   const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");
   const completedList = allCatalog.filter((s) => s.status === "Completed");
   const upcomingList = allCatalog.filter((s) => s.status === "Upcoming");
-  const popularList = [...allCatalog].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0)).slice(0, 8);
+  // Top Ranked Donghua: ranked in REAL TIME by actual viewer watch counts (`getSeriesTotalViews`),
+  // with rating & episode count only as tie-breakers when two titles have identical views!
+  const popularList = [...allCatalog]
+    .sort((a, b) => {
+      const viewsDiff = getSeriesTotalViews(b) - getSeriesTotalViews(a);
+      if (viewsDiff !== 0) return viewsDiff;
+      const ratingDiff = Number(b.rating || 0) - Number(a.rating || 0);
+      if (ratingDiff !== 0) return ratingDiff;
+      return (b.episodes?.length || 0) - (a.episodes?.length || 0);
+    })
+    .slice(0, 8);
 
   const hasFilter = Boolean(query || statusFilter || genreFilter || yearFilter);
 
@@ -397,7 +408,10 @@ export default async function HomePage({ searchParams }) {
                 <h3 className="text-xs font-black uppercase tracking-wider text-orange-400">
                   🏆 Top Ranked Donghua
                 </h3>
-                <span className="text-[10px] text-zinc-500 font-bold">ALL TIME</span>
+                <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  MOST VIEWED
+                </span>
               </div>
 
               <div className="space-y-3">
@@ -433,10 +447,12 @@ export default async function HomePage({ searchParams }) {
                         {item.title}
                       </p>
                       <p className="text-[11px] text-zinc-400 mt-0.5">
-                        ★ {item.rating || "9.0"} · {item.releaseYear}
+                        ★ {item.rating || "9.0"} · {item.releaseYear || new Date().getFullYear()}
                       </p>
                       <p className="text-[10px] text-zinc-500">
-                        {item.contentType === "movie" || item.type === "Movie" ? "Movie" : `${item.episodes?.length || 0} eps`}
+                        {item.contentType === "movie" || item.type === "Movie"
+                          ? "Movie"
+                          : formatSubtitleBadge(item.subtitle)}
                       </p>
                     </div>
                   </Link>

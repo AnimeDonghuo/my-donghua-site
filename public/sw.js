@@ -1,4 +1,4 @@
-const CACHE_NAME = "anime-donghuo-v2";
+const CACHE_NAME = "anime-donghuo-v3";
 const STATIC_ASSETS = [
   "/manifest.json",
   "/icon.svg",

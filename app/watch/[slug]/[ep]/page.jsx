@@ -113,9 +113,9 @@ export default async function WatchPage({ params }) {
       </nav>
 
       {/* Main Title & Episode Banner */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800/80 pb-3">
-        <div>
-          <h1 className="text-xl font-black text-white sm:text-2xl">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-zinc-800/80 pb-3.5">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-black text-white sm:text-2xl break-words">
             {series.title} {isMovie ? "[Movie]" : `— Episode ${episode.number}`}
           </h1>
           {episode.title && episode.title !== `Episode ${episode.number}` && (
@@ -125,7 +125,7 @@ export default async function WatchPage({ params }) {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
           <EpisodeStatsBar
             slug={series.slug}
             episodeNumber={episode.number}
