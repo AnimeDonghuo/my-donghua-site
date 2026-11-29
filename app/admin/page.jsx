@@ -637,7 +637,14 @@ export default function AdminPage() {
       : [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }];
   }
 
-  async function fetchAnimexinViaBrowserRelay(targetUrl) {
+  async function fetchAnimexinViaBrowserRelay(targetUrl, signal) {
+    let pathnameAndSearch = "/";
+    try {
+      const u = new URL(targetUrl);
+      pathnameAndSearch = `${u.pathname}${u.search}`;
+    } catch {}
+    const vipUrl = `https://animexin.vip${pathnameAndSearch}`;
+
     const relays = [
       {
         name: "browser-codetabs",
@@ -645,42 +652,61 @@ export default function AdminPage() {
         extract: async (r) => await r.text(),
       },
       {
-        name: "browser-allorigins",
+        name: "browser-allorigins-raw",
+        url: `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        extract: async (r) => await r.text(),
+      },
+      {
+        name: "browser-allorigins-json",
         url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
         extract: async (r) => {
           const j = await r.json();
           return j?.contents || "";
         },
       },
+      {
+        name: "browser-corsproxy",
+        url: `https://corsproxy.io/?url=${encodeURIComponent(targetUrl)}`,
+        extract: async (r) => await r.text(),
+      },
+      {
+        name: "browser-codetabs-vip",
+        url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(vipUrl)}`,
+        extract: async (r) => await r.text(),
+      },
     ];
 
     const tasks = relays.map(async (relay) => {
       const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 7500);
+      const onParentAbort = () => controller.abort();
+      if (signal) signal.addEventListener("abort", onParentAbort, { once: true });
+      const t = setTimeout(() => controller.abort(), 5500);
       try {
         const r = await fetch(relay.url, { signal: controller.signal });
         if (!r.ok) throw new Error(`${relay.name} HTTP ${r.status}`);
         const text = await relay.extract(r);
-        if (!text || text.length < 400 || !/<option|<select|<iframe/i.test(text)) {
+        if (
+          !text ||
+          text.length < 400 ||
+          !/<select[^>]*mirror|<option\s+value=/i.test(text)
+        ) {
           throw new Error(`${relay.name} empty/challenge`);
         }
         return text;
       } finally {
         clearTimeout(t);
+        if (signal) signal.removeEventListener("abort", onParentAbort);
       }
     });
 
-    try {
-      return await Promise.any(tasks);
-    } catch {
-      return "";
-    }
+    return await Promise.any(tasks);
   }
 
-  async function callScrapeEndpoint(payload) {
+  async function callScrapeEndpoint(payload, signal) {
     const res = await fetch("/api/admin/scrape-animexin", {
       method: "POST",
       credentials: "same-origin",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -721,43 +747,90 @@ export default function AdminPage() {
     setBusyState(true);
     setStatus({
       state: "loading",
-      percent: 30,
+      percent: 45,
       title: rawHtml
         ? "Decoding pasted AnimeXin HTML mirrors..."
-        : "Step 1/2 · Connecting to AnimeXin & extracting player mirrors...",
+        : "Fast Parallel Scrape · Racing Cloudflare relays + browser network simultaneously...",
       detail: rawUrl || "Parsing pasted page source",
     });
 
-    try {
-      let apiRes = await callScrapeEndpoint({
-        url: rawUrl || "https://animexin.dev/",
-        html: rawHtml || undefined,
-      });
+    const raceAbort = new AbortController();
 
-      // If cloud server IP hit Cloudflare on AnimeXin, automatically try fetching via
-      // the admin's own browser connection + sending the HTML to our decoder!
-      if (!apiRes.ok && !rawHtml && rawUrl) {
-        if (apiRes.status === 401) {
-          throw new Error("Admin session expired — please sign in again and retry.");
-        }
-        setStatus({
-          state: "loading",
-          percent: 68,
-          title: "Step 2/2 · Cloud IP blocked by Cloudflare — retrying via Browser Relay...",
-          detail: "Fetching page from your browser network & decoding base64 embeds...",
+    try {
+      let apiRes = null;
+
+      if (rawHtml) {
+        // Instant decode for pasted HTML
+        apiRes = await callScrapeEndpoint({
+          url: rawUrl || "https://animexin.dev/",
+          html: rawHtml,
         });
-        const browserHtml = await fetchAnimexinViaBrowserRelay(
-          /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
-        );
-        if (browserHtml) {
-          apiRes = await callScrapeEndpoint({ url: rawUrl, html: browserHtml });
+      } else {
+        const normalizedTargetUrl = /^https?:\/\//i.test(rawUrl)
+          ? rawUrl
+          : `https://${rawUrl}`;
+
+        // ZERO-WAIT PARALLEL RACE:
+        // Launch BOTH (A) Server multi-relay race AND (B) Browser relay + instant decode
+        // at the EXACT SAME MILLISECOND (`Promise.any`) so there is zero waiting for
+        // a failed direct attempt! Whichever finishes first wins in ~0.6s - 1.5s!
+        let authExpired = false;
+        let lastServerErr = "";
+
+        const serverBranch = (async () => {
+          const r = await callScrapeEndpoint(
+            { url: normalizedTargetUrl },
+            raceAbort.signal
+          );
+          if (r.status === 401) {
+            authExpired = true;
+            throw new Error("Admin session expired — please sign in again.");
+          }
+          if (!r.ok) {
+            lastServerErr = r.data?.error || `HTTP ${r.status}`;
+            throw new Error(lastServerErr);
+          }
+          return r;
+        })();
+
+        const browserBranch = (async () => {
+          const browserHtml = await fetchAnimexinViaBrowserRelay(
+            normalizedTargetUrl,
+            raceAbort.signal
+          );
+          const r = await callScrapeEndpoint(
+            { url: normalizedTargetUrl, html: browserHtml },
+            raceAbort.signal
+          );
+          if (r.status === 401) {
+            authExpired = true;
+            throw new Error("Admin session expired — please sign in again.");
+          }
+          if (!r.ok) throw new Error(r.data?.error || `HTTP ${r.status}`);
+          return r;
+        })();
+
+        try {
+          apiRes = await Promise.any([serverBranch, browserBranch]);
+          // Cancel the slower branch immediately once we have our servers!
+          raceAbort.abort();
+        } catch {
+          if (authExpired) {
+            throw new Error("Admin session expired — please sign in again and retry.");
+          }
+          if (isMovieTarget) setMovieShowPasteHtml(true);
+          else setEpShowPasteHtml(true);
+          throw new Error(
+            lastServerErr ||
+              "Cloudflare challenged automated relays on this URL. Paste page source below for instant 0.1s decode."
+          );
         }
       }
 
-      if (!apiRes.ok) {
+      if (!apiRes?.ok) {
         if (isMovieTarget) setMovieShowPasteHtml(true);
         else setEpShowPasteHtml(true);
-        throw new Error(apiRes.data?.error || `Failed to scrape AnimeXin link (HTTP ${apiRes.status})`);
+        throw new Error(apiRes?.data?.error || "Failed to scrape AnimeXin link");
       }
 
       const data = apiRes.data;
@@ -800,12 +873,13 @@ export default function AdminPage() {
 
       if (targetPlayers.length > 0) {
         const namesList = targetPlayers.map((p) => p.name).join(" · ");
+        const viaNote = data.via ? ` via ${data.via}` : "";
         setStatus({
           state: "success",
           percent: 100,
           title: `Scraped ${targetPlayers.length} English Player${
             targetPlayers.length > 1 ? "s" : ""
-          } in ${elapsedSec}s (${allMirrors.length} total mirrors found)`,
+          } in ${elapsedSec}s${viaNote} (${allMirrors.length} total mirrors)`,
           detail: `Added below: ${namesList}`,
         });
         if (isMovieTarget) {
