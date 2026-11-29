@@ -1,0 +1,179 @@
+import { NextResponse } from "next/server";
+import { isOkRuUrl } from "@/lib/embed-url";
+import {
+  extractOkRuVideo,
+  isAllowedOkCdnHost,
+  fetchOkCdnStream,
+} from "@/lib/okru-resolver";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Range",
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+function rewriteOkM3u8(body = "", baseUrl = "", proxyUrl = null) {
+  return String(body)
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g, (_, uri) => {
+          try {
+            const abs = new URL(uri, baseUrl).toString();
+            const qs = new URLSearchParams({ stream: "1", u: abs });
+            if (proxyUrl) qs.set("p", proxyUrl);
+            return `URI="/api/player/okru?${qs.toString()}"`;
+          } catch {
+            return `URI="${uri}"`;
+          }
+        });
+      }
+      try {
+        const abs = new URL(trimmed, baseUrl).toString();
+        const qs = new URLSearchParams({ stream: "1", u: abs });
+        if (proxyUrl) qs.set("p", proxyUrl);
+        return `/api/player/okru?${qs.toString()}`;
+      } catch {
+        return line;
+      }
+    })
+    .join("\n");
+}
+
+/**
+ * Mode 1 — Resolve OK.ru metadata:
+ *   `GET /api/player/okru?url=https://ok.ru/video/7034710002228`
+ *   Returns `{ ok: true, videoId, embedUrl, poster, mp4Qualities, hlsUrl }`, where every
+ *   URL points to our own same-origin stream proxy (`/api/player/okru?stream=1&...`) so
+ *   ISP blocks / `ERR_CONNECTION_RESET` on `ok.ru` are completely bypassed!
+ *
+ * Mode 2 — Stream byte-ranges / HLS playlists from OK.ru CDN:
+ *   `GET /api/player/okru?stream=1&u=<okcdn_url>[&p=<proxyUrl>]`
+ */
+export async function GET(request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const isStream = searchParams.get("stream") === "1";
+
+    if (isStream) {
+      const targetUrl = (searchParams.get("u") || "").trim();
+      const proxyUrl = (searchParams.get("p") || "").trim() || null;
+
+      if (!targetUrl || !isAllowedOkCdnHost(targetUrl)) {
+        return NextResponse.json(
+          { error: "Missing or disallowed OK.ru CDN URL" },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+
+      const range = request.headers.get("range") || "";
+      const upstreamRes = await fetchOkCdnStream(targetUrl, { proxyUrl, range });
+
+      if (!upstreamRes || (!upstreamRes.ok && upstreamRes.status !== 206)) {
+        return NextResponse.json(
+          { error: `OK.ru CDN returned HTTP ${upstreamRes?.status || 0}` },
+          { status: 502, headers: CORS_HEADERS }
+        );
+      }
+
+      const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
+      const looksLikeM3u8 =
+        /mpegurl|m3u8/i.test(contentType) || /\.m3u8(\?|$)/i.test(targetUrl);
+
+      if (looksLikeM3u8) {
+        const rawText = await upstreamRes.text();
+        const rewritten = rewriteOkM3u8(rawText, upstreamRes.url || targetUrl, proxyUrl);
+        return new Response(rewritten, {
+          status: 200,
+          headers: {
+            ...CORS_HEADERS,
+            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        });
+      }
+
+      const passthroughHeaders = {
+        ...CORS_HEADERS,
+        "Content-Type": upstreamRes.headers.get("content-type") || "video/mp4",
+        "Accept-Ranges": upstreamRes.headers.get("accept-ranges") || "bytes",
+        "Cache-Control": "public, max-age=3600",
+      };
+
+      const contentLength = upstreamRes.headers.get("content-length");
+      if (contentLength) passthroughHeaders["Content-Length"] = contentLength;
+
+      const contentRange = upstreamRes.headers.get("content-range");
+      if (contentRange) passthroughHeaders["Content-Range"] = contentRange;
+
+      return new Response(upstreamRes.body, {
+        status: upstreamRes.status,
+        headers: passthroughHeaders,
+      });
+    }
+
+    // Mode 1: Resolve OK.ru watch or embed URL
+    const rawUrl = (searchParams.get("url") || "").trim();
+    const forceRefresh = searchParams.get("refresh") === "1";
+
+    if (!rawUrl || !isOkRuUrl(rawUrl)) {
+      return NextResponse.json(
+        { ok: false, error: "Valid ok.ru video URL required" },
+        { status: 400, headers: CORS_HEADERS }
+      );
+    }
+
+    const data = await extractOkRuVideo(rawUrl, { forceRefresh });
+    if (!data) {
+      return NextResponse.json(
+        { ok: false, error: "Could not extract OK.ru stream metadata" },
+        { status: 502, headers: CORS_HEADERS }
+      );
+    }
+
+    const mp4Qualities = (data.qualities || []).map((q) => {
+      const qs = new URLSearchParams({ stream: "1", u: q.cdnUrl });
+      if (data.proxyUrl) qs.set("p", data.proxyUrl);
+      return {
+        label: q.label,
+        height: q.height,
+        url: `/api/player/okru?${qs.toString()}`,
+      };
+    });
+
+    let hlsUrl = "";
+    if (data.hlsManifestUrl) {
+      const qs = new URLSearchParams({ stream: "1", u: data.hlsManifestUrl });
+      if (data.proxyUrl) qs.set("p", data.proxyUrl);
+      hlsUrl = `/api/player/okru?${qs.toString()}`;
+    }
+
+    return NextResponse.json(
+      {
+        ok: true,
+        videoId: data.videoId,
+        title: data.title,
+        poster: data.poster,
+        embedUrl: data.embedUrl,
+        mp4Qualities,
+        hlsUrl,
+        via: data.via,
+      },
+      { headers: CORS_HEADERS }
+    );
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, error: e.message || "OK.ru resolver error" },
+      { status: 500, headers: CORS_HEADERS }
+    );
+  }
+}

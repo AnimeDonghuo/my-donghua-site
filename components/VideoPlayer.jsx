@@ -10,6 +10,8 @@ import {
   DEFAULT_DM_PLAYER_ID,
   isRumbleUrl,
   getRumbleEmbedId,
+  isOkRuUrl,
+  getOkRuVideoId,
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
@@ -452,6 +454,14 @@ export default function VideoPlayer({
     error: "",
   });
 
+  // OK.ru state (defaults to "direct" same-origin Range/HLS proxy so ISP blocks / ERR_CONNECTION_RESET never break!)
+  const [okruMode, setOkruMode] = useState("direct");
+  const [okruState, setOkruState] = useState({
+    loading: false,
+    data: null,
+    error: "",
+  });
+
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
   const resumeTimeRef = useRef(0);
@@ -547,6 +557,9 @@ export default function VideoPlayer({
   const isRumbleServer = Boolean(currentServer && !isDmServer && isRumbleUrl(currentSrc));
   const existingRumbleEmbedId = isRumbleServer ? getRumbleEmbedId(currentSrc) : null;
 
+  const okruVideoId = !isDmServer && !isRumbleServer && currentSrc ? getOkRuVideoId(currentSrc) : null;
+  const isOkruServer = Boolean(currentServer && okruVideoId && isOkRuUrl(currentSrc));
+
   // Reset per-episode / per-server transient states
   useEffect(() => {
     resumeTimeRef.current = 0;
@@ -554,7 +567,84 @@ export default function VideoPlayer({
     setAutoRefreshCount(0);
     setDmMode("embed");
     setRumbleMode("direct");
+    setOkruMode("direct");
   }, [currentSrc, activeIndex]);
+
+  // ---------------- OK.RU RESOLUTION (`ok.ru/video/<id>` -> Same-Origin Direct HD MP4/HLS + Embed) ----------------
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOkruServer || !currentSrc) {
+      setOkruState({ loading: false, data: null, error: "" });
+      return;
+    }
+
+    setOkruState((prev) => ({
+      loading: true,
+      data: prev.data?.videoId === okruVideoId ? prev.data : null,
+      error: "",
+    }));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8500);
+
+    (async () => {
+      try {
+        const qs = new URLSearchParams();
+        qs.set("url", currentSrc);
+        if (reloadNonce > 0) qs.set("refresh", "1");
+        const res = await fetch(`/api/player/okru?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (res.ok && json?.ok) {
+          const hasDirect =
+            (Array.isArray(json.mp4Qualities) && json.mp4Qualities.length > 0) ||
+            Boolean(json.hlsUrl);
+          setOkruState({
+            loading: false,
+            data: json,
+            error: "",
+          });
+          if (!hasDirect) setOkruMode("embed");
+        } else {
+          setOkruState({
+            loading: false,
+            data: {
+              videoId: okruVideoId,
+              embedUrl: `https://ok.ru/videoembed/${okruVideoId}`,
+              mp4Qualities: [],
+              hlsUrl: "",
+            },
+            error: json?.error || "Could not extract OK.ru direct stream",
+          });
+          setOkruMode("embed");
+        }
+      } catch {
+        if (cancelled) return;
+        setOkruState({
+          loading: false,
+          data: {
+            videoId: okruVideoId,
+            embedUrl: `https://ok.ru/videoembed/${okruVideoId}`,
+            mp4Qualities: [],
+            hlsUrl: "",
+          },
+          error: "OK.ru resolution timed out",
+        });
+        setOkruMode("embed");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOkruServer, okruVideoId, currentSrc, reloadNonce]);
 
   // ---------------- RUMBLE RESOLUTION (`rumble.com/v7j3378-...html` -> Direct MP4/HLS + Official Embed) ----------------
   useEffect(() => {
@@ -776,6 +866,29 @@ export default function VideoPlayer({
     }
   }
 
+  // Build native stream payload for OK.ru (same-origin Range MP4 / HLS — immune to ISP `ok.ru` blocks!)
+  let okruStreamInfo = null;
+  if (isOkruServer && okruState.data) {
+    const od = okruState.data;
+    if (Array.isArray(od.mp4Qualities) && od.mp4Qualities.length > 0) {
+      okruStreamInfo = {
+        streamType: "mp4",
+        streamUrl: od.mp4Qualities[0].url,
+        mp4Qualities: od.mp4Qualities,
+        poster: od.poster || "",
+        subtitles: [],
+      };
+    } else if (od.hlsUrl) {
+      okruStreamInfo = {
+        streamType: "hls",
+        streamUrl: od.hlsUrl,
+        mp4Qualities: [],
+        poster: od.poster || "",
+        subtitles: [],
+      };
+    }
+  }
+
   function handleMidStreamRefresh() {
     if (autoRefreshCount < 4) {
       setAutoRefreshCount((c) => c + 1);
@@ -986,6 +1099,22 @@ export default function VideoPlayer({
               title="Switch between Direct Ad-Free MP4/HLS Player and Official Rumble Embed"
             >
               {rumbleMode === "direct" ? "⚡ Direct HD" : "🌐 Rumble Embed"}
+            </button>
+          )}
+
+          {/* OK.ru Direct HD (ISP Bypass) <-> OK.ru Embed Toggle */}
+          {isOkruServer && okruStreamInfo && (
+            <button
+              type="button"
+              onClick={() => setOkruMode((m) => (m === "direct" ? "embed" : "direct"))}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                okruMode === "direct"
+                  ? "border-emerald-600/60 bg-emerald-950/50 text-emerald-300 hover:bg-emerald-900/50"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
+              }`}
+              title="Switch between Same-Origin Direct HD Stream (bypasses ISP connection resets) and OK.ru Embed"
+            >
+              {okruMode === "direct" ? "⚡ Direct HD (ISP Bypass)" : "🌐 OK.ru Embed"}
             </button>
           )}
         </div>
