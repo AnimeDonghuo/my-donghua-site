@@ -8,6 +8,7 @@ import {
   getTelegramConfig,
   testTelegramConnection,
   sendTelegramAnnouncement,
+  hasRealDownloadLinks,
 } from "@/lib/telegram";
 
 export const runtime = "nodejs";
@@ -65,12 +66,17 @@ export async function POST(request) {
 
     if (action === "save_settings") {
       const current = await getTelegramConfig();
+      const rawApkInput =
+        body.apkUrl !== undefined ? String(body.apkUrl).trim() : current.apkUrl || "";
       const newSettings = {
-        botToken: body.botToken !== undefined && !body.botToken.includes("...") ? body.botToken : current.token,
-        channelId: body.channelId !== undefined ? body.channelId : current.channelId,
+        botToken:
+          body.botToken !== undefined && body.botToken !== "" && !body.botToken.includes("...")
+            ? body.botToken.trim()
+            : current.token,
+        channelId: body.channelId !== undefined ? String(body.channelId).trim() : current.channelId,
         autoAnnounce: body.autoAnnounce !== undefined ? Boolean(body.autoAnnounce) : current.autoAnnounce,
         defaultSubtitle: body.defaultSubtitle || current.defaultSubtitle || "English",
-        apkUrl: body.apkUrl || current.apkUrl || "",
+        apkUrl: rawApkInput,
       };
 
       await Setting.findOneAndUpdate(
@@ -134,12 +140,16 @@ export async function POST(request) {
       if (body.hasDownload === undefined && seriesSlug) {
         const doc = await Series.findOne({ slug: seriesSlug }).lean();
         if (doc) {
+          const isMov = doc.contentType === "movie" || doc.type === "Movie";
           const epObj = episodeNumber
             ? (doc.episodes || []).find((e) => Number(e.number) === Number(episodeNumber))
             : null;
-          resolvedHasDownload =
-            (Array.isArray(epObj?.downloadServers) && epObj.downloadServers.length > 0) ||
-            (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0);
+          resolvedHasDownload = isMov
+            ? hasRealDownloadLinks(
+                doc.downloadServers,
+                ...(Array.isArray(doc.episodes) ? doc.episodes.map((e) => e?.downloadServers) : [])
+              )
+            : hasRealDownloadLinks(epObj?.downloadServers);
         }
       }
 

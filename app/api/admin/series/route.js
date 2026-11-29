@@ -6,6 +6,7 @@ import {
   sendTelegramAnnouncement,
   syncExistingTelegramAnnouncement,
   getTelegramConfig,
+  hasRealDownloadLinks,
 } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
@@ -133,10 +134,12 @@ export async function POST(request) {
           const isMovie = doc.contentType === "movie";
           const firstEp = doc.episodes?.[0];
           const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
-          const hasDownload =
-            (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
-            (Array.isArray(doc.episodes) &&
-              doc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+          const hasDownload = isMovie
+            ? hasRealDownloadLinks(
+                doc.downloadServers,
+                ...(Array.isArray(doc.episodes) ? doc.episodes.map((ep) => ep?.downloadServers) : [])
+              )
+            : hasRealDownloadLinks(firstEp?.downloadServers);
           const tgRes = await sendTelegramAnnouncement({
             title: doc.title,
             season: doc.totalSeasons || 1,
@@ -248,10 +251,12 @@ export async function PUT(request) {
     const isMovie = doc.contentType === "movie";
     const latestEp = doc.episodes?.[doc.episodes.length - 1];
     const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
-    const hasDownload =
-      (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
-      (Array.isArray(doc.episodes) &&
-        doc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+    const hasDownload = isMovie
+      ? hasRealDownloadLinks(
+          doc.downloadServers,
+          ...(Array.isArray(doc.episodes) ? doc.episodes.map((ep) => ep?.downloadServers) : [])
+        )
+      : hasRealDownloadLinks(latestEp?.downloadServers);
 
     // Optional Telegram Announcement on update (new post) OR automatic in-place post sync!
     if (body.announceTelegram) {

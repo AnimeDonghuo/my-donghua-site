@@ -6,6 +6,7 @@ import {
   sendTelegramAnnouncement,
   syncExistingTelegramAnnouncement,
   getTelegramConfig,
+  hasRealDownloadLinks,
 } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
@@ -134,9 +135,11 @@ export async function POST(request) {
       invalidateCatalogCache();
 
       let telegramResult = null;
-      const epHasDownload =
-        (Array.isArray(episodeData.downloadServers) && episodeData.downloadServers.length > 0) ||
-        (Array.isArray(series.downloadServers) && series.downloadServers.length > 0);
+      // For episodes: ONLY check THIS episode's real download links (never let an older/series-level
+      // field falsely mark a brand-new episode as having downloads when no download link was added to it!)
+      const epHasDownload = isMovieTarget
+        ? hasRealDownloadLinks(episodeData.downloadServers, series.downloadServers)
+        : hasRealDownloadLinks(episodeData.downloadServers);
 
       if (announce) {
         try {

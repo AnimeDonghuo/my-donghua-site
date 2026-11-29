@@ -6,6 +6,7 @@ import {
   sendTelegramAnnouncement,
   syncExistingTelegramAnnouncement,
   getTelegramConfig,
+  hasRealDownloadLinks,
 } from "@/lib/telegram";
 import { resolveServerList } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
@@ -690,9 +691,7 @@ export async function POST(request) {
         const config = await getTelegramConfig();
         if (config.isConfigured) {
           const firstEp = seriesDoc.episodes?.[0];
-          const hasDownload =
-            (Array.isArray(firstEp?.downloadServers) && firstEp.downloadServers.length > 0) ||
-            (Array.isArray(seriesDoc.downloadServers) && seriesDoc.downloadServers.length > 0);
+          const hasDownload = hasRealDownloadLinks(firstEp?.downloadServers);
           telegramResult = await sendTelegramAnnouncement({
             title: seriesDoc.title,
             season: seriesDoc.totalSeasons,
@@ -817,10 +816,10 @@ export async function POST(request) {
 
       let telegramResult = null;
       if (announce) {
-        const movieHasDl =
-          (Array.isArray(movieDoc.downloadServers) && movieDoc.downloadServers.length > 0) ||
-          (Array.isArray(movieDoc.episodes) &&
-            movieDoc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+        const movieHasDl = hasRealDownloadLinks(
+          movieDoc.downloadServers,
+          ...(Array.isArray(movieDoc.episodes) ? movieDoc.episodes.map((ep) => ep?.downloadServers) : [])
+        );
         telegramResult = await sendTelegramAnnouncement({
           title: movieDoc.title,
           totalEpisodes: movieDoc.episodes?.length > 1 ? movieDoc.episodes.length : null,
@@ -919,6 +918,10 @@ export async function POST(request) {
         ...(Array.isArray(servers) ? servers : []),
       ];
 
+      const cleanDlList = (Array.isArray(downloadServers) ? downloadServers : []).filter(
+        (d) => d && String(d.name || "").trim() && String(d.url || "").trim()
+      );
+
       const newEp = {
         number: finalNumber,
         season: Number(season) || 1,
@@ -928,7 +931,7 @@ export async function POST(request) {
         quality: quality || "4K",
         views: Number(existingEp?.views || 0),
         servers: await resolveServerList(combinedServers),
-        downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
+        downloadServers: cleanDlList,
         telegramAnnounced: existingEp?.telegramAnnounced || false,
         telegramMessageId: existingEp?.telegramMessageId || "",
         addedAt: parsedPubDate,
@@ -947,9 +950,7 @@ export async function POST(request) {
       invalidateCatalogCache();
 
       let telegramResult = null;
-      const epHasDownload =
-        (Array.isArray(newEp.downloadServers) && newEp.downloadServers.length > 0) ||
-        (Array.isArray(seriesDoc.downloadServers) && seriesDoc.downloadServers.length > 0);
+      const epHasDownload = hasRealDownloadLinks(newEp.downloadServers);
 
       if (announce) {
         telegramResult = await sendTelegramAnnouncement({
@@ -1041,10 +1042,14 @@ export async function POST(request) {
       try {
         const isMov = updatedDoc.contentType === "movie" || updatedDoc.type === "Movie";
         const latestEp = updatedDoc.episodes?.[updatedDoc.episodes.length - 1];
-        const hasDl =
-          (Array.isArray(updatedDoc.downloadServers) && updatedDoc.downloadServers.length > 0) ||
-          (Array.isArray(updatedDoc.episodes) &&
-            updatedDoc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+        const hasDl = isMov
+          ? hasRealDownloadLinks(
+              updatedDoc.downloadServers,
+              ...(Array.isArray(updatedDoc.episodes)
+                ? updatedDoc.episodes.map((ep) => ep?.downloadServers)
+                : [])
+            )
+          : hasRealDownloadLinks(latestEp?.downloadServers);
         await syncExistingTelegramAnnouncement({
           messageId: updatedDoc.telegramMessageId,
           title: updatedDoc.title,
@@ -1104,12 +1109,12 @@ export async function POST(request) {
         epObj = doc.episodes[doc.episodes.length - 1]; // latest episode
       }
 
-      const hasDl =
-        (Array.isArray(epObj?.downloadServers) && epObj.downloadServers.length > 0) ||
-        (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
-        (isMovie &&
-          Array.isArray(doc.episodes) &&
-          doc.episodes.some((e) => Array.isArray(e?.downloadServers) && e.downloadServers.length > 0));
+      const hasDl = isMovie
+        ? hasRealDownloadLinks(
+            doc.downloadServers,
+            ...(Array.isArray(doc.episodes) ? doc.episodes.map((e) => e?.downloadServers) : [])
+          )
+        : hasRealDownloadLinks(epObj?.downloadServers);
 
       const result = await sendTelegramAnnouncement({
         title: overrideTitle || doc.title,

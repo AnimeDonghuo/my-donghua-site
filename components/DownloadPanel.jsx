@@ -46,7 +46,10 @@ export default function DownloadPanel({
       : validServers.filter((s) => s.quality === selectedQuality);
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-orange-950/70 bg-gradient-to-br from-zinc-950 via-zinc-900 to-zinc-950 p-5 shadow-2xl">
+    <div
+      id="download"
+      className="scroll-mt-24 overflow-hidden rounded-2xl border border-orange-950/70 bg-gradient-to-br from-zinc-950 via-zinc-900 to-zinc-950 p-5 shadow-2xl"
+    >
       {/* Download Header Box */}
       <div className="flex flex-col gap-3 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">

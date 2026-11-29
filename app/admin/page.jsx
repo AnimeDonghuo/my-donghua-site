@@ -3700,10 +3700,23 @@ export default function AdminPage() {
               </div>
 
               <div>
-                <label className={labelClass}>Android APK Download URL (in announcements)</label>
+                <div className="flex items-center justify-between">
+                  <label className={labelClass}>
+                    Android APK Link in Announcements (Leave empty to hide APK line &amp; button)
+                  </label>
+                  {tgApkUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setTgApkUrl("")}
+                      className="text-[10px] font-bold text-red-400 hover:underline"
+                    >
+                      ✕ Clear APK Link
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="url"
-                  placeholder="https://app.animedonghua.nx.kg/download"
+                  type="text"
+                  placeholder="Optional: paste direct .apk URL (leave empty to hide from Telegram posts)"
                   className={inputClass}
                   value={tgApkUrl}
                   onChange={(e) => setTgApkUrl(e.target.value)}
@@ -3811,27 +3824,54 @@ export default function AdminPage() {
                   </div>
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  When no download link is entered, the post honestly shows{" "}
-                  <span className="text-orange-400 font-semibold">Streaming Online</span>. As soon as you add a download link later and click Save, your existing Telegram channel post automatically edits itself in-place to{" "}
-                  <span className="text-emerald-400 font-semibold">Download Link: ⚡ Added ⚡</span>!
+                  When no download link is added, the post automatically uses a clean{" "}
+                  <span className="text-orange-400 font-semibold">Streaming Live + Watch Button</span> layout with zero mention of downloads. If you add a download link later and save, the channel post + buttons update in-place automatically!
                 </p>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-200 shadow-inner whitespace-pre-wrap">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-2.5 shadow-inner">
+                  <div className="font-mono text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
 {`🔥 Battle Through the Heavens Season 5
 ━━━━━━━━━━━━━━━━━━━━
-🟡 Episode: 105
-🟡 Subtitle: ${tgDefaultSub}
-🟡 Quality: 4K ✨
-
-${tgPreviewHasDownload ? "📥 Download Link: ⚡ Added ⚡" : "📡 Streaming: ⚡ Online Now (Fast HD) ⚡"}
-
-▶️ Watch Episode 105:
+🎞 Episode: 105
+💬 Subtitles: ${tgDefaultSub}
+💎 Quality: 4K ✨
+${
+  tgPreviewHasDownload
+    ? `🟢 Stream: Multi-Server Instant HD\n📥 Download: ⚡ Direct HD Links Added ⚡`
+    : `🟢 Status: ⚡ Streaming Live • Instant Multi-Server HD ⚡`
+}
+━━━━━━━━━━━━━━━━━━━━
+▶️ Watch Episode 105 Online:
 ${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105${
-  tgApkUrl || siteSettings.apkFileUrl || siteSettings.apkDownloadUrl
-    ? `\n\n📱 Android App / APK: ${tgApkUrl || siteSettings.apkFileUrl || `${previewSiteUrl}/download`}`
+  tgApkUrl || siteSettings.apkFileUrl
+    ? `\n\n📲 Android App: Download Official APK`
     : ""
 }
 
-🍿 ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
+✨ ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
+                  </div>
+
+                  {/* Simulated Telegram Inline Buttons */}
+                  <div className="grid gap-1.5 pt-1 border-t border-zinc-800/80">
+                    {tgPreviewHasDownload ? (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-sky-400">
+                          ▶️ Watch Episode 105
+                        </div>
+                        <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-emerald-400">
+                          ⬇️ Download HD
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-sky-400">
+                        ▶️ Watch Episode 105 • Ultra HD
+                      </div>
+                    )}
+                    {(tgApkUrl || siteSettings.apkFileUrl) && (
+                      <div className="rounded-lg bg-zinc-800/90 py-1.5 text-center text-[11px] font-bold text-zinc-300">
+                        📱 Get Android App (APK)
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
