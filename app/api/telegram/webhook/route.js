@@ -173,10 +173,13 @@ export async function POST(request) {
     const expectedSecret = tg.webhookSecret || process.env.TELEGRAM_WEBHOOK_SECRET || "";
     const secret = new URL(request.url).searchParams.get("secret_token") || "";
     if (!expectedSecret || secret !== expectedSecret) {
+      // Log a short fingerprint of each side (site-admin-only, for diagnosis:
+      // shows exactly which side of the handshake is stale)
+      const fp = (s) => (s ? `${String(s).slice(0, 6)}…len${String(s).length}` : "none");
       recordWebhookHit({
         decision: !expectedSecret
-          ? "rejected: server has NO webhook secret → click Connect Webhook to Bot"
-          : "rejected: secret mismatch → click Connect Webhook to Bot to re-sync",
+          ? "rejected: server has NO webhook secret → click Re-connect Webhook"
+          : `rejected: secret mismatch (server ${fp(expectedSecret)} · received ${fp(secret)}) → click Re-connect Webhook`,
       });
       return NextResponse.json({ ok: false }, { status: 403 });
     }
@@ -188,10 +191,16 @@ export async function POST(request) {
     const fromId = msg?.from?.id;
     const token = tg.botToken || process.env.TELEGRAM_BOT_TOKEN || "";
 
-    // Owner = TELEGRAM_OWNER_ID env var (primary) or the /admin claim (fallback)
+    // Owner priority (each source is EXCLUSIVE when set):
+    // 1. admin panel (DB, set in Admin → Telegram) — wins over everything
+    // 2. TELEGRAM_OWNER_ID env var
+    // 3. one-time /admin claim (last resort, only when neither is set)
+    const panelOwner = String(tg.ownerChatId || "").trim();
     const envOwner = String(process.env.TELEGRAM_OWNER_ID || "").trim();
-    const ownerIds = [envOwner, String(tg.proxyAdminChatId || "")].filter(Boolean);
+    const claimId = String(tg.proxyAdminChatId || "").trim();
+    const ownerIds = panelOwner ? [panelOwner] : envOwner ? [envOwner] : [claimId];
     const isAdminChat = ownerIds.includes(String(fromId));
+    const ownerLocked = Boolean(panelOwner || envOwner);
     const commandWord = text ? text.split(/\s+/)[0].toLowerCase() : msg?.document ? "[file]" : "";
     console.log(
       `[telegram-webhook] update from chat=${chatId} user=${fromId} owner=${isAdminChat ? "yes" : "no"} cmd=${commandWord}`
@@ -211,9 +220,9 @@ export async function POST(request) {
       return NextResponse.json({ ok: true });
     };
 
-    const unknownSender = envOwner
-      ? "⛔ Not the owner. Only the chat whose id is set in TELEGRAM_OWNER_ID may control this bot."
-      : "⛔ Not the owner. Send /admin first (or set TELEGRAM_OWNER_ID on the server).";
+    const unknownSender = ownerLocked
+      ? "⛔ Not the owner. The owner chat is set in Admin → Telegram (Dailymotion card), or via TELEGRAM_OWNER_ID."
+      : "⛔ Not the owner. Send /admin first (or set the owner in Admin → Telegram).";
 
     // --- Proxy file upload: text document, one proxy per line ---
     if (msg?.document) {
@@ -270,12 +279,12 @@ export async function POST(request) {
     const arg = restParts.join(" ").trim();
     const command = cmd.toLowerCase();
 
-    // --- claim / release admin chat (only active when no env owner is set) ---
+    // --- claim / release admin chat (only active when no owner is set anywhere) ---
     if (command === "/admin") {
-      if (envOwner) {
-        recordWebhookHit({ fromId, command: "/admin", decision: "owner locked via TELEGRAM_OWNER_ID" });
+      if (ownerLocked) {
+        recordWebhookHit({ fromId, command: "/admin", decision: "owner locked (admin panel / env)" });
         return reply(
-          `🔒 Owner is set via the server environment (TELEGRAM_OWNER_ID), so /admin claim is disabled.` +
+          `🔒 Owner is managed in the Admin panel (or TELEGRAM_OWNER_ID env), so /admin claim is disabled.` +
             (isAdminChat ? `\n\n✅ You are the owner — use /proxychk or send your proxy file.` : "")
         );
       }

@@ -91,6 +91,7 @@ export default function AdminPage() {
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
+  const [ownerInput, setOwnerInput] = useState("");
 
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
@@ -514,7 +515,11 @@ export default function AdminPage() {
           body: JSON.stringify({ action: "webhook_info" }),
         }),
       ]);
-      if (res.ok) setDmStatus(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setDmStatus(data);
+        setOwnerInput(data.ownerChatId || "");
+      }
       if (wh.ok) setWhInfo(await wh.json());
     } catch (e) {
       // ignore
@@ -2314,16 +2319,45 @@ export default function AdminPage() {
                         <span className="text-amber-400">never received — check that you chat the right bot and the URL above</span>
                       )}
                     </p>
+                    {whInfo?.botUsername && (
+                      <p className="text-zinc-400">
+                        Bot:{" "}
+                        <span className="font-bold text-sky-400">@{whInfo.botUsername}</span>{" "}
+                        <span className="text-zinc-600">— make sure you chat exactly this bot</span>
+                      </p>
+                    )}
                     <p className="text-zinc-400">
                       Owner:{" "}
-                      {dmStatus?.ownerEnvSet ? (
-                        <span className="text-emerald-400">TELEGRAM_OWNER_ID env var (locked)</span>
+                      {dmStatus?.ownerChatId ? (
+                        <span className="text-emerald-400">chat #{dmStatus.ownerChatId} (set in this panel — overrides env var)</span>
+                      ) : dmStatus?.envOwnerId ? (
+                        <span className="text-emerald-400">chat #{dmStatus.envOwnerId} (TELEGRAM_OWNER_ID env var)</span>
                       ) : dmStatus?.claimedChatId ? (
-                        <span className="text-amber-400">claimed chat #{dmStatus.claimedChatId} (no env var set)</span>
+                        <span className="text-amber-400">claimed chat #{dmStatus.claimedChatId}</span>
                       ) : (
-                        <span className="text-red-400">none — set TELEGRAM_OWNER_ID on the server, or send /admin once</span>
+                        <span className="text-red-400">none — set the owner id below</span>
                       )}
                     </p>
+                  </div>
+
+                  {/* Owner — settable directly from the panel (no redeploy) */}
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Owner Telegram chat id (e.g. 123456789 — find yours via @userinfobot)"
+                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                      value={ownerInput}
+                      onChange={(e) => setOwnerInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      disabled={dmBusy}
+                      onClick={() => handleDmAction("set_owner", { ownerChatId: ownerInput.trim() })}
+                      className="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                    >
+                      {dmStatus?.ownerChatId ? "Update Owner" : "Set Owner"}
+                    </button>
                   </div>
 
                   <p className="text-[11px] text-zinc-500 leading-relaxed">

@@ -42,6 +42,8 @@ export async function GET(request) {
       webhookSecretSet: Boolean(tg.webhookSecret),
       webhookHit: await readWebhookHit(),
       ownerEnvSet: Boolean(process.env.TELEGRAM_OWNER_ID),
+      envOwnerId: String(process.env.TELEGRAM_OWNER_ID || "").trim(),
+      ownerChatId: String(tg.ownerChatId || "").trim(),
       claimedChatId: tg.proxyAdminChatId || "",
       siteUrl: await getSiteUrl(),
     });
@@ -112,6 +114,22 @@ export async function POST(request) {
       return NextResponse.json({ ok: true, proxies: pool.proxies });
     }
 
+    // Set / clear the bot owner chat id directly from the admin panel.
+    // Priority: panel value (this) > TELEGRAM_OWNER_ID env > /admin claim.
+    if (action === "set_owner") {
+      const raw = String(body.ownerChatId || "").trim();
+      if (raw && !/^\d+$/.test(raw)) {
+        return NextResponse.json({ ok: false, error: "Owner chat id must be a number (find yours via @userinfobot)." }, { status: 400 });
+      }
+      const tg = await readTgSettings();
+      await writeTgSettings({ ...tg, ownerChatId: raw });
+      return NextResponse.json({
+        ok: true,
+        ownerChatId: raw,
+        message: raw ? `Owner set to chat #${raw} — only that chat can use the bot.` : "Owner cleared.",
+      });
+    }
+
     // Ask Telegram what webhook is actually registered (diagnostics)
     if (action === "webhook_info") {
       const config = await getTelegramConfig();
@@ -123,6 +141,15 @@ export async function POST(request) {
       if (!data.ok) {
         return NextResponse.json({ ok: false, error: data.description || "getWebhookInfo failed" });
       }
+      // Also identify the bot itself, so you can verify you're chatting the right one
+      let botUsername = "";
+      try {
+        const meRes = await fetch(`https://api.telegram.org/bot${config.token}/getMe`);
+        const meData = await meRes.json();
+        botUsername = meData?.result?.username || "";
+      } catch {
+        // best-effort
+      }
       return NextResponse.json({
         ok: true,
         url: data.result?.url || "",
@@ -130,6 +157,7 @@ export async function POST(request) {
         lastError: data.result?.last_error_message || "",
         lastUpdateTime: data.result?.last_update_time || 0,
         hasDropPending: data.result?.drop_pending_updates ?? false,
+        botUsername,
       });
     }
 
