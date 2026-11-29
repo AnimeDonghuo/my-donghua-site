@@ -112,11 +112,17 @@ export default function AdminPage() {
   const [epAnimexinBusy, setEpAnimexinBusy] = useState(false);
   const [epAnimexinMirrors, setEpAnimexinMirrors] = useState([]);
   const [epShowAllMirrors, setEpShowAllMirrors] = useState(false);
+  const [epAnimexinStatus, setEpAnimexinStatus] = useState(null);
+  const [epShowPasteHtml, setEpShowPasteHtml] = useState(false);
+  const [epPasteHtml, setEpPasteHtml] = useState("");
 
   const [movieAnimexinUrl, setMovieAnimexinUrl] = useState("");
   const [movieAnimexinBusy, setMovieAnimexinBusy] = useState(false);
   const [movieAnimexinMirrors, setMovieAnimexinMirrors] = useState([]);
   const [movieShowAllMirrors, setMovieShowAllMirrors] = useState(false);
+  const [movieAnimexinStatus, setMovieAnimexinStatus] = useState(null);
+  const [movieShowPasteHtml, setMovieShowPasteHtml] = useState(false);
+  const [moviePasteHtml, setMoviePasteHtml] = useState("");
 
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
@@ -236,6 +242,12 @@ export default function AdminPage() {
     const isItemMovie = item.contentType === "movie" || item.type === "Movie";
     setIsEditing(true);
     setEditingOriginalSlug(item.slug || "");
+    setMovieAnimexinUrl("");
+    setMovieAnimexinMirrors([]);
+    setMovieShowAllMirrors(false);
+    setMovieAnimexinStatus(null);
+    setMovieShowPasteHtml(false);
+    setMoviePasteHtml("");
     setForm({
       ...BLANK_FORM,
       ...item,
@@ -481,6 +493,9 @@ export default function AdminPage() {
     setEpAnimexinUrl("");
     setEpAnimexinMirrors([]);
     setEpShowAllMirrors(false);
+    setEpAnimexinStatus(null);
+    setEpShowPasteHtml(false);
+    setEpPasteHtml("");
     const maxExistingEpNum = (selectedSeries?.episodes || []).reduce(
       (max, e) => Math.max(max, Number(e?.number || 0)),
       0
@@ -622,31 +637,133 @@ export default function AdminPage() {
       : [{ name: "Server 1 (Fast HD)", embedUrl: "", type: "embed" }];
   }
 
-  async function handleScrapeAnimexin(target = "episode") {
+  async function fetchAnimexinViaBrowserRelay(targetUrl) {
+    const relays = [
+      {
+        name: "browser-codetabs",
+        url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
+        extract: async (r) => await r.text(),
+      },
+      {
+        name: "browser-allorigins",
+        url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
+        extract: async (r) => {
+          const j = await r.json();
+          return j?.contents || "";
+        },
+      },
+    ];
+
+    const tasks = relays.map(async (relay) => {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 7500);
+      try {
+        const r = await fetch(relay.url, { signal: controller.signal });
+        if (!r.ok) throw new Error(`${relay.name} HTTP ${r.status}`);
+        const text = await relay.extract(r);
+        if (!text || text.length < 400 || !/<option|<select|<iframe/i.test(text)) {
+          throw new Error(`${relay.name} empty/challenge`);
+        }
+        return text;
+      } finally {
+        clearTimeout(t);
+      }
+    });
+
+    try {
+      return await Promise.any(tasks);
+    } catch {
+      return "";
+    }
+  }
+
+  async function callScrapeEndpoint(payload) {
+    const res = await fetch("/api/admin/scrape-animexin", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      throw new Error(
+        `Server returned non-JSON response (HTTP ${res.status}). Please retry in a moment.`
+      );
+    }
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  async function handleScrapeAnimexin(target = "episode", manualHtmlOverride = "") {
     const isMovieTarget = target === "movie";
+    const setBusyState = isMovieTarget ? setMovieAnimexinBusy : setEpAnimexinBusy;
+    const setStatus = isMovieTarget ? setMovieAnimexinStatus : setEpAnimexinStatus;
+
     const rawUrl = (isMovieTarget ? movieAnimexinUrl : epAnimexinUrl).trim();
-    if (!rawUrl) {
+    const rawHtml = String(
+      manualHtmlOverride || (isMovieTarget ? moviePasteHtml : epPasteHtml) || ""
+    ).trim();
+
+    if (!rawUrl && !rawHtml) {
+      setStatus({
+        state: "error",
+        percent: 100,
+        title: "Missing AnimeXin Link",
+        detail: "Paste an AnimeXin episode or movie watch link above first.",
+      });
       notify("Please paste an AnimeXin episode or movie link first.", "error");
       return;
     }
 
-    if (isMovieTarget) setMovieAnimexinBusy(true);
-    else setEpAnimexinBusy(true);
+    const startedAt = Date.now();
+    setBusyState(true);
+    setStatus({
+      state: "loading",
+      percent: 30,
+      title: rawHtml
+        ? "Decoding pasted AnimeXin HTML mirrors..."
+        : "Step 1/2 · Connecting to AnimeXin & extracting player mirrors...",
+      detail: rawUrl || "Parsing pasted page source",
+    });
 
     try {
-      const res = await fetch("/api/admin/scrape-animexin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: rawUrl }),
+      let apiRes = await callScrapeEndpoint({
+        url: rawUrl || "https://animexin.dev/",
+        html: rawHtml || undefined,
       });
-      const data = await res.json();
 
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to scrape AnimeXin link");
+      // If cloud server IP hit Cloudflare on AnimeXin, automatically try fetching via
+      // the admin's own browser connection + sending the HTML to our decoder!
+      if (!apiRes.ok && !rawHtml && rawUrl) {
+        if (apiRes.status === 401) {
+          throw new Error("Admin session expired — please sign in again and retry.");
+        }
+        setStatus({
+          state: "loading",
+          percent: 68,
+          title: "Step 2/2 · Cloud IP blocked by Cloudflare — retrying via Browser Relay...",
+          detail: "Fetching page from your browser network & decoding base64 embeds...",
+        });
+        const browserHtml = await fetchAnimexinViaBrowserRelay(
+          /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
+        );
+        if (browserHtml) {
+          apiRes = await callScrapeEndpoint({ url: rawUrl, html: browserHtml });
+        }
       }
 
+      if (!apiRes.ok) {
+        if (isMovieTarget) setMovieShowPasteHtml(true);
+        else setEpShowPasteHtml(true);
+        throw new Error(apiRes.data?.error || `Failed to scrape AnimeXin link (HTTP ${apiRes.status})`);
+      }
+
+      const data = apiRes.data;
       const targetPlayers = Array.isArray(data.selectedServers) ? data.selectedServers : [];
       const allMirrors = Array.isArray(data.allMirrors) ? data.allMirrors : [];
+      const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 
       if (isMovieTarget) {
         setMovieAnimexinMirrors(allMirrors);
@@ -682,25 +799,48 @@ export default function AdminPage() {
       }
 
       if (targetPlayers.length > 0) {
-        notify(
-          `Scraped ${targetPlayers.length} player(s): ${targetPlayers
-            .map((p) => p.name)
-            .join(" · ")}! You can edit them below before saving.`,
-          "success"
-        );
+        const namesList = targetPlayers.map((p) => p.name).join(" · ");
+        setStatus({
+          state: "success",
+          percent: 100,
+          title: `Scraped ${targetPlayers.length} English Player${
+            targetPlayers.length > 1 ? "s" : ""
+          } in ${elapsedSec}s (${allMirrors.length} total mirrors found)`,
+          detail: `Added below: ${namesList}`,
+        });
+        if (isMovieTarget) {
+          setMovieShowPasteHtml(false);
+          setMoviePasteHtml("");
+        } else {
+          setEpShowPasteHtml(false);
+          setEpPasteHtml("");
+        }
+        notify(`Scraped ${targetPlayers.length} player(s): ${namesList}!`, "success");
       } else {
         if (isMovieTarget) setMovieShowAllMirrors(true);
         else setEpShowAllMirrors(true);
+        setStatus({
+          state: "info",
+          percent: 100,
+          title: `Found ${allMirrors.length} mirror(s) in ${elapsedSec}s (no exact Dailymotion/Odysee/Rumble Eng label)`,
+          detail: "Expanded all found mirrors below — click + Add next to any server you want.",
+        });
         notify(
-          `Found ${allMirrors.length} server(s) on AnimeXin (none matched Dailymotion/Odysee/Rumble English — pick any mirror below).`,
+          `Found ${allMirrors.length} server(s) on AnimeXin — pick any mirror below.`,
           "info"
         );
       }
     } catch (e) {
-      notify(e.message || "AnimeXin scrape error", "error");
+      const errMsg = e.message || "AnimeXin scrape error";
+      setStatus({
+        state: "error",
+        percent: 100,
+        title: "Scrape could not reach AnimeXin automatically",
+        detail: errMsg,
+      });
+      notify(errMsg, "error");
     } finally {
-      if (isMovieTarget) setMovieAnimexinBusy(false);
-      else setEpAnimexinBusy(false);
+      setBusyState(false);
     }
   }
 
@@ -722,6 +862,125 @@ export default function AdminPage() {
       }));
     }
     notify(`Added "${item.name}" to player servers!`, "success");
+  }
+
+  function renderAnimexinStatusBar(statusObj, target = "episode") {
+    const isMovieTarget = target === "movie";
+    const showPaste = isMovieTarget ? movieShowPasteHtml : epShowPasteHtml;
+    const setShowPaste = isMovieTarget ? setMovieShowPasteHtml : setEpShowPasteHtml;
+    const pasteVal = isMovieTarget ? moviePasteHtml : epPasteHtml;
+    const setPasteVal = isMovieTarget ? setMoviePasteHtml : setEpPasteHtml;
+    const isBusy = isMovieTarget ? movieAnimexinBusy : epAnimexinBusy;
+    const rawUrl = (isMovieTarget ? movieAnimexinUrl : epAnimexinUrl).trim();
+
+    return (
+      <div className="space-y-2">
+        {/* Always-visible compact inline Status Bar right below the scraper */}
+        <div
+          className={`rounded-lg border px-2.5 py-2 text-[11px] transition-all ${
+            !statusObj
+              ? "border-zinc-800/80 bg-zinc-950/70 text-zinc-400"
+              : statusObj.state === "loading"
+              ? "border-amber-500/40 bg-amber-950/30 text-amber-200"
+              : statusObj.state === "success"
+              ? "border-emerald-500/50 bg-emerald-950/40 text-emerald-200"
+              : statusObj.state === "error"
+              ? "border-red-500/50 bg-red-950/40 text-red-200"
+              : "border-sky-500/40 bg-sky-950/30 text-sky-200"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {statusObj?.state === "loading" ? (
+                <span className="inline-block h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
+              ) : statusObj?.state === "success" ? (
+                <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+              ) : statusObj?.state === "error" ? (
+                <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-red-400" />
+              ) : (
+                <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-zinc-500" />
+              )}
+              <span className="font-bold truncate">
+                {statusObj
+                  ? statusObj.title
+                  : "Status: Ready — paste an AnimeXin episode/movie link and click Scrape Players"}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPaste((v) => !v)}
+              className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-emerald-500 hover:text-white"
+            >
+              {showPaste ? "Hide Page Source Box" : "Paste Page Source (Cloudflare Bypass)"}
+            </button>
+          </div>
+
+          {/* Progress track */}
+          {statusObj && (
+            <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-zinc-900">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  statusObj.state === "loading"
+                    ? "animate-pulse bg-amber-400"
+                    : statusObj.state === "success"
+                    ? "bg-emerald-500"
+                    : statusObj.state === "error"
+                    ? "bg-red-500"
+                    : "bg-sky-400"
+                }`}
+                style={{ width: `${statusObj.percent || 100}%` }}
+              />
+            </div>
+          )}
+
+          {statusObj?.detail && (
+            <p className="mt-1 break-words text-[10px] opacity-90">{statusObj.detail}</p>
+          )}
+        </div>
+
+        {/* Optional 100%-Cloudflare-proof Paste Page Source fallback */}
+        {showPaste && (
+          <div className="rounded-lg border border-zinc-700 bg-zinc-950 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-zinc-300">
+              <span>
+                If Cloudflare blocks automated requests: open{" "}
+                {rawUrl ? (
+                  <a
+                    href={/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-emerald-400 underline"
+                  >
+                    view-source / AnimeXin page ↗
+                  </a>
+                ) : (
+                  "the AnimeXin page"
+                )}{" "}
+                in a tab, press <strong className="text-white">Ctrl+U</strong> (or View Source), copy all, and paste here:
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              value={pasteVal}
+              onChange={(e) => setPasteVal(e.target.value)}
+              placeholder='Paste page HTML source (containing <select class="mirror">...) here to decode instantly...'
+              className="w-full rounded border border-zinc-800 bg-zinc-900 p-2 font-mono text-[11px] text-zinc-200 placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isBusy || !pasteVal.trim()}
+                onClick={() => handleScrapeAnimexin(target, pasteVal)}
+                className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {isBusy ? "Decoding..." : "⚡ Decode Pasted Source"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
   }
 
   // Telegram settings actions
@@ -1741,6 +2000,9 @@ export default function AdminPage() {
                     </button>
                   </div>
 
+                  {/* Live inline status bar right below the Movie scraper */}
+                  {renderAnimexinStatusBar(movieAnimexinStatus, "movie")}
+
                   {movieShowAllMirrors && movieAnimexinMirrors.length > 0 && (
                     <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950/90 p-2 space-y-1">
                       {movieAnimexinMirrors.map((m) => (
@@ -2269,6 +2531,9 @@ export default function AdminPage() {
                       {epAnimexinBusy ? "Scraping..." : "⚡ Scrape Players"}
                     </button>
                   </div>
+
+                  {/* Live inline status bar right below the Episode scraper */}
+                  {renderAnimexinStatusBar(epAnimexinStatus, "episode")}
 
                   <p className="text-[10px] text-zinc-400">
                     Auto-extracts <strong className="text-zinc-200">Hardsub English Dailymotion AX</strong>,{" "}
