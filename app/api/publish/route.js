@@ -4,6 +4,7 @@ import Series from "@/models/Series";
 import { validatePublishAuth } from "@/lib/auth";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 import { resolveServerList } from "@/lib/player-resolver";
+import { invalidateCatalogCache } from "@/data/catalog";
 
 export const runtime = "nodejs";
 
@@ -71,6 +72,15 @@ export async function POST(request) {
       if (!title) return NextResponse.json({ error: "Title is required" }, { status: 400 });
       const finalSlug = slug ? slugify(slug) : slugify(title);
 
+      const resolvedEpisodes = Array.isArray(episodes)
+        ? await Promise.all(
+            episodes.map(async (ep) => ({
+              ...ep,
+              servers: await resolveServerList(ep?.servers),
+            }))
+          )
+        : [];
+
       const seriesDoc = await Series.create({
         title,
         altTitle: altTitle || "",
@@ -89,9 +99,10 @@ export async function POST(request) {
         quality,
         totalSeasons: Number(totalSeasons) || 1,
         featured: Boolean(featured),
-        episodes: Array.isArray(episodes) ? episodes : [],
+        episodes: resolvedEpisodes,
         published: true,
       });
+      invalidateCatalogCache();
 
       let telegramResult = null;
       if (announce) {
@@ -162,6 +173,7 @@ export async function POST(request) {
         downloadServers: Array.isArray(downloadServers) ? downloadServers : [],
         published: true,
       });
+      invalidateCatalogCache();
 
       let telegramResult = null;
       if (announce) {
@@ -229,6 +241,7 @@ export async function POST(request) {
       // Sort episodes ascending by number
       seriesDoc.episodes.sort((a, b) => a.number - b.number);
       await seriesDoc.save();
+      invalidateCatalogCache();
 
       let telegramResult = null;
       if (announce) {
@@ -272,8 +285,21 @@ export async function POST(request) {
       delete updates.ayu;
       delete updates.action;
 
+      if (Array.isArray(updates.streamingServers)) {
+        updates.streamingServers = await resolveServerList(updates.streamingServers);
+      }
+      if (Array.isArray(updates.episodes)) {
+        updates.episodes = await Promise.all(
+          updates.episodes.map(async (ep) => ({
+            ...ep,
+            servers: await resolveServerList(ep?.servers),
+          }))
+        );
+      }
+
       const updatedDoc = await Series.findOneAndUpdate({ slug }, updates, { new: true });
       if (!updatedDoc) return NextResponse.json({ error: "Content not found" }, { status: 404 });
+      invalidateCatalogCache();
 
       return NextResponse.json({
         ok: true,
@@ -293,6 +319,7 @@ export async function POST(request) {
         { new: true }
       );
       if (!updatedDoc) return NextResponse.json({ error: "Content not found" }, { status: 404 });
+      invalidateCatalogCache();
 
       return NextResponse.json({
         ok: true,

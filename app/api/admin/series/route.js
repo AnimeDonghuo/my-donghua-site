@@ -4,6 +4,7 @@ import Series from "@/models/Series";
 import { isAdmin } from "@/lib/auth";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
+import { invalidateCatalogCache } from "@/data/catalog";
 
 export const runtime = "nodejs";
 
@@ -93,6 +94,7 @@ export async function POST(request) {
     }
 
     const doc = await Series.create(body);
+    invalidateCatalogCache();
 
     // Optional Telegram Announcement
     if (body.announceTelegram) {
@@ -159,6 +161,7 @@ export async function PUT(request) {
     });
 
     if (!doc) return NextResponse.json({ error: "Series or movie not found" }, { status: 404 });
+    invalidateCatalogCache();
 
     // Optional Telegram Announcement on update
     if (body.announceTelegram) {
@@ -203,6 +206,7 @@ export async function PATCH(request) {
 
     const doc = await Series.findOneAndUpdate({ slug }, updates, { new: true });
     if (!doc) return NextResponse.json({ error: "Item not found" }, { status: 404 });
+    invalidateCatalogCache();
     return NextResponse.json(doc);
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 400 });
@@ -218,6 +222,7 @@ export async function DELETE(request) {
     const { slug } = await request.json();
     if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
     const result = await Series.deleteOne({ slug });
+    invalidateCatalogCache();
     return NextResponse.json({ ok: true, deletedCount: result.deletedCount });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 400 });

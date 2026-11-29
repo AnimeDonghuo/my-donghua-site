@@ -214,6 +214,10 @@ export const SERIES_CATALOG = [
 
 let catalogCache = { data: null, timestamp: 0 };
 
+export function invalidateCatalogCache() {
+  catalogCache = { data: null, timestamp: 0 };
+}
+
 export async function getSeriesCatalog(filter = {}) {
   const now = Date.now();
   const hasFilter = Object.keys(filter).length > 0;
@@ -242,8 +246,8 @@ export async function getSeriesCatalog(filter = {}) {
 }
 
 export async function getSeriesBySlug(slug) {
-  // Check in-memory cache first
-  if (catalogCache.data) {
+  // Check fresh in-memory cache first (15s TTL)
+  if (catalogCache.data && Date.now() - catalogCache.timestamp < 15000) {
     const found = catalogCache.data.find((s) => s.slug === slug);
     if (found) return found;
   }

@@ -3,25 +3,27 @@
 import { useState, useRef, useEffect } from "react";
 import {
   toEmbedUrl,
+  unwrapIframeSrc,
   isDirectVideoFile,
   getDailymotionVideoId,
   isDailymotionGeoPlayerUrl,
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
-/* Client-side Dailymotion upgrade.                                    */
+/* Client-side Dailymotion fallback upgrade.                           */
 /*                                                                     */
-/* The working Dailymotion embed URL needs a media hash                */
-/* (https://geo.dailymotion.com/player/<hash>.html?video=<id>).        */
-/* The server tries to resolve it first; if it couldn't (e.g. the      */
-/* server can't reach Dailymotion), we resolve it right here in the    */
-/* user's browser — which can always reach Dailymotion. Results are    */
-/* cached in memory + localStorage so it only happens once per video.  */
+/* WatchPage already resolves Dailymotion links on the server into     */
+/* `https://geo.dailymotion.com/player/<pid>.html?video=<id>` or       */
+/* `https://geo.dailymotion.com/player.html?video=<id>`.               */
+/* If an un-resolved Dailymotion URL ever reaches the client directly, */
+/* we briefly check Dailymotion's Data API (`id,embed_url,embed_html`) */
+/* for a custom player ID (1.5s cap) and ALWAYS fall through to the    */
+/* geo-player iframe (`toEmbedUrl`) — never blocking indefinitely.     */
 /* ------------------------------------------------------------------ */
 
-const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v1";
+const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v2";
 const DM_CLIENT_TTL = 6 * 60 * 60 * 1000; // 6 hours
-const dmMemory = new Map(); // videoId -> url | null
+const dmMemory = new Map(); // videoId -> url
 
 function dmReadCache() {
   try {
@@ -42,30 +44,41 @@ function dmWriteCache(videoId, url) {
   }
 }
 
+function extractGeoUrlFromApi(data, videoId) {
+  for (const field of [data?.embed_html, data?.embed_url]) {
+    if (!field) continue;
+    const norm = String(field).replace(/\\u002[fF]/g, "/").replace(/\\\//g, "/");
+    const m = norm.match(/geo\.dailymotion\.com\/player\/([A-Za-z0-9_-]{2,})\.html/i);
+    if (m && m[1]) {
+      return `https://geo.dailymotion.com/player/${m[1]}.html?video=${videoId}`;
+    }
+  }
+  return `https://geo.dailymotion.com/player.html?video=${videoId}`;
+}
+
 async function dmFetchGeoUrl(videoId) {
   if (dmMemory.has(videoId)) return dmMemory.get(videoId);
+  const fallback = `https://geo.dailymotion.com/player.html?video=${videoId}`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), 1500);
   try {
     const res = await fetch(
-      `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,media_hash`,
+      `https://api.dailymotion.com/video/${encodeURIComponent(videoId)}?fields=id,embed_url,embed_html`,
       { signal: controller.signal }
     );
     if (res.ok) {
       const data = await res.json();
-      if (data?.media_hash) {
-        const url = `https://geo.dailymotion.com/player/${data.media_hash}.html?video=${videoId}`;
-        dmMemory.set(videoId, url);
-        return url;
-      }
+      const url = extractGeoUrlFromApi(data, videoId);
+      dmMemory.set(videoId, url);
+      return url;
     }
   } catch {
-    // Dailymotion API unreachable from the browser
+    // Dailymotion API unreachable or blocked by browser extension — use geo fallback
   } finally {
     clearTimeout(timer);
   }
-  dmMemory.set(videoId, null); // remember the miss for this page load
-  return null;
+  dmMemory.set(videoId, fallback);
+  return fallback;
 }
 
 export default function VideoPlayer({
@@ -162,11 +175,13 @@ export default function VideoPlayer({
   }
 
   const currentServer = servers?.[activeIndex];
-  const currentSrc = currentServer?.embedUrl || "";
+  const currentSrc = unwrapIframeSrc(currentServer?.embedUrl || "");
 
-  // Dailymotion links that still need their media hash (the server couldn't
-  // upgrade them) are resolved right here in the browser — the one place
-  // that can always reach Dailymotion.
+  // WatchPage already converts Dailymotion links to `geo.dailymotion.com/player...`
+  // on the server, so `needsDmResolve` is normally false (0ms iframe mount).
+  // If a raw `dailymotion.com/video/<id>` or legacy `embed/video/<id>` ever
+  // reaches the client directly, resolve briefly (≤1.5s) and ALWAYS mount the
+  // geo-player iframe afterwards (`dmResolving`, never `!dmSrc`).
   const [dmSrc, setDmSrc] = useState(null);
   const [dmResolving, setDmResolving] = useState(false);
   const dmId = currentSrc ? getDailymotionVideoId(currentSrc) : null;
@@ -194,6 +209,10 @@ export default function VideoPlayer({
 
     setDmResolving(true);
     setDmSrc(null);
+    const hardSafety = setTimeout(() => {
+      if (!cancelled) setDmResolving(false);
+    }, 1800);
+
     (async () => {
       const url = await dmFetchGeoUrl(dmId);
       if (cancelled) return;
@@ -206,6 +225,7 @@ export default function VideoPlayer({
 
     return () => {
       cancelled = true;
+      clearTimeout(hardSafety);
     };
   }, [needsDmResolve, dmId]);
 
@@ -226,7 +246,7 @@ export default function VideoPlayer({
       {/* Main Video Screen */}
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl">
         {currentServer ? (
-          needsDmResolve && !dmSrc ? (
+          dmResolving ? (
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black">
               <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
               <p className="text-xs font-semibold text-zinc-400">Loading Dailymotion player…</p>
@@ -246,8 +266,9 @@ export default function VideoPlayer({
               key={embedSrc}
               src={embedSrc}
               title={currentServer.name || "Anime Donghuo Video Player"}
-              className="h-full w-full"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+              className="h-full w-full border-0"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
               allowFullScreen
             />
           )

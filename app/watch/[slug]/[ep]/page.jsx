@@ -5,6 +5,8 @@ import { resolveServerList } from "@/lib/player-resolver";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 
+export const dynamic = "force-dynamic";
+
 export async function generateMetadata({ params }) {
   const { slug, ep } = await params;
   const series = await getSeriesBySlug(slug);

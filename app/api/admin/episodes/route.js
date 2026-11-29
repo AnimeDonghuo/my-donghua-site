@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
+import { invalidateCatalogCache } from "@/data/catalog";
 
 export const runtime = "nodejs";
 
@@ -74,6 +75,7 @@ export async function POST(request) {
 
     series.episodes.sort((a, b) => a.number - b.number);
     await series.save();
+    invalidateCatalogCache();
 
     let telegramResult = null;
     if (announce) {
@@ -138,6 +140,7 @@ export async function DELETE(request) {
 
     series.episodes = series.episodes.filter((e) => e.number !== Number(episodeNumber));
     await series.save();
+    invalidateCatalogCache();
 
     return NextResponse.json({
       ok: true,
