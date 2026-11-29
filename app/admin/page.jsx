@@ -3700,23 +3700,10 @@ export default function AdminPage() {
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
-                  <label className={labelClass}>
-                    Android APK Link in Announcements (Leave empty to hide APK line &amp; button)
-                  </label>
-                  {tgApkUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setTgApkUrl("")}
-                      className="text-[10px] font-bold text-red-400 hover:underline"
-                    >
-                      ✕ Clear APK Link
-                    </button>
-                  )}
-                </div>
+                <label className={labelClass}>Android APK Download URL (in announcements)</label>
                 <input
-                  type="text"
-                  placeholder="Optional: paste direct .apk URL (leave empty to hide from Telegram posts)"
+                  type="url"
+                  placeholder="https://app.animedonghua.nx.kg/download"
                   className={inputClass}
                   value={tgApkUrl}
                   onChange={(e) => setTgApkUrl(e.target.value)}
@@ -3824,54 +3811,27 @@ export default function AdminPage() {
                   </div>
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  When no download link is added, the post automatically uses a clean{" "}
-                  <span className="text-orange-400 font-semibold">Streaming Live + Watch Button</span> layout with zero mention of downloads. If you add a download link later and save, the channel post + buttons update in-place automatically!
+                  When no download link is added, the post automatically shows{" "}
+                  <span className="text-orange-400 font-semibold">🔥 Watch Online: ⚡ Added ⚡</span> instead of{" "}
+                  <span className="text-zinc-300">Download Link</span>. If you add a download link later and save, the channel post automatically edits itself in-place to{" "}
+                  <span className="text-emerald-400 font-semibold">🔥 Download Link: ⚡ Added ⚡</span>!
                 </p>
-                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 space-y-2.5 shadow-inner">
-                  <div className="font-mono text-xs leading-relaxed text-zinc-200 whitespace-pre-wrap">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-200 shadow-inner whitespace-pre-wrap">
 {`🔥 Battle Through the Heavens Season 5
-━━━━━━━━━━━━━━━━━━━━
-🎞 Episode: 105
-💬 Subtitles: ${tgDefaultSub}
-💎 Quality: 4K ✨
-${
-  tgPreviewHasDownload
-    ? `🟢 Stream: Multi-Server Instant HD\n📥 Download: ⚡ Direct HD Links Added ⚡`
-    : `🟢 Status: ⚡ Streaming Live • Instant Multi-Server HD ⚡`
-}
-━━━━━━━━━━━━━━━━━━━━
-▶️ Watch Episode 105 Online:
-${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105${
-  tgApkUrl || siteSettings.apkFileUrl
-    ? `\n\n📲 Android App: Download Official APK`
+
+🟡 Episode: 105
+🟡 Subtitle: ${tgDefaultSub}
+🟡 Quality: 4K ✨
+
+${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Online: ⚡ Added ⚡"}
+
+▶ Episode 105: ${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105${
+  tgApkUrl || siteSettings.apkFileUrl || siteSettings.apkDownloadUrl
+    ? `\n\n⬇ DOWNLOAD APK: ${tgApkUrl || siteSettings.apkFileUrl || `${previewSiteUrl}/download`}`
     : ""
 }
 
-✨ ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
-                  </div>
-
-                  {/* Simulated Telegram Inline Buttons */}
-                  <div className="grid gap-1.5 pt-1 border-t border-zinc-800/80">
-                    {tgPreviewHasDownload ? (
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-sky-400">
-                          ▶️ Watch Episode 105
-                        </div>
-                        <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-emerald-400">
-                          ⬇️ Download HD
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="rounded-lg bg-zinc-800/90 py-2 text-center text-[11px] font-bold text-sky-400">
-                        ▶️ Watch Episode 105 • Ultra HD
-                      </div>
-                    )}
-                    {(tgApkUrl || siteSettings.apkFileUrl) && (
-                      <div className="rounded-lg bg-zinc-800/90 py-1.5 text-center text-[11px] font-bold text-zinc-300">
-                        📱 Get Android App (APK)
-                      </div>
-                    )}
-                  </div>
+🍿 ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
                 </div>
               </div>
 

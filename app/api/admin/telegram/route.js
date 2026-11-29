@@ -66,17 +66,12 @@ export async function POST(request) {
 
     if (action === "save_settings") {
       const current = await getTelegramConfig();
-      const rawApkInput =
-        body.apkUrl !== undefined ? String(body.apkUrl).trim() : current.apkUrl || "";
       const newSettings = {
-        botToken:
-          body.botToken !== undefined && body.botToken !== "" && !body.botToken.includes("...")
-            ? body.botToken.trim()
-            : current.token,
-        channelId: body.channelId !== undefined ? String(body.channelId).trim() : current.channelId,
+        botToken: body.botToken !== undefined && !body.botToken.includes("...") ? body.botToken : current.token,
+        channelId: body.channelId !== undefined ? body.channelId : current.channelId,
         autoAnnounce: body.autoAnnounce !== undefined ? Boolean(body.autoAnnounce) : current.autoAnnounce,
         defaultSubtitle: body.defaultSubtitle || current.defaultSubtitle || "English",
-        apkUrl: rawApkInput,
+        apkUrl: body.apkUrl || current.apkUrl || "",
       };
 
       await Setting.findOneAndUpdate(
