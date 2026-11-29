@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
+import { getSeriesBySlug, getSeriesCatalog, getSeriesTotalViews } from "@/data/catalog";
 import { getPublicSiteConfig } from "@/lib/site-config";
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
