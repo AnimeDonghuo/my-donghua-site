@@ -82,21 +82,10 @@ export default async function HomePage({ searchParams }) {
     };
   });
 
-  // Specific content buckets:
-  // - If a series has episodes uploaded, it is NEVER Upcoming (it's actively airing / Ongoing unless Completed).
-  // - Upcoming section strictly shows unreleased items that have 0 episodes uploaded yet.
-  const hasUploadedEpisodes = (s) => Array.isArray(s.episodes) && s.episodes.length > 0;
-  const isMovieItem = (s) => s.contentType === "movie" || s.type === "Movie";
-
-  const ongoingList = allCatalog.filter(
-    (s) =>
-      !isMovieItem(s) &&
-      (s.status === "Ongoing" || (s.status === "Upcoming" && hasUploadedEpisodes(s)))
-  );
+  // Specific content buckets
+  const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");
   const completedList = allCatalog.filter((s) => s.status === "Completed");
-  const upcomingList = allCatalog.filter(
-    (s) => s.status === "Upcoming" && !hasUploadedEpisodes(s)
-  );
+  const upcomingList = allCatalog.filter((s) => s.status === "Upcoming");
   const popularList = [...allCatalog].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0)).slice(0, 8);
 
   const hasFilter = Boolean(query || statusFilter || genreFilter || yearFilter);
@@ -515,10 +504,21 @@ export default async function HomePage({ searchParams }) {
  * Shows: Poster, Title, Release year, Ongoing/completed/upcoming status,
  * Episode count or latest episode, Rating, Content type.
  */
+function formatSubtitleBadge(subtitle) {
+  const raw = String(subtitle || "English").trim();
+  const lower = raw.toLowerCase();
+  if (!raw || lower === "english" || lower === "eng") return "Eng Sub";
+  if (lower === "indonesian" || lower === "indo") return "Indo Sub";
+  if (lower === "both" || lower.includes("&") || (lower.includes("eng") && lower.includes("indo"))) {
+    return "Eng & Indo Sub";
+  }
+  return /\bsub\b/i.test(raw) ? raw : `${raw} Sub`;
+}
+
 function ContentCard({ item, hideEpisodeBadge = false }) {
   const isMovie = item.contentType === "movie" || item.type === "Movie";
   const epCount = (item.episodes || []).length;
-  const qualityBadge = item.quality || "4K";
+  const subBadge = formatSubtitleBadge(item.subtitle);
 
   return (
     <Link
@@ -553,10 +553,10 @@ function ContentCard({ item, hideEpisodeBadge = false }) {
           {item.status}
         </span>
 
-        {/* Quality / Sub badge instead of episode number on Ongoing cards */}
+        {/* Subtitle badge (e.g. "Eng Sub" / "Indo Sub" / "Eng & Indo Sub") instead of episode number on Ongoing cards */}
         {hideEpisodeBadge ? (
-          <span className="absolute bottom-2 right-2 rounded-md bg-zinc-950/90 border border-orange-500/40 px-1.5 py-0.5 text-[10px] font-bold text-orange-400">
-            {qualityBadge}
+          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
+            {subBadge}
           </span>
         ) : (
           !isMovie &&
@@ -574,11 +574,7 @@ function ContentCard({ item, hideEpisodeBadge = false }) {
         </h3>
         <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
           <span>{item.releaseYear || new Date().getFullYear()}</span>
-          <span className="truncate max-w-[85px]">
-            {hideEpisodeBadge
-              ? `${item.subtitle || "English"} Sub`
-              : (item.genres || []).slice(0, 1).join("")}
-          </span>
+          <span className="truncate max-w-[85px]">{(item.genres || []).slice(0, 1).join("")}</span>
         </div>
       </div>
     </Link>

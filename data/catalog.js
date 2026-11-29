@@ -233,29 +233,14 @@ export function invalidateCatalogCache() {
   slugCache.clear();
 }
 
-function normalizeReleasedStatus(doc) {
-  const isMovie = doc?.contentType === "movie" || doc?.type === "Movie";
-  const hasEps = !isMovie && Array.isArray(doc?.episodes) && doc.episodes.length > 0;
-  // Any series marked "Upcoming" that already has uploaded episodes has officially
-  // started airing — automatically treat it as "Ongoing" everywhere!
-  if (doc?.status === "Upcoming" && hasEps) {
-    return { ...doc, status: "Ongoing" };
-  }
-  return doc;
-}
-
 async function fetchCatalogFromDB(filter = {}) {
   const conn = await connectDB();
   if (!conn) return null;
-  const { status: statusFilter, ...restFilter } = filter || {};
-  const query = { published: { $ne: false }, ...restFilter };
+  const query = { published: { $ne: false }, ...filter };
   const docs = await Series.find(query, BROWSE_PROJECTION)
     .sort({ updatedAt: -1, createdAt: -1, _id: -1 })
     .lean();
-  let cleaned = (docs || []).map(({ _id, __v, ...x }) => normalizeReleasedStatus(x));
-  if (statusFilter) {
-    cleaned = cleaned.filter((item) => item.status === statusFilter);
-  }
+  const cleaned = (docs || []).map(({ _id, __v, ...x }) => x);
   // Ensure strict Newest -> Oldest ordering across series & movies even when
   // an episode was added directly or `updatedAt` ties
   cleaned.sort((a, b) => {
@@ -320,7 +305,7 @@ async function fetchSeriesBySlugFromDB(slug) {
   const doc = await Series.findOne({ slug, published: { $ne: false } }).lean();
   if (!doc) return null;
   const { _id, __v, ...cleaned } = doc;
-  return normalizeReleasedStatus(cleaned);
+  return cleaned;
 }
 
 export async function getSeriesBySlug(slug) {
