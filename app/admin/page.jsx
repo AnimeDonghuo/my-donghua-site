@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useId } from "react";
+import { useRouter } from "next/navigation";
 import {
   toDatetimeLocalValue,
   resolveEpisodeReleaseInfo,
@@ -54,6 +55,7 @@ function slugify(text) {
 }
 
 export default function AdminPage() {
+  const router = useRouter();
   const [logged, setLogged] = useState(false);
   const [password, setPassword] = useState("");
   const [activeTab, setActiveTab] = useState("overview"); // overview, content, add, episodes, telegram, settings
@@ -94,6 +96,7 @@ export default function AdminPage() {
   const [tgDefaultSub, setTgDefaultSub] = useState("English");
   const [tgApkUrl, setTgApkUrl] = useState("");
   const [tgCommandInput, setTgCommandInput] = useState("");
+  const [tgPreviewHasDownload, setTgPreviewHasDownload] = useState(false);
 
   // Dailymotion proxy pool states
   const [dmStatus, setDmStatus] = useState(null); // { direct, proxies, webhook, webhookSecretSet, siteUrl }
@@ -162,6 +165,8 @@ export default function AdminPage() {
     telegramCardTitle: "{siteName} Telegram",
     telegramAnnouncementFooter: "Stream original Donghua in Ultra HD on {siteName}!",
     apkDownloadUrl: "/download",
+    apkFileUrl: "",
+    apkButtonLabel: "⬇ Download Android APK",
     hasPublishKey: false,
   });
 
@@ -2402,7 +2407,7 @@ export default function AdminPage() {
                         ? `(Auto-Fill into Part ${
                             movieParts[activeMoviePartIndex]?.number || activeMoviePartIndex + 1
                           })`
-                        : "(Auto-Grab Dailymotion · Odysee · Rumble Eng)"}
+                        : "(Auto-Grab Dailymotion · Odysee · Rumble · Ok.ru Eng)"}
                     </span>
                     {movieAnimexinMirrors.length > 0 && (
                       <button
@@ -3169,7 +3174,7 @@ export default function AdminPage() {
                 <div className="rounded-xl border border-emerald-800/50 bg-emerald-950/25 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400">
-                      ⚡ AnimeXin Scraper (Dailymotion · Odysee · Rumble Eng)
+                      ⚡ AnimeXin Scraper (Dailymotion · Odysee · Rumble · Ok.ru Eng)
                     </span>
                     {epAnimexinMirrors.length > 0 && (
                       <button
@@ -3574,21 +3579,55 @@ export default function AdminPage() {
             {/* Live Announcement Preview */}
             <div className="lg:col-span-5 space-y-4">
               <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
-                  📱 Announcement Format Preview
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                    📱 Smart Announcement Preview
+                  </h3>
+                  <div className="flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setTgPreviewHasDownload(false)}
+                      className={`rounded-md px-2 py-1 transition ${
+                        !tgPreviewHasDownload
+                          ? "bg-orange-600 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Without Download
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTgPreviewHasDownload(true)}
+                      className={`rounded-md px-2 py-1 transition ${
+                        tgPreviewHasDownload
+                          ? "bg-emerald-600 text-white"
+                          : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      With Download
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  When no download link is entered, the post honestly shows{" "}
+                  <span className="text-orange-400 font-semibold">Streaming Online</span>. As soon as you add a download link later and click Save, your existing Telegram channel post automatically edits itself in-place to{" "}
+                  <span className="text-emerald-400 font-semibold">Download Link: ⚡ Added ⚡</span>!
+                </p>
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-200 shadow-inner whitespace-pre-wrap">
 {`🔥 Battle Through the Heavens Season 5
-
+━━━━━━━━━━━━━━━━━━━━
 🟡 Episode: 105
 🟡 Subtitle: ${tgDefaultSub}
 🟡 Quality: 4K ✨
 
-🔥 Download Link: ⚡ Added ⚡
+${tgPreviewHasDownload ? "📥 Download Link: ⚡ Added ⚡" : "📡 Streaming: ⚡ Online Now (Fast HD) ⚡"}
 
-▶ Episode 105: ${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105
-
-⬇ DOWNLOAD APK: ${tgApkUrl || `${previewSiteUrl}/download`}
+▶️ Watch Episode 105:
+${previewSiteUrl}/watch/battle-through-the-heavens-season-5/105${
+  tgApkUrl || siteSettings.apkFileUrl || siteSettings.apkDownloadUrl
+    ? `\n\n📱 Android App / APK: ${tgApkUrl || siteSettings.apkFileUrl || `${previewSiteUrl}/download`}`
+    : ""
+}
 
 🍿 ${(siteSettings.telegramAnnouncementFooter || "Stream original Donghua in Ultra HD on {siteName}!").replace(/\{siteName\}/gi, siteSettings.siteName || "Anime Donghuo")}`}
                 </div>
@@ -4003,7 +4042,9 @@ export default function AdminPage() {
                     if (data.settings) {
                       setSiteSettings((prev) => ({ ...prev, ...data.settings }));
                     }
-                    notify("Website & branding settings updated across your entire site!", "success");
+                    // Immediately refresh root layout (Navbar + Footer + Title) in the live browser!
+                    router.refresh();
+                    notify("Website & branding settings updated immediately across your entire site!", "success");
                   } else {
                     notify(data.error || "Failed", "error");
                   }
@@ -4143,15 +4184,58 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div>
-                <label className={labelClass}>Android APK / App Download Link (Leave empty to hide)</label>
-                <input
-                  type="text"
-                  className={inputClass}
-                  placeholder="/download or https://..."
-                  value={siteSettings.apkDownloadUrl ?? ""}
-                  onChange={(e) => setSiteSettings((p) => ({ ...p, apkDownloadUrl: e.target.value }))}
-                />
+              <div className="rounded-xl border border-emerald-900/40 bg-emerald-950/15 p-3.5 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  📱 Android App &amp; Direct APK Download Customization
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass}>
+                      Direct APK File Download URL (Shown on /download)
+                    </label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="https://yourdomain.com/app.apk or Google Drive / GitHub Release .apk"
+                      value={siteSettings.apkFileUrl ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, apkFileUrl: e.target.value }))
+                      }
+                    />
+                    <p className="mt-1 text-[10px] text-zinc-500">
+                      Paste your direct <code>.apk</code> link here to show a real 1-click APK Download button instead of &quot;Get APK via Telegram&quot;.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className={labelClass}>APK Download Button Label</label>
+                    <input
+                      type="text"
+                      className={inputClass}
+                      placeholder="⬇ Download Android APK"
+                      value={siteSettings.apkButtonLabel ?? ""}
+                      onChange={(e) =>
+                        setSiteSettings((p) => ({ ...p, apkButtonLabel: e.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className={labelClass}>
+                    Navbar / Sidebar App Page Link (Leave empty to hide App buttons across site)
+                  </label>
+                  <input
+                    type="text"
+                    className={inputClass}
+                    placeholder="/download or https://..."
+                    value={siteSettings.apkDownloadUrl ?? ""}
+                    onChange={(e) =>
+                      setSiteSettings((p) => ({ ...p, apkDownloadUrl: e.target.value }))
+                    }
+                  />
+                </div>
               </div>
 
               <div>

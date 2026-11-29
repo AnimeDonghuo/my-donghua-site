@@ -11,11 +11,12 @@ export async function generateMetadata() {
 }
 
 export default async function GuidelinesPage() {
+  const site = await getPublicSiteConfig();
   return (
     <div className="mx-auto max-w-4xl space-y-8 rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-10 shadow-2xl text-zinc-300">
       <div className="border-b border-zinc-800 pb-4">
         <h1 className="text-2xl font-black uppercase tracking-tight text-white sm:text-3xl">
-          Community Guidelines
+          {site.siteName} Community Guidelines
         </h1>
         <p className="mt-1 text-xs text-orange-400 font-semibold">
           Fostering an Enjoyable &amp; Respectful Donghua Community

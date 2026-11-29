@@ -9,6 +9,8 @@ const AnnouncementLogSchema = new mongoose.Schema(
     season: { type: Number, default: 1 },
     channelId: { type: String, required: true },
     messageId: { type: String, default: "" },
+    isPhoto: { type: Boolean, default: false },
+    hasDownload: { type: Boolean, default: false },
     status: { type: String, enum: ["success", "failed", "pending"], default: "pending" },
     errorMessage: { type: String, default: "" },
     payloadPreview: { type: String, default: "" },

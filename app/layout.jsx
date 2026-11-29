@@ -3,6 +3,8 @@ import Navbar from "@/components/Navbar";
 import Link from "next/link";
 import { getPublicSiteConfig, splitBrandWords } from "@/lib/site-config";
 
+export const dynamic = "force-dynamic";
+
 export const viewport = {
   themeColor: "#ea580c",
   width: "device-width",
@@ -16,7 +18,7 @@ export async function generateMetadata() {
     title: `${site.siteName} — Premier Donghua Streaming Platform`,
     description: site.description,
     applicationName: site.siteName,
-    manifest: "/manifest.json",
+    manifest: "/manifest.webmanifest",
     icons: {
       icon: "/icon.svg",
       apple: "/apple-touch-icon.png",
@@ -37,7 +39,7 @@ export default async function RootLayout({ children }) {
   return (
     <html lang="en" className="dark">
       <head>
-        <link rel="manifest" href="/manifest.json" />
+        <link rel="manifest" href="/manifest.webmanifest" />
         <meta name="theme-color" content="#ea580c" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

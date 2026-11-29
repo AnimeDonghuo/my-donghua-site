@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
+import Series from "@/models/Series";
 import AnnouncementLog from "@/models/AnnouncementLog";
 import {
   getTelegramConfig,
@@ -129,6 +130,19 @@ export async function POST(request) {
         return NextResponse.json({ error: "Title is required for announcement." }, { status: 400 });
       }
 
+      let resolvedHasDownload = Boolean(body.hasDownload);
+      if (body.hasDownload === undefined && seriesSlug) {
+        const doc = await Series.findOne({ slug: seriesSlug }).lean();
+        if (doc) {
+          const epObj = episodeNumber
+            ? (doc.episodes || []).find((e) => Number(e.number) === Number(episodeNumber))
+            : null;
+          resolvedHasDownload =
+            (Array.isArray(epObj?.downloadServers) && epObj.downloadServers.length > 0) ||
+            (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0);
+        }
+      }
+
       const result = await sendTelegramAnnouncement({
         title,
         season,
@@ -140,6 +154,7 @@ export async function POST(request) {
         posterUrl,
         contentType,
         seriesSlug,
+        hasDownload: resolvedHasDownload,
       });
 
       return NextResponse.json(result);
@@ -158,6 +173,7 @@ export async function POST(request) {
         episodeNumber: logItem.episodeNumber,
         contentType: logItem.contentType,
         seriesSlug: logItem.seriesSlug,
+        hasDownload: Boolean(logItem.hasDownload),
       });
 
       return NextResponse.json(result);

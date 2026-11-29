@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { validatePublishAuth } from "@/lib/auth";
-import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import {
+  sendTelegramAnnouncement,
+  syncExistingTelegramAnnouncement,
+  getTelegramConfig,
+} from "@/lib/telegram";
 import { resolveServerList } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import { parseAdminReleaseInput } from "@/lib/release-time";
@@ -115,16 +119,26 @@ export async function POST(request) {
       if (announce) {
         const config = await getTelegramConfig();
         if (config.isConfigured) {
+          const firstEp = seriesDoc.episodes?.[0];
+          const hasDownload =
+            (Array.isArray(firstEp?.downloadServers) && firstEp.downloadServers.length > 0) ||
+            (Array.isArray(seriesDoc.downloadServers) && seriesDoc.downloadServers.length > 0);
           telegramResult = await sendTelegramAnnouncement({
             title: seriesDoc.title,
             season: seriesDoc.totalSeasons,
-            episodeNumber: seriesDoc.episodes?.[0]?.number || 1,
+            episodeNumber: firstEp?.number || 1,
             subtitle: seriesDoc.subtitle,
             quality: seriesDoc.quality,
             posterUrl: seriesDoc.cover,
             contentType: "series",
             seriesSlug: seriesDoc.slug,
+            hasDownload,
           });
+          if (telegramResult.success && telegramResult.messageId) {
+            seriesDoc.telegramAnnounced = true;
+            seriesDoc.telegramMessageId = telegramResult.messageId;
+            await seriesDoc.save();
+          }
         }
       }
 
@@ -214,14 +228,25 @@ export async function POST(request) {
 
       let telegramResult = null;
       if (announce) {
+        const movieHasDl =
+          (Array.isArray(movieDoc.downloadServers) && movieDoc.downloadServers.length > 0) ||
+          (Array.isArray(movieDoc.episodes) &&
+            movieDoc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
         telegramResult = await sendTelegramAnnouncement({
           title: movieDoc.title,
+          totalEpisodes: movieDoc.episodes?.length > 1 ? movieDoc.episodes.length : null,
           subtitle: movieDoc.subtitle,
           quality: movieDoc.quality,
           posterUrl: movieDoc.cover,
           contentType: "movie",
           seriesSlug: movieDoc.slug,
+          hasDownload: movieHasDl,
         });
+        if (telegramResult.success && telegramResult.messageId) {
+          movieDoc.telegramAnnounced = true;
+          movieDoc.telegramMessageId = telegramResult.messageId;
+          await movieDoc.save();
+        }
       }
 
       return NextResponse.json({
@@ -300,6 +325,10 @@ export async function POST(request) {
       invalidateCatalogCache();
 
       let telegramResult = null;
+      const epHasDownload =
+        (Array.isArray(newEp.downloadServers) && newEp.downloadServers.length > 0) ||
+        (Array.isArray(seriesDoc.downloadServers) && seriesDoc.downloadServers.length > 0);
+
       if (announce) {
         telegramResult = await sendTelegramAnnouncement({
           title: seriesDoc.title,
@@ -310,6 +339,7 @@ export async function POST(request) {
           posterUrl: seriesDoc.cover,
           contentType: "series",
           seriesSlug: seriesDoc.slug,
+          hasDownload: epHasDownload,
         });
 
         if (telegramResult.success) {
@@ -320,6 +350,18 @@ export async function POST(request) {
             await seriesDoc.save();
           }
         }
+      } else if (newEp.telegramMessageId || existingIdx >= 0) {
+        telegramResult = await syncExistingTelegramAnnouncement({
+          messageId: newEp.telegramMessageId,
+          title: seriesDoc.title,
+          season: newEp.season,
+          episodeNumber: newEp.number,
+          subtitle: newEp.subtitle,
+          quality: newEp.quality,
+          contentType: "series",
+          seriesSlug: seriesDoc.slug,
+          hasDownload: epHasDownload,
+        }).catch(() => null);
       }
 
       return NextResponse.json({
@@ -373,6 +415,30 @@ export async function POST(request) {
       if (!updatedDoc) return NextResponse.json({ error: "Content not found" }, { status: 404 });
       invalidateCatalogCache();
 
+      // Auto-sync any previously sent Telegram announcement if downloads or metadata changed
+      try {
+        const isMov = updatedDoc.contentType === "movie" || updatedDoc.type === "Movie";
+        const latestEp = updatedDoc.episodes?.[updatedDoc.episodes.length - 1];
+        const hasDl =
+          (Array.isArray(updatedDoc.downloadServers) && updatedDoc.downloadServers.length > 0) ||
+          (Array.isArray(updatedDoc.episodes) &&
+            updatedDoc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+        await syncExistingTelegramAnnouncement({
+          messageId: updatedDoc.telegramMessageId,
+          title: updatedDoc.title,
+          season: latestEp?.season || updatedDoc.totalSeasons || 1,
+          episodeNumber: isMov ? null : latestEp?.number,
+          totalEpisodes: isMov && updatedDoc.episodes?.length > 1 ? updatedDoc.episodes.length : null,
+          subtitle: latestEp?.subtitle || updatedDoc.subtitle || "English",
+          quality: latestEp?.quality || updatedDoc.quality || "4K",
+          contentType: isMov ? "movie" : "series",
+          seriesSlug: updatedDoc.slug,
+          hasDownload: hasDl,
+        });
+      } catch {
+        // ignore
+      }
+
       return NextResponse.json({
         ok: true,
         message: "Content updated successfully",
@@ -416,15 +482,24 @@ export async function POST(request) {
         epObj = doc.episodes[doc.episodes.length - 1]; // latest episode
       }
 
+      const hasDl =
+        (Array.isArray(epObj?.downloadServers) && epObj.downloadServers.length > 0) ||
+        (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
+        (isMovie &&
+          Array.isArray(doc.episodes) &&
+          doc.episodes.some((e) => Array.isArray(e?.downloadServers) && e.downloadServers.length > 0));
+
       const result = await sendTelegramAnnouncement({
         title: overrideTitle || doc.title,
         season: epObj ? epObj.season : doc.totalSeasons || 1,
         episodeNumber: epObj ? epObj.number : null,
+        totalEpisodes: isMovie && doc.episodes?.length > 1 ? doc.episodes.length : null,
         subtitle: epObj?.subtitle || doc.subtitle || "English",
         quality: epObj?.quality || doc.quality || "4K",
         posterUrl: doc.cover,
         contentType: isMovie ? "movie" : "series",
         seriesSlug: doc.slug,
+        hasDownload: hasDl,
         overrideChannelId,
       });
 

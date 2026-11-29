@@ -1,6 +1,5 @@
-const CACHE_NAME = "anime-donghuo-v3";
+const CACHE_NAME = "anime-donghua-v4";
 const STATIC_ASSETS = [
-  "/manifest.json",
   "/icon.svg",
 ];
 
@@ -57,8 +56,7 @@ self.addEventListener("fetch", (event) => {
   // Cache-first for hashed Next.js static chunks & icons
   if (
     url.pathname.startsWith("/_next/static/") ||
-    url.pathname === "/icon.svg" ||
-    url.pathname === "/manifest.json"
+    url.pathname === "/icon.svg"
   ) {
     event.respondWith(
       caches.match(event.request).then((cached) => {
@@ -75,10 +73,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first with offline fallback for page navigations only
+  // Network-first with offline fallback for page navigations only (bypass browser HTTP cache so branding updates are instant!)
   if (event.request.mode === "navigate") {
     event.respondWith(
-      fetch(event.request).catch(() =>
+      fetch(event.request, { cache: "no-store" }).catch(() =>
         caches.match(event.request).then((cached) => cached || caches.match("/"))
       )
     );

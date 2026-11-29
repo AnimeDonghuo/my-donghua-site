@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { isAdmin } from "@/lib/auth";
-import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import {
+  sendTelegramAnnouncement,
+  syncExistingTelegramAnnouncement,
+  getTelegramConfig,
+} from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 
@@ -129,7 +133,11 @@ export async function POST(request) {
           const isMovie = doc.contentType === "movie";
           const firstEp = doc.episodes?.[0];
           const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
-          await sendTelegramAnnouncement({
+          const hasDownload =
+            (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
+            (Array.isArray(doc.episodes) &&
+              doc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+          const tgRes = await sendTelegramAnnouncement({
             title: doc.title,
             season: doc.totalSeasons || 1,
             episodeNumber: isMovie ? null : (firstEp?.number || 1),
@@ -139,7 +147,13 @@ export async function POST(request) {
             posterUrl: doc.cover,
             contentType: doc.contentType,
             seriesSlug: doc.slug,
+            hasDownload,
           });
+          if (tgRes.success && tgRes.messageId) {
+            doc.telegramAnnounced = true;
+            doc.telegramMessageId = tgRes.messageId;
+            await doc.save();
+          }
         }
       } catch (tgErr) {
         console.error("Auto Telegram announcement on create failed:", tgErr.message);
@@ -231,13 +245,18 @@ export async function PUT(request) {
     if (!doc) return NextResponse.json({ error: "Series or movie not found" }, { status: 404 });
     invalidateCatalogCache();
 
-    // Optional Telegram Announcement on update
+    const isMovie = doc.contentType === "movie";
+    const latestEp = doc.episodes?.[doc.episodes.length - 1];
+    const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
+    const hasDownload =
+      (Array.isArray(doc.downloadServers) && doc.downloadServers.length > 0) ||
+      (Array.isArray(doc.episodes) &&
+        doc.episodes.some((ep) => Array.isArray(ep?.downloadServers) && ep.downloadServers.length > 0));
+
+    // Optional Telegram Announcement on update (new post) OR automatic in-place post sync!
     if (body.announceTelegram) {
       try {
-        const isMovie = doc.contentType === "movie";
-        const latestEp = doc.episodes?.[doc.episodes.length - 1];
-        const moviePartsCount = isMovie ? (doc.episodes?.length || 0) : 0;
-        await sendTelegramAnnouncement({
+        const tgRes = await sendTelegramAnnouncement({
           title: doc.title,
           season: latestEp?.season || doc.totalSeasons || 1,
           episodeNumber: isMovie ? null : latestEp?.number,
@@ -247,9 +266,34 @@ export async function PUT(request) {
           posterUrl: doc.cover,
           contentType: doc.contentType,
           seriesSlug: doc.slug,
+          hasDownload,
         });
+        if (tgRes.success && tgRes.messageId) {
+          doc.telegramAnnounced = true;
+          doc.telegramMessageId = tgRes.messageId;
+          await doc.save();
+        }
       } catch (tgErr) {
         console.error("Auto Telegram announcement on update failed:", tgErr.message);
+      }
+    } else {
+      // Automatically sync any previously announced Telegram message in-place when
+      // download links, parts, subtitle, or quality are added/removed later!
+      try {
+        await syncExistingTelegramAnnouncement({
+          messageId: doc.telegramMessageId,
+          title: doc.title,
+          season: latestEp?.season || doc.totalSeasons || 1,
+          episodeNumber: isMovie ? null : latestEp?.number,
+          totalEpisodes: moviePartsCount > 1 ? moviePartsCount : null,
+          subtitle: latestEp?.subtitle || doc.subtitle || "English",
+          quality: latestEp?.quality || doc.quality || "4K",
+          contentType: doc.contentType,
+          seriesSlug: doc.slug,
+          hasDownload,
+        });
+      } catch (syncErr) {
+        console.error("Auto Telegram in-place sync on series/movie update failed:", syncErr.message);
       }
     }
 

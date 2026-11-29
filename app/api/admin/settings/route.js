@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
@@ -9,6 +10,7 @@ import {
 } from "@/lib/site-config";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   // Public safe fields can also be read by public client pages (like /download),
@@ -17,10 +19,17 @@ export async function GET(request) {
 
   try {
     const config = await getPublicSiteConfig({ fresh: true });
-    return NextResponse.json({
-      ...config,
-      ...(admin ? { hasPublishKey: Boolean(process.env.PUBLISH_API_KEY) } : {}),
-    });
+    return NextResponse.json(
+      {
+        ...config,
+        ...(admin ? { hasPublishKey: Boolean(process.env.PUBLISH_API_KEY) } : {}),
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      }
+    );
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
@@ -61,6 +70,8 @@ export async function POST(request) {
       telegramCardTitle: pickField("telegramCardTitle", true),
       telegramAnnouncementFooter: pickField("telegramAnnouncementFooter", true),
       apkDownloadUrl: pickField("apkDownloadUrl", true),
+      apkFileUrl: pickField("apkFileUrl", true),
+      apkButtonLabel: pickField("apkButtonLabel", true),
     };
 
     await Setting.findOneAndUpdate(
@@ -70,6 +81,13 @@ export async function POST(request) {
     );
 
     invalidateSiteConfigCache();
+    // Immediately revalidate root layout and every static/dynamic route across the entire site
+    // so Navbar, Footer, Metadata, /download, /series/*, /watch/*, and Legal pages update in 0ms!
+    try {
+      revalidatePath("/", "layout");
+    } catch {
+      // ignore if outside request scope
+    }
     const refreshed = await getPublicSiteConfig({ fresh: true });
 
     return NextResponse.json({

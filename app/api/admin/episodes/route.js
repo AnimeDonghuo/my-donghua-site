@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
-import { sendTelegramAnnouncement, getTelegramConfig } from "@/lib/telegram";
+import {
+  sendTelegramAnnouncement,
+  syncExistingTelegramAnnouncement,
+  getTelegramConfig,
+} from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import { parseAdminReleaseInput } from "@/lib/release-time";
@@ -130,6 +134,10 @@ export async function POST(request) {
       invalidateCatalogCache();
 
       let telegramResult = null;
+      const epHasDownload =
+        (Array.isArray(episodeData.downloadServers) && episodeData.downloadServers.length > 0) ||
+        (Array.isArray(series.downloadServers) && series.downloadServers.length > 0);
+
       if (announce) {
         try {
           const config = await getTelegramConfig();
@@ -144,21 +152,41 @@ export async function POST(request) {
               posterUrl: series.cover,
               contentType: isMovieTarget ? "movie" : "series",
               seriesSlug: series.slug,
+              hasDownload: epHasDownload,
             });
 
-          if (telegramResult.success) {
-            const ep = series.episodes.find((e) => e.number === epNum);
-            if (ep) {
-              ep.telegramAnnounced = true;
-              ep.telegramMessageId = telegramResult.messageId;
-              await series.save();
+            if (telegramResult.success) {
+              const ep = series.episodes.find((e) => e.number === epNum);
+              if (ep) {
+                ep.telegramAnnounced = true;
+                ep.telegramMessageId = telegramResult.messageId;
+                await series.save();
+              }
             }
           }
+        } catch (tgErr) {
+          console.error("Auto Telegram announcement failed:", tgErr.message);
         }
-      } catch (tgErr) {
-        console.error("Auto Telegram announcement failed:", tgErr.message);
+      } else if (episodeData.telegramMessageId || existingIndex >= 0) {
+        // Automatically edit the existing Telegram post in-place whenever the admin
+        // later adds/removes download links (or updates subtitle/quality) without reposting!
+        try {
+          telegramResult = await syncExistingTelegramAnnouncement({
+            messageId: episodeData.telegramMessageId,
+            title: series.title,
+            season: episodeData.season,
+            episodeNumber: episodeData.number,
+            totalEpisodes: isMovieTarget ? series.episodes.length : null,
+            subtitle: episodeData.subtitle,
+            quality: episodeData.quality,
+            contentType: isMovieTarget ? "movie" : "series",
+            seriesSlug: series.slug,
+            hasDownload: epHasDownload,
+          });
+        } catch (syncErr) {
+          console.error("Auto Telegram in-place sync failed:", syncErr.message);
+        }
       }
-    }
 
     return NextResponse.json({
       ok: true,

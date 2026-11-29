@@ -932,7 +932,7 @@ export default function VideoPlayer({
               ref={nativeVideoRef}
               key={`${currentSrc}-${reloadNonce}`}
               src={currentSrc}
-              title={currentServer.name || "Anime Donghuo Video Player"}
+              title={currentServer.name || `${siteName} Video Player`}
               controls
               playsInline
               onEnded={() => {
@@ -959,7 +959,7 @@ export default function VideoPlayer({
                 ref={iframeRef}
                 key={`okru-embed-${embedSrc}-${reloadNonce}`}
                 src={embedSrc}
-                title={currentServer.name || "Anime Donghuo Video Player"}
+                title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 referrerPolicy="origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
@@ -984,7 +984,7 @@ export default function VideoPlayer({
                 ref={iframeRef}
                 key={`okru-fallback-${embedSrc}-${reloadNonce}`}
                 src={embedSrc}
-                title={currentServer.name || "Anime Donghuo Video Player"}
+                title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 referrerPolicy="origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
@@ -1022,7 +1022,7 @@ export default function VideoPlayer({
                 ref={iframeRef}
                 key={`rumble-embed-${embedSrc}-${reloadNonce}`}
                 src={embedSrc}
-                title={currentServer.name || "Anime Donghuo Video Player"}
+                title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
@@ -1037,7 +1037,7 @@ export default function VideoPlayer({
                 ref={iframeRef}
                 key={`rumble-fallback-${embedSrc}-${reloadNonce}`}
                 src={embedSrc}
-                title={currentServer.name || "Anime Donghuo Video Player"}
+                title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
@@ -1091,7 +1091,7 @@ export default function VideoPlayer({
               ref={iframeRef}
               key={`${embedSrc}-${reloadNonce}`}
               src={embedSrc}
-              title={currentServer.name || "Anime Donghuo Video Player"}
+              title={currentServer.name || `${siteName} Video Player`}
               className="h-full w-full border-0"
               referrerPolicy="origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"

@@ -8,9 +8,10 @@ export const runtime = "nodejs";
  * POST /api/admin/scrape-animexin
  * Body: { url: "https://animexin.dev/.../", html?: "..." }
  * Admin-only endpoint that scrapes an AnimeXin episode/movie URL and extracts:
- *   1. Hardsub English Dailymotion AX
- *   2. Hardsub English Odysee AX
- *   3. Hardsub English Rumble AX
+ *   1. Hardsub English Dailymotion AX -> Dailymotion (Fast HD)
+ *   2. Hardsub English Odysee AX      -> ODYSEE
+ *   3. Hardsub English Rumble AX      -> Rumble
+ *   4. Hardsub English Ok.ru          -> Hardsub English Ok.ru
  * (plus `allMirrors` so the admin can also see/toggle any other mirror from
  * "Select Video Server" if desired).
  */
