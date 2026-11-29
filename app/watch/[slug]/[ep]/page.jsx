@@ -190,7 +190,7 @@ export default async function WatchPage({ params }) {
         contentType={isMovie ? "movie" : "series"}
       />
 
-      {/* 4. EPISODE SELECTOR GRID (For fast jumping) */}
+      {/* 4. EPISODE SELECTOR GRID (Newest -> Oldest for fast jumping to latest) */}
       {!isMovie && sortedEpisodes.length > 0 && (
         <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-xl space-y-4">
           <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
@@ -201,7 +201,7 @@ export default async function WatchPage({ params }) {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {sortedEpisodes.map((item) => {
+            {[...sortedEpisodes].reverse().map((item) => {
               const isCurrent = item.number === epNumber;
               return (
                 <Link

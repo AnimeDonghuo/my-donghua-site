@@ -67,6 +67,20 @@ export async function POST(request) {
     });
 
     const existingEp = existingIndex >= 0 ? series.episodes[existingIndex] : null;
+    // Detect if existing episodes were previously stamped with identical timestamps
+    // (within 2s, e.g. from an earlier bulk edit) and untangle them by episode order!
+    const existingTimes = series.episodes
+      .map((ep) => (ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN))
+      .filter((t) => Number.isFinite(t));
+    const minExisting = existingTimes.length ? Math.min(...existingTimes) : priorSeriesTime;
+    const maxExisting = existingTimes.length ? Math.max(...existingTimes) : priorSeriesTime;
+    if (series.episodes.length > 1 && maxExisting - minExisting <= 2000) {
+      series.episodes.forEach((ep) => {
+        const offset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
+        ep.addedAt = new Date(minExisting + offset);
+      });
+    }
+
     const episodeData = {
       number: epNum,
       season: Number(episode.season) || 1,
@@ -79,7 +93,14 @@ export async function POST(request) {
       downloadServers: cleanDownloads(episode.downloadServers),
       telegramAnnounced: existingEp?.telegramAnnounced || false,
       telegramMessageId: existingEp?.telegramMessageId || "",
-      addedAt: existingEp?.addedAt || new Date(),
+      // If saving a NEW episode OR explicitly marking releasedAt="Today" / updating servers,
+      // bump `addedAt` to `new Date()` when it's a brand-new episode or bumpLatest is not false
+      addedAt:
+        existingEp && episode.keepOriginalDate
+          ? existingEp.addedAt
+          : existingEp?.addedAt && existingIndex >= 0 && episode.bumpToTop !== true
+          ? existingEp.addedAt
+          : new Date(),
     };
 
     if (existingIndex >= 0) {

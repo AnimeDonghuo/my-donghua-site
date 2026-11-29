@@ -90,13 +90,19 @@ export async function POST(request) {
     body.streamingServers = await cleanServers(body.streamingServers);
     body.downloadServers = cleanDownloads(body.downloadServers);
     if (Array.isArray(body.episodes)) {
+      const baseTime = Date.now();
       body.episodes = await Promise.all(
-        body.episodes.map(async (ep) => ({
-          ...ep,
-          servers: await cleanServers(ep?.servers),
-          downloadServers: cleanDownloads(ep?.downloadServers),
-        }))
+        body.episodes.map(async (ep) => {
+          const offset = Number(ep?.season || 1) * 100000 + Number(ep?.number || 0);
+          return {
+            ...ep,
+            addedAt: ep?.addedAt ? new Date(ep.addedAt) : new Date(baseTime + offset),
+            servers: await cleanServers(ep?.servers),
+            downloadServers: cleanDownloads(ep?.downloadServers),
+          };
+        })
       );
+      body.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
     }
 
     const doc = await Series.create(body);
@@ -162,13 +168,33 @@ export async function PUT(request) {
     updates.streamingServers = await cleanServers(updates.streamingServers);
     updates.downloadServers = cleanDownloads(updates.downloadServers);
     if (Array.isArray(updates.episodes)) {
-      updates.episodes = await Promise.all(
-        updates.episodes.map(async (ep) => ({
-          ...ep,
-          servers: await cleanServers(ep?.servers),
-          downloadServers: cleanDownloads(ep?.downloadServers),
-        }))
+      const existingDoc = await Series.findOne({ slug: lookupSlug }).lean();
+      const priorTime = new Date(
+        existingDoc?.updatedAt || existingDoc?.createdAt || Date.now()
+      ).getTime();
+      const existingEpMap = new Map(
+        (existingDoc?.episodes || []).map((e) => [Number(e.number), e])
       );
+
+      updates.episodes = await Promise.all(
+        updates.episodes.map(async (ep) => {
+          const prev = existingEpMap.get(Number(ep?.number));
+          const offset = Number(ep?.season || 1) * 100000 + Number(ep?.number || 0);
+          return {
+            ...ep,
+            addedAt: ep?.addedAt
+              ? new Date(ep.addedAt)
+              : prev?.addedAt
+              ? new Date(prev.addedAt)
+              : new Date(priorTime + offset),
+            servers: await cleanServers(ep?.servers),
+            downloadServers: cleanDownloads(ep?.downloadServers),
+          };
+        })
+      );
+      updates.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
+    } else {
+      delete updates.episodes;
     }
 
     const doc = await Series.findOneAndUpdate({ slug: lookupSlug }, updates, {

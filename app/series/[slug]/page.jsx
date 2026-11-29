@@ -27,18 +27,26 @@ export default async function SeriesDetailsPage({ params }) {
     .slice(0, 6);
 
   // Group episodes by season if multiple seasons
-  const episodes = series.episodes || [];
+  const rawEpisodes = Array.isArray(series.episodes) ? series.episodes : [];
+  // Sort ascending (`1 -> N`) for first/latest lookup, and descending (`N -> 1`, Newest to Oldest)
+  // for the Episode Cards Grid so visitors immediately see the latest release at the top!
+  const episodesAsc = [...rawEpisodes].sort((a, b) => {
+    const sDiff = Number(a.season || 1) - Number(b.season || 1);
+    if (sDiff !== 0) return sDiff;
+    return Number(a.number || 0) - Number(b.number || 0);
+  });
+  const episodesDesc = [...episodesAsc].reverse();
+
   const seasonsMap = {};
-  episodes.forEach((ep) => {
+  episodesDesc.forEach((ep) => {
     const s = ep.season || 1;
     if (!seasonsMap[s]) seasonsMap[s] = [];
     seasonsMap[s].push(ep);
   });
-  const seasons = Object.keys(seasonsMap).map(Number).sort((a, b) => a - b);
-  const activeSeason = seasons.length > 0 ? seasons[0] : 1;
+  const seasons = Object.keys(seasonsMap).map(Number).sort((a, b) => b - a);
 
-  const firstEp = episodes[0];
-  const latestEp = episodes[episodes.length - 1];
+  const firstEp = episodesAsc[0];
+  const latestEp = episodesAsc[episodesAsc.length - 1];
 
   return (
     <div className="space-y-10">
@@ -177,7 +185,7 @@ export default async function SeriesDetailsPage({ params }) {
               <div>
                 <span className="text-zinc-500 block">Episodes:</span>
                 <span className="font-bold text-zinc-200">
-                  {isMovie ? "Feature Film" : `${episodes.length} Episodes`}
+                  {isMovie ? "Feature Film" : `${episodesDesc.length} Episodes`}
                 </span>
               </div>
               <div>
@@ -207,10 +215,10 @@ export default async function SeriesDetailsPage({ params }) {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800 pb-4">
             <div>
               <h2 className="text-lg font-black uppercase tracking-tight text-white">
-                Episodes ({episodes.length})
+                Episodes ({episodesDesc.length})
               </h2>
               <p className="text-xs text-zinc-400">
-                Choose an episode to stream or download in high quality.
+                Sorted newest to oldest — choose an episode to stream or download in high quality.
               </p>
             </div>
 
@@ -231,11 +239,11 @@ export default async function SeriesDetailsPage({ params }) {
             )}
           </div>
 
-          {/* Episode Cards Grid */}
+          {/* Episode Cards Grid (Newest -> Oldest) */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {episodes.map((ep) => (
+            {episodesDesc.map((ep, idx) => (
               <Link
-                key={ep.number}
+                key={`${ep.season || 1}-${ep.number}`}
                 href={`/watch/${series.slug}/${ep.number}`}
                 className="group flex flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/90 p-3.5 transition hover:border-orange-500 hover:bg-zinc-800/80 shadow-md"
               >
@@ -244,9 +252,15 @@ export default async function SeriesDetailsPage({ params }) {
                     <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400 group-hover:bg-orange-600 group-hover:text-white transition">
                       EP {ep.number}
                     </span>
-                    <span className="text-[10px] text-zinc-500 font-bold">
-                      {ep.quality || "4K"}
-                    </span>
+                    {idx === 0 ? (
+                      <span className="rounded bg-emerald-600/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-400">
+                        NEW
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-zinc-500 font-bold">
+                        {ep.quality || "4K"}
+                      </span>
+                    )}
                   </div>
                   <h3 className="mt-2 line-clamp-1 text-xs font-bold text-white group-hover:text-orange-400 transition" title={ep.title}>
                     {ep.title || `Episode ${ep.number}`}
@@ -261,7 +275,7 @@ export default async function SeriesDetailsPage({ params }) {
             ))}
           </div>
 
-          {episodes.length === 0 && (
+          {episodesDesc.length === 0 && (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-xs text-zinc-400">
               No episodes have been uploaded for this series yet. Check back soon or join our Telegram channel.
             </div>

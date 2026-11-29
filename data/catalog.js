@@ -238,9 +238,17 @@ async function fetchCatalogFromDB(filter = {}) {
   if (!conn) return null;
   const query = { published: { $ne: false }, ...filter };
   const docs = await Series.find(query, BROWSE_PROJECTION)
-    .sort({ updatedAt: -1 })
+    .sort({ updatedAt: -1, createdAt: -1, _id: -1 })
     .lean();
-  return (docs || []).map(({ _id, __v, ...x }) => x);
+  const cleaned = (docs || []).map(({ _id, __v, ...x }) => x);
+  // Ensure strict Newest -> Oldest ordering across series & movies even when
+  // an episode was added directly or `updatedAt` ties
+  cleaned.sort((a, b) => {
+    const tDiff = getSeriesLatestTime(b) - getSeriesLatestTime(a);
+    if (tDiff !== 0) return tDiff;
+    return Number(b.releaseYear || 0) - Number(a.releaseYear || 0);
+  });
+  return cleaned;
 }
 
 export async function getSeriesCatalog(filter = {}) {
@@ -346,21 +354,112 @@ export async function getSeriesBySlug(slug) {
   return SERIES_CATALOG.find((s) => s.slug === slug) || null;
 }
 
+/**
+ * Returns the numeric timestamp (ms) when a series got its most recent release:
+ * - Max episode `addedAt` (if any episodes have timestamps)
+ * - Otherwise `updatedAt` or `createdAt` on the series document
+ */
+export function getSeriesLatestTime(series, fallbackRankMs = 0) {
+  let maxEpTime = 0;
+  for (const ep of series?.episodes || []) {
+    if (ep?.addedAt) {
+      const t = new Date(ep.addedAt).getTime();
+      if (Number.isFinite(t) && t > maxEpTime) maxEpTime = t;
+    }
+  }
+  const docTime =
+    series?.updatedAt || series?.createdAt
+      ? new Date(series.updatedAt || series.createdAt).getTime()
+      : 0;
+  return Math.max(maxEpTime, Number.isFinite(docTime) ? docTime : 0, fallbackRankMs);
+}
+
+/**
+ * Returns the highest/newest episode of a series regardless of how `series.episodes`
+ * was stored in MongoDB (ascending `[1, 2, 3]` or descending `[105, 104]`).
+ */
+export function getNewestEpisodeOfSeries(series) {
+  const eps = Array.isArray(series?.episodes) ? series.episodes : [];
+  if (eps.length === 0) return null;
+  return eps.reduce((best, cur) => {
+    if (!best) return cur;
+    const sDiff = Number(cur?.season || 1) - Number(best?.season || 1);
+    if (sDiff !== 0) return sDiff > 0 ? cur : best;
+    const nDiff = Number(cur?.number || 0) - Number(best?.number || 0);
+    if (nDiff !== 0) return nDiff > 0 ? cur : best;
+    const tCur = cur?.addedAt ? new Date(cur.addedAt).getTime() : 0;
+    const tBest = best?.addedAt ? new Date(best.addedAt).getTime() : 0;
+    return tCur >= tBest ? cur : best;
+  }, null);
+}
+
+/**
+ * Parses human-readable `releasedAt` hints when two episodes share a batch timestamp
+ * (e.g. "Just now" / "Today" > "1 day ago" > "1 week ago"). Smaller = newer.
+ */
+function parseReleasedAtAgeRank(releasedAt) {
+  const s = String(releasedAt || "").trim().toLowerCase();
+  if (!s) return 999999;
+  if (s === "just now" || s === "now" || s === "today" || s === "new") return 0;
+  if (s === "yesterday") return 1440;
+  const m = s.match(/(\d+)\s*(min|minute|hour|hr|day|week|month|year)/i);
+  if (m) {
+    const n = Number(m[1]) || 1;
+    const unit = m[2].toLowerCase();
+    if (unit.startsWith("min")) return n;
+    if (unit.startsWith("h")) return n * 60;
+    if (unit.startsWith("d")) return n * 1440;
+    if (unit.startsWith("w")) return n * 10080;
+    if (unit.startsWith("mo")) return n * 43200;
+    if (unit.startsWith("y")) return n * 525600;
+  }
+  const parsedDate = Date.parse(releasedAt);
+  if (Number.isFinite(parsedDate)) {
+    return Math.max(0, Math.round((Date.now() - parsedDate) / 60000));
+  }
+  return 999999;
+}
+
 export async function getLatestEpisodes(providedCatalog = null) {
   const all = providedCatalog || (await getSeriesCatalog());
   const list = [];
+
   all.forEach((series, seriesIdx) => {
     if (series.contentType === "movie" || series.type === "Movie") return;
-    const seriesTime =
+    const eps = Array.isArray(series.episodes) ? series.episodes : [];
+    if (eps.length === 0) return;
+
+    const fallbackSeriesTime = (all.length - seriesIdx) * 1_000_000_000;
+    const seriesBaseTime =
       series.updatedAt || series.createdAt
         ? new Date(series.updatedAt || series.createdAt).getTime()
-        : (all.length - seriesIdx) * 1_000_000_000;
+        : fallbackSeriesTime;
 
-    (series.episodes || []).forEach((ep) => {
+    // Detect if all episodes in this series accidentally got stamped with the exact
+    // same `addedAt` (within 2 seconds of each other, e.g. from a bulk save/edit).
+    // When that happens, higher episode numbers are always newer than lower ones.
+    const rawTimes = eps
+      .map((ep) => (ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN))
+      .filter((t) => Number.isFinite(t));
+    const minT = rawTimes.length ? Math.min(...rawTimes) : 0;
+    const maxT = rawTimes.length ? Math.max(...rawTimes) : 0;
+    const allStampedTogether = eps.length > 1 && rawTimes.length === eps.length && maxT - minT <= 2000;
+
+    eps.forEach((ep) => {
       const epOrderOffset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
-      const sortTime = ep.addedAt
-        ? new Date(ep.addedAt).getTime()
-        : seriesTime + epOrderOffset;
+      const explicitTime = ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN;
+
+      let sortTime;
+      if (Number.isFinite(explicitTime) && !allStampedTogether) {
+        // Real per-episode timestamp; add tiny sub-millisecond tie-breaker by ep number
+        sortTime = explicitTime;
+      } else if (Number.isFinite(explicitTime) && allStampedTogether) {
+        // Bulk-saved together: keep the batch's base timestamp vs other series,
+        // and order episodes inside the series strictly newest-number-first!
+        sortTime = minT + epOrderOffset;
+      } else {
+        sortTime = seriesBaseTime + epOrderOffset;
+      }
 
       list.push({
         seriesSlug: series.slug,
@@ -370,19 +469,38 @@ export async function getLatestEpisodes(providedCatalog = null) {
         status: series.status,
         ...ep,
         _sortTime: sortTime,
+        _ageRank: parseReleasedAtAgeRank(ep.releasedAt),
       });
     });
   });
 
-  // Sort strictly NEWEST to OLDEST
+  // Sort strictly NEWEST to OLDEST (New -> Old):
+  // 1. Most recently added timestamp (`_sortTime` descending; bulk-saved episodes
+  //    within ~2s of each other fall through to episode number / releasedAt!)
+  // 2. Same series & close timestamp -> higher season & higher episode number first
+  // 3. Explicit `releasedAt` freshness ("Today" before "1 week ago")
   list.sort((a, b) => {
-    if (b._sortTime !== a._sortTime) return b._sortTime - a._sortTime;
+    const timeDiff = b._sortTime - a._sortTime;
+    // If timestamps differ by more than 2 seconds, trust the real upload timestamp
+    if (Math.abs(timeDiff) > 2000) return timeDiff;
+
+    // Within the same 2-second batch (e.g. series imported/saved at once):
+    if (a.seriesSlug === b.seriesSlug) {
+      const seasonDiff = Number(b.season || 1) - Number(a.season || 1);
+      if (seasonDiff !== 0) return seasonDiff;
+      const numDiff = Number(b.number || 0) - Number(a.number || 0);
+      if (numDiff !== 0) return numDiff;
+    }
+
+    if (a._ageRank !== b._ageRank) return a._ageRank - b._ageRank;
+    if (timeDiff !== 0) return timeDiff;
+
     const seasonDiff = Number(b.season || 1) - Number(a.season || 1);
     if (seasonDiff !== 0) return seasonDiff;
     return Number(b.number || 0) - Number(a.number || 0);
   });
 
-  return list.map(({ _sortTime, ...rest }) => rest);
+  return list.map(({ _sortTime, _ageRank, ...rest }) => rest);
 }
 
 export async function getAllMovies(providedCatalog = null) {

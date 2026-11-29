@@ -245,14 +245,20 @@ export default function AdminPage() {
       .map((s) => ({ ...s }))
       .filter((s) => String(s.name || "").trim() && String(s.url || "").trim());
 
+  // Strip `episodes` on series metadata edits unless explicitly requested,
+  // because `PUT /api/admin/series` should update series metadata without
+  // re-instantiating Mongoose subdocuments and resetting `addedAt: Date.now()`
+  // on every older episode (which turned Ep 1..N into identical timestamps!).
   async function handleSaveContent(e) {
     e.preventDefault();
     setBusy(true);
     try {
       const genres = genreInput.split(",").map((g) => g.trim()).filter(Boolean);
       const isMovieForm = form.contentType === "movie" || form.type === "Movie";
+      const { episodes: _omitEpisodesOnEdit, ...formWithoutEpisodes } = form;
+      const baseForm = isEditing ? formWithoutEpisodes : form;
       const payload = {
-        ...form,
+        ...baseForm,
         contentType: isMovieForm ? "movie" : "series",
         type: isMovieForm ? "Movie" : (form.type && form.type !== "Movie" ? form.type : "3D Donghua"),
         genres,
@@ -448,7 +454,11 @@ export default function AdminPage() {
 
   function startAddEpisode() {
     setEditingEpIndex(-1);
-    const nextEpNum = (selectedSeries?.episodes?.length || 0) + 1;
+    const maxExistingEpNum = (selectedSeries?.episodes || []).reduce(
+      (max, e) => Math.max(max, Number(e?.number || 0)),
+      0
+    );
+    const nextEpNum = maxExistingEpNum + 1;
     setCurrentEpisodeForm({
       ...BLANK_EPISODE,
       number: nextEpNum,
@@ -1735,14 +1745,20 @@ export default function AdminPage() {
           </div>
 
           <div className="grid gap-6 lg:grid-cols-12">
-            {/* Existing Episodes List */}
+          {/* Existing Episodes List (Newest -> Oldest so latest episodes appear at the top) */}
             <div className="lg:col-span-5 space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
-                Episode List ({selectedSeries?.episodes?.length || 0})
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                  Episode List ({selectedSeries?.episodes?.length || 0})
+                </h3>
+                <span className="text-[10px] text-zinc-500">Newest first</span>
+              </div>
 
               <div className="max-h-[600px] overflow-y-auto space-y-2 pr-1">
-                {(selectedSeries?.episodes || []).map((ep, idx) => (
+                {(selectedSeries?.episodes || [])
+                  .map((ep, idx) => ({ ep, idx }))
+                  .sort((a, b) => Number(b.ep.number || 0) - Number(a.ep.number || 0))
+                  .map(({ ep, idx }) => (
                   <div
                     key={ep.number}
                     className={`flex items-center justify-between gap-2 rounded-xl border p-3 transition ${

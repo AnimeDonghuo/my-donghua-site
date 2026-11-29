@@ -72,14 +72,20 @@ export async function POST(request) {
       if (!title) return NextResponse.json({ error: "Title is required" }, { status: 400 });
       const finalSlug = slug ? slugify(slug) : slugify(title);
 
+      const baseTime = Date.now();
       const resolvedEpisodes = Array.isArray(episodes)
         ? await Promise.all(
-            episodes.map(async (ep) => ({
-              ...ep,
-              servers: await resolveServerList(ep?.servers),
-            }))
+            episodes.map(async (ep) => {
+              const offset = Number(ep?.season || 1) * 100000 + Number(ep?.number || 0);
+              return {
+                ...ep,
+                addedAt: ep?.addedAt ? new Date(ep.addedAt) : new Date(baseTime + offset),
+                servers: await resolveServerList(ep?.servers),
+              };
+            })
           )
         : [];
+      resolvedEpisodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
 
       const seriesDoc = await Series.create({
         title,
@@ -301,12 +307,29 @@ export async function POST(request) {
         updates.streamingServers = await resolveServerList(updates.streamingServers);
       }
       if (Array.isArray(updates.episodes)) {
-        updates.episodes = await Promise.all(
-          updates.episodes.map(async (ep) => ({
-            ...ep,
-            servers: await resolveServerList(ep?.servers),
-          }))
+        const existingDoc = await Series.findOne({ slug }).lean();
+        const priorTime = new Date(
+          existingDoc?.updatedAt || existingDoc?.createdAt || Date.now()
+        ).getTime();
+        const existingEpMap = new Map(
+          (existingDoc?.episodes || []).map((e) => [Number(e.number), e])
         );
+        updates.episodes = await Promise.all(
+          updates.episodes.map(async (ep) => {
+            const prev = existingEpMap.get(Number(ep?.number));
+            const offset = Number(ep?.season || 1) * 100000 + Number(ep?.number || 0);
+            return {
+              ...ep,
+              addedAt: ep?.addedAt
+                ? new Date(ep.addedAt)
+                : prev?.addedAt
+                ? new Date(prev.addedAt)
+                : new Date(priorTime + offset),
+              servers: await resolveServerList(ep?.servers),
+            };
+          })
+        );
+        updates.episodes.sort((a, b) => Number(a.number || 0) - Number(b.number || 0));
       }
 
       const updatedDoc = await Series.findOneAndUpdate({ slug }, updates, { new: true });

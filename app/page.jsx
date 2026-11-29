@@ -1,5 +1,10 @@
 import Link from "next/link";
-import { getSeriesCatalog, getLatestEpisodes, getAllMovies } from "@/data/catalog";
+import {
+  getSeriesCatalog,
+  getLatestEpisodes,
+  getAllMovies,
+  getNewestEpisodeOfSeries,
+} from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
 import FeaturedCarousel from "@/components/FeaturedCarousel";
 
@@ -52,8 +57,7 @@ export default async function HomePage({ searchParams }) {
   }
   const featuredItems = rawFeatured.map((s) => {
     const isMov = s.contentType === "movie" || s.type === "Movie";
-    const eps = Array.isArray(s.episodes) ? s.episodes : [];
-    const latestEp = !isMov && eps.length > 0 ? eps[eps.length - 1] : null;
+    const latestEp = !isMov ? getNewestEpisodeOfSeries(s) : null;
     return {
       slug: s.slug,
       title: s.title,
