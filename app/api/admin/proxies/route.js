@@ -4,6 +4,7 @@ import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
 import { getTelegramConfig, getSiteUrl } from "@/lib/telegram";
+import { WEBHOOK_BUILD_ID } from "@/lib/telegram-webhook-handler";
 import {
   loadDmPool,
   addAndCheckProxy,
@@ -47,6 +48,7 @@ export async function GET(request) {
       loginCode: String(tg.loginCode || "").trim(),
       claimedChatId: tg.proxyAdminChatId || "",
       siteUrl: await getSiteUrl(),
+      buildId: WEBHOOK_BUILD_ID,
     });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
@@ -169,7 +171,7 @@ export async function POST(request) {
       let secret = String(tg.webhookSecret || "").trim();
       if (!secret) secret = crypto.randomBytes(18).toString("hex");
       const siteUrl = await getSiteUrl();
-      const webhookUrl = `${siteUrl}/api/telegram/webhook`;
+      const webhookUrl = `${siteUrl}/api/telegram/webhook/t/${secret}`;
       const setRes = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -224,7 +226,7 @@ export async function POST(request) {
       const secret = crypto.randomBytes(18).toString("hex");
       await writeTgSettings({ ...tg, webhookSecret: secret });
       const siteUrl = await getSiteUrl();
-      const webhookUrl = `${siteUrl}/api/telegram/webhook`;
+      const webhookUrl = `${siteUrl}/api/telegram/webhook/t/${secret}`;
       const res = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

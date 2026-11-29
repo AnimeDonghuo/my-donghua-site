@@ -2338,6 +2338,11 @@ export default function AdminPage() {
                         <span className="text-zinc-600">— make sure you chat exactly this bot</span>
                       </p>
                     )}
+                    {dmStatus?.buildId && (
+                      <p className="text-zinc-600">
+                        Server build: <span className="text-zinc-400 font-mono">{dmStatus.buildId}</span>
+                      </p>
+                    )}
                     <p className="text-zinc-400">
                       Owner:{" "}
                       {dmStatus?.ownerChatId ? (
