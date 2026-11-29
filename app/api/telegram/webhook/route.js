@@ -309,7 +309,7 @@ export async function POST(request) {
         [
           "📡 Dailymotion proxy manager",
           "",
-          "/admin — claim this bot (once)",
+          "/login <code> — log in as the owner (the code is set in Admin → Telegram, default AYU)",
           "/proxychk http://host:port — quick check (saved ONLY if it reaches Dailymotion)",
           "• Or send a text file (one proxy per line) — I check them all and auto-save the working ones",
           "/proxy add http://host:port — check & save one",
@@ -320,6 +320,26 @@ export async function POST(request) {
           "/status — direct + proxy status bar",
         ].join("\n")
       );
+    }
+
+    // --- /login <code> : become the owner with the shared login code ---
+    // (open command — must be reachable before the owner gate)
+    if (command === "/login") {
+      const codeIn = String(arg).trim();
+      const loginCode = String(tg.loginCode || process.env.TELEGRAM_LOGIN_CODE || "").trim() || "AYU";
+      if (!codeIn) {
+        return reply("Usage: /login <code>\nThe login code is set in Admin → Telegram (default: AYU).");
+      }
+      if (codeIn.toUpperCase() === loginCode.toUpperCase()) {
+        const replaced = Boolean(tg.ownerChatId) && String(tg.ownerChatId) !== String(fromId);
+        await writeTgSettings({ ...tg, ownerChatId: String(fromId) });
+        recordWebhookHit({ fromId, command: "/login", decision: "logged in → owner" });
+        return reply(
+          `✅ Logged in — chat #${fromId} is now the bot owner${replaced ? " (previous owner replaced)" : ""}.\n\nUse /proxychk http://host:port, send a proxy file, or /status.`
+        );
+      }
+      recordWebhookHit({ fromId, command: "/login", decision: "rejected: wrong code" });
+      return reply("❌ Wrong login code.");
     }
 
     // Everything below requires the owner

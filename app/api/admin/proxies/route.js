@@ -44,6 +44,7 @@ export async function GET(request) {
       ownerEnvSet: Boolean(process.env.TELEGRAM_OWNER_ID),
       envOwnerId: String(process.env.TELEGRAM_OWNER_ID || "").trim(),
       ownerChatId: String(tg.ownerChatId || "").trim(),
+      loginCode: String(tg.loginCode || "").trim(),
       claimedChatId: tg.proxyAdminChatId || "",
       siteUrl: await getSiteUrl(),
     });
@@ -127,6 +128,20 @@ export async function POST(request) {
         ok: true,
         ownerChatId: raw,
         message: raw ? `Owner set to chat #${raw} — only that chat can use the bot.` : "Owner cleared.",
+      });
+    }
+
+    // Set / clear the shared bot login code (used by /login <code>)
+    if (action === "set_login_code") {
+      const raw = String(body.loginCode || "").trim();
+      if (raw && raw.length < 3) {
+        return NextResponse.json({ ok: false, error: "Login code must be at least 3 characters." }, { status: 400 });
+      }
+      const tg = await readTgSettings();
+      await writeTgSettings({ ...tg, loginCode: raw });
+      return NextResponse.json({
+        ok: true,
+        message: raw ? `Login code set — send /login ${raw} to the bot to become the owner.` : "Login code cleared (default 'AYU' applies).",
       });
     }
 

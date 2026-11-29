@@ -92,6 +92,7 @@ export default function AdminPage() {
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
   const [ownerInput, setOwnerInput] = useState("");
+  const [loginCodeInput, setLoginCodeInput] = useState("");
 
   // Site settings states
   const [siteSettings, setSiteSettings] = useState({
@@ -519,6 +520,7 @@ export default function AdminPage() {
         const data = await res.json();
         setDmStatus(data);
         setOwnerInput(data.ownerChatId || "");
+        setLoginCodeInput(data.loginCode || "");
       }
       if (wh.ok) setWhInfo(await wh.json());
     } catch (e) {
@@ -2340,29 +2342,52 @@ export default function AdminPage() {
                     </p>
                   </div>
 
-                  {/* Owner — settable directly from the panel (no redeploy) */}
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="Owner Telegram chat id (e.g. 123456789 — find yours via @userinfobot)"
-                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
-                      value={ownerInput}
-                      onChange={(e) => setOwnerInput(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      disabled={dmBusy}
-                      onClick={() => handleDmAction("set_owner", { ownerChatId: ownerInput.trim() })}
-                      className="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
-                    >
-                      {dmStatus?.ownerChatId ? "Update Owner" : "Set Owner"}
-                    </button>
+                  {/* Owner + login code — settable directly from the panel (no redeploy) */}
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Owner Telegram chat id (e.g. 123456789 — find yours via @userinfobot)"
+                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                        value={ownerInput}
+                        onChange={(e) => setOwnerInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={dmBusy}
+                        onClick={() => handleDmAction("set_owner", { ownerChatId: ownerInput.trim() })}
+                        className="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                      >
+                        {dmStatus?.ownerChatId ? "Update Owner" : "Set Owner"}
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Bot login code (default AYU)"
+                        className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white focus:outline-none focus:border-orange-500"
+                        value={loginCodeInput}
+                        onChange={(e) => setLoginCodeInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        disabled={dmBusy}
+                        onClick={() => handleDmAction("set_login_code", { loginCode: loginCodeInput.trim() })}
+                        className="rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                      >
+                        Save Code
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Easiest: send <code className="text-orange-400">/login AYU</code> to the bot — that chat instantly
+                      becomes the owner (no /admin, no env vars, no redeploy).
+                    </p>
                   </div>
 
                   <p className="text-[11px] text-zinc-500 leading-relaxed">
-                    In your Telegram app, open a chat with the bot and send{" "}
-                    <code className="text-orange-400">/proxychk http://host:port</code> or{" "}
+                    In your Telegram app, open a chat with the bot: <code className="text-orange-400">/login AYU</code>{" "}
+                    (once), then <code className="text-orange-400">/proxychk http://host:port</code> or{" "}
                     <strong>send a text file</strong> (one proxy per line — all are checked, only the ones that
                     reach Dailymotion are saved). Also: <code className="text-orange-400">/proxy list</code>,{" "}
                     <code className="text-orange-400">/proxy check</code>, <code className="text-orange-400">/proxy remove 1</code>,{" "}
