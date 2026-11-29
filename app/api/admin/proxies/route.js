@@ -145,48 +145,50 @@ export async function POST(request) {
       });
     }
 
-    // Ask Telegram what webhook is actually registered (diagnostics) —
-    // and SELF-HEAL: if nothing is registered, register it right now, so
-    // merely opening the admin panel re-connects a dropped bot.
+    // Ask Telegram what webhook is registered — and make sure it ALWAYS
+    // matches this server:
+    //  • nothing registered (new bot token, dropped registration) →
+    //    register fresh, dropping the stale backlog
+    //  • a foreign/stale registration (e.g. set via BotFather without a
+    //    secret token, or pointing at an old URL) → replace it with this
+    //    server's own registration (fresh secret), keeping pending updates
+    // So merely opening the admin panel (re)connects the bot, no matter
+    // what state Telegram is in.
     if (action === "webhook_info") {
       const config = await getTelegramConfig();
       if (!config.token) {
         return NextResponse.json({ ok: false, error: "No bot token saved yet." });
       }
-      const res = await fetch(`https://api.telegram.org/bot${config.token}/getWebhookInfo`);
-      const data = await res.json();
-      if (!data.ok) {
-        return NextResponse.json({ ok: false, error: data.description || "getWebhookInfo failed" });
+      const infoRes = await fetch(`https://api.telegram.org/bot${config.token}/getWebhookInfo`);
+      const infoData = await infoRes.json();
+      if (!infoData.ok) {
+        return NextResponse.json({ ok: false, error: infoData.description || "getWebhookInfo failed" });
       }
-      let url = data.result?.url || "";
-      let autoConnected = false;
-      if (!url) {
-        const tg = await readTgSettings();
-        const secret = crypto.randomBytes(18).toString("hex");
-        await writeTgSettings({ ...tg, webhookSecret: secret });
-        const siteUrl = await getSiteUrl();
-        const webhookUrl = `${siteUrl}/api/telegram/webhook`;
-        const setRes = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            url: webhookUrl,
-            secret_token: secret,
-            allowed_updates: ["message"],
-            drop_pending_updates: true,
-          }),
+      const registeredUrl = String(infoData.result?.url || "");
+      const tg = await readTgSettings();
+      let secret = String(tg.webhookSecret || "").trim();
+      if (!secret) secret = crypto.randomBytes(18).toString("hex");
+      const siteUrl = await getSiteUrl();
+      const webhookUrl = `${siteUrl}/api/telegram/webhook`;
+      const setRes = await fetch(`https://api.telegram.org/bot${config.token}/setWebhook`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          secret_token: secret,
+          allowed_updates: ["message"],
+          drop_pending_updates: !registeredUrl,
+        }),
+      });
+      const setData = await setRes.json();
+      if (!setData.ok) {
+        return NextResponse.json({
+          ok: false,
+          error: `Webhook (re)registration failed: ${setData.description || "setWebhook rejected"}`,
         });
-        const setData = await setRes.json();
-        if (!setData.ok) {
-          return NextResponse.json({
-            ok: false,
-            error: `Webhook was not registered and auto-connect failed: ${setData.description || "setWebhook rejected"}`,
-          });
-        }
-        url = webhookUrl;
-        autoConnected = true;
-        setWebhookStatus({ configured: true, url: webhookUrl, lastSet: Date.now() });
       }
+      await writeTgSettings({ ...tg, webhookSecret: secret });
+      setWebhookStatus({ configured: true, url: webhookUrl, lastSet: Date.now() });
       // Also identify the bot itself, so you can verify you're chatting the right one
       let botUsername = "";
       try {
@@ -198,12 +200,12 @@ export async function POST(request) {
       }
       return NextResponse.json({
         ok: true,
-        url,
-        autoConnected,
-        pendingUpdates: data.result?.pending_update_count ?? 0,
-        lastError: data.result?.last_error_message || "",
-        lastUpdateTime: data.result?.last_update_time || 0,
-        hasDropPending: data.result?.drop_pending_updates ?? false,
+        url: webhookUrl,
+        autoConnected: !registeredUrl,
+        reSynced: Boolean(registeredUrl) && registeredUrl !== webhookUrl,
+        pendingUpdates: infoData.result?.pending_update_count ?? 0,
+        lastError: infoData.result?.last_error_message || "",
+        lastUpdateTime: infoData.result?.last_update_time || 0,
         botUsername,
       });
     }

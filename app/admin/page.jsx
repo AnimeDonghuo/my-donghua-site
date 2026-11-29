@@ -2306,6 +2306,11 @@ export default function AdminPage() {
                         ⚡ Webhook was missing — it was re-registered automatically just now.
                       </p>
                     )}
+                    {whInfo?.reSynced && (
+                      <p className="text-emerald-400 font-bold">
+                        ⚡ Webhook was registered to a different address — replaced with this site's just now.
+                      </p>
+                    )}
                     {whInfo?.url && (
                       <p className="text-zinc-500">
                         Pending updates: <span className="text-zinc-300 font-bold">{whInfo.pendingUpdates}</span>

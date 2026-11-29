@@ -15,6 +15,18 @@ import {
 
 export const runtime = "nodejs";
 
+/**
+ * Browser-friendly status for the webhook URL. Telegram only ever POSTs
+ * here; a GET (e.g. opening the URL in a browser) just confirms the
+ * endpoint is alive instead of showing a scary 405.
+ */
+export async function GET() {
+  return NextResponse.json({
+    ok: true,
+    note: "Webhook endpoint is live. Telegram delivers bot messages here (POST) — no browser access needed.",
+  });
+}
+
 async function readTgSettings() {
   try {
     const doc = await Setting.findOne({ key: "telegram_settings" }).lean();
