@@ -7,34 +7,35 @@ import {
   isDirectVideoFile,
   getDailymotionVideoId,
   hasDailymotionPlayerId,
+  DEFAULT_DM_PLAYER_ID,
+  isRumbleUrl,
+  getRumbleEmbedId,
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
-/* Dailymotion Proxy-Powered Direct HLS Player + Geo-Embed Engine      */
+/* Multi-Provider Donghua Video Player                                 */
 /*                                                                     */
-/* WHY ALREADY-UPLOADED VIDEOS SHOWED "forbidden":                     */
-/* Dailymotion's iframe embed (`geo.dailymotion.com/player...` and     */
-/* `dailymotion.com/embed/video/...`) enforces channel/video embed     */
-/* syndication locks — returning `"forbidden"` inside ANY third-party  */
-/* `<iframe>` when embedding is restricted by Dailymotion!             */
+/* 1. RUMBLE SUPPORT (`https://rumble.com/v7j3378-...html` & embeds):  */
+/*    - Watch-page links (`rumble.com/v7j3378-...html`) CANNOT be put  */
+/*      directly into an iframe (Rumble sends `X-Frame-Options:        */
+/*      SAMEORIGIN` -> black screen!), AND `v7j3378` is NOT the embed  */
+/*      ID!                                                            */
+/*    - Automatically resolves any Rumble link via `/api/player/rumble`*/
+/*      to BOTH direct 1080p/720p/480p MP4/HLS streams (played cleanly */
+/*      in our native player with quality selector) AND the official   */
+/*      `https://rumble.com/embed/<realEmbedId>/` iframe!              */
 /*                                                                     */
-/* HOW WE SOLVE IT PERMANENTLY (WITHOUT RE-UPLOADING ANYTHING):        */
-/* 1. For every Dailymotion server (including ALL already-uploaded     */
-/*    episodes & movies!), we default to **Proxy Direct HLS** mode:    */
-/*    `/api/player/dm-stream` uses your saved Dailymotion Proxy Pool   */
-/*    (`dm_proxy_pool`) to query `/player/metadata/video/<id>`,        */
-/*    extracts the native `.m3u8` HLS stream + subtitle tracks, and    */
-/*    plays it directly in a native HTML5 `<video>` (via `hls.js` +    */
-/*    native Safari HLS) — ZERO Dailymotion iframe, ZERO `"forbidden"`,*/
-/*    ZERO Dailymotion ads, plus quality selector (1080p/720p/480p)!   */
-/* 2. If `dmcdn.net` ever blocks direct browser segments, it           */
-/*    automatically retries with full proxy segment tunneling (`seg=1`)*/
-/*    and falls back to the upgraded Studio Geo-Embed iframe if needed.*/
-/* 3. Users can also toggle `⚡ Direct HLS (Proxy)` <-> `🌐 Embed Mode` */
-/*    anytime with 1 tap in the player toolbar!                        */
+/* 2. DAILYMOTION (`x...` & `k...` already-uploaded & new videos):     */
+/*    - Default Studio Player ID (`geo.dailymotion.com/player/x8lr5.html`) */
+/*      replaces bare `player.html` (which Dailymotion's traffic       */
+/*      control blocks with 403 `"forbidden"`!).                       */
+/*    - Proxy Direct HLS (`/api/player/dm-stream` + `v1st` cookie)     */
+/*      automatically refreshes expired `.m3u8` tokens at the exact    */
+/*      timestamp (`currentTime`) instead of ever dropping to a        */
+/*      `"forbidden"` iframe mid-episode!                              */
 /* ------------------------------------------------------------------ */
 
-const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v3";
+const DM_CLIENT_CACHE_KEY = "dm_geo_embed_v4";
 const DM_CLIENT_TTL = 7 * 24 * 60 * 60 * 1000;
 const dmMemory = new Map();
 
@@ -108,7 +109,7 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   const [apiPid, oembedPid] = await Promise.all([apiPromise, oembedPromise]);
   const clientPid = apiPid || oembedPid;
 
-  if (clientPid) {
+  if (clientPid && clientPid !== DEFAULT_DM_PLAYER_ID) {
     const resolved = `https://geo.dailymotion.com/player/${clientPid}.html?video=${videoId}`;
     dmMemory.set(videoId, { url: resolved, hasPid: true });
     fetch("/api/player/resolve", {
@@ -126,7 +127,8 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   if (serverRes && serverRes.ok) {
     try {
       const sData = await serverRes.json();
-      if (sData?.url && hasDailymotionPlayerId(sData.url)) {
+      const sPid = extractPidFromAny(sData?.url);
+      if (sData?.url && sPid && sPid !== DEFAULT_DM_PLAYER_ID) {
         dmMemory.set(videoId, { url: sData.url, hasPid: true });
         return sData.url;
       }
@@ -139,39 +141,72 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
 }
 
 /**
- * Native HTML5 + hls.js player for Dailymotion Direct HLS / MP4 streams.
- * Supports quality selector (Auto / 1080p / 720p / 480p...), VTT subtitles,
- * Picture-in-Picture, and automatic proxy-segment escalation (`seg=1`).
+ * Native HTML5 + hls.js player for Dailymotion Direct HLS & Rumble Direct MP4/HLS streams.
+ * Preserves playback timestamp (`resumeTimeRef`) across automatic proxy/token refreshes!
  */
-function NativeDmHlsVideo({
+function NativeStreamVideo({
   streamInfo,
   videoRef,
   title,
+  resumeTimeRef,
+  onRefreshStream,
   onFatalError,
   onRequestProxySegments,
   usingProxySegments,
+  onEnded,
 }) {
   const hlsRef = useRef(null);
-  const [levels, setLevels] = useState([]); // [{ index, height }]
+  const [levels, setLevels] = useState([]); // [{ index, height, url? }]
   const [selectedLevel, setSelectedLevel] = useState(-1); // -1 = Auto
+  const [activeMp4Url, setActiveMp4Url] = useState(null);
+
+  const mp4Qualities = Array.isArray(streamInfo?.mp4Qualities) ? streamInfo.mp4Qualities : [];
+  const isMp4ListMode = mp4Qualities.length > 0 && streamInfo?.streamType === "mp4";
+
+  useEffect(() => {
+    if (isMp4ListMode) {
+      setActiveMp4Url(mp4Qualities[0]?.url || streamInfo.streamUrl);
+      setSelectedLevel(0);
+    } else {
+      setActiveMp4Url(null);
+      setSelectedLevel(-1);
+    }
+  }, [isMp4ListMode, streamInfo?.streamUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamInfo?.streamUrl) return;
+    if (!video) return;
+
+    const targetUrl = isMp4ListMode ? activeMp4Url : streamInfo?.streamUrl;
+    if (!targetUrl) return;
 
     let cancelled = false;
     let hlsInstance = null;
-    setLevels([]);
-    setSelectedLevel(-1);
+
+    const restoreSavedTime = () => {
+      const saved = resumeTimeRef?.current || 0;
+      if (saved > 2 && Number.isFinite(saved)) {
+        try {
+          video.currentTime = saved;
+          video.play().catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    };
 
     if (streamInfo.streamType === "mp4") {
-      video.src = streamInfo.streamUrl;
+      setLevels([]);
+      video.src = targetUrl;
       video.load();
-      return;
+      video.addEventListener("loadedmetadata", restoreSavedTime, { once: true });
+      return () => {
+        video.removeEventListener("loadedmetadata", restoreSavedTime);
+      };
     }
 
-    // Prefer hls.js on MSE browsers (Chrome/Android/Desktop/Firefox) for quality switching & error recovery;
-    // use native HLS on iOS Safari where MSE isn't available.
+    setLevels([]);
+
     (async () => {
       try {
         const HlsMod = await import("hls.js");
@@ -184,10 +219,13 @@ function NativeDmHlsVideo({
             lowLatencyMode: false,
             maxBufferLength: 30,
             backBufferLength: 30,
+            manifestLoadingMaxRetry: 3,
+            levelLoadingMaxRetry: 4,
+            fragLoadingMaxRetry: 4,
           });
           hlsRef.current = hlsInstance;
 
-          hlsInstance.loadSource(streamInfo.streamUrl);
+          hlsInstance.loadSource(targetUrl);
           hlsInstance.attachMedia(video);
 
           hlsInstance.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
@@ -200,7 +238,6 @@ function NativeDmHlsVideo({
               }))
               .filter((l) => l.height > 0);
 
-            // Deduplicate by height (keep highest bitrate per height)
             const byHeight = new Map();
             for (const l of parsedLevels) {
               const prev = byHeight.get(l.height);
@@ -210,30 +247,50 @@ function NativeDmHlsVideo({
             }
             const sorted = [...byHeight.values()].sort((a, b) => b.height - a.height);
             setLevels(sorted);
+            restoreSavedTime();
           });
 
           let mediaRecoveries = 0;
+          let networkRecoveries = 0;
+
           hlsInstance.on(Hls.Events.ERROR, (_, data) => {
             if (cancelled || !data?.fatal) return;
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
               mediaRecoveries += 1;
               hlsInstance.recoverMediaError();
               return;
             }
-            // If direct CDN segments failed (e.g. IP-pinned segments), escalate to full proxy segment mode (`seg=1`)!
+
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
+              networkRecoveries += 1;
+              hlsInstance.startLoad();
+              return;
+            }
+
+            // Escalate to proxy-tunneled segments (`seg=1`) if direct CDN segments failed
             if (!usingProxySegments && onRequestProxySegments) {
               onRequestProxySegments();
               return;
             }
+
+            // If playback was ALREADY running and a public proxy / signed token expired
+            // mid-episode, seamlessly refresh a brand-new stream at the SAME timestamp
+            // instead of kicking the user to Dailymotion's "forbidden" iframe!
+            if ((resumeTimeRef?.current || 0) > 3 && onRefreshStream) {
+              onRefreshStream();
+              return;
+            }
+
             if (onFatalError) onFatalError();
           });
           return;
         }
 
-        // Native Safari / iOS HLS fallback
         if (video.canPlayType("application/vnd.apple.mpegurl")) {
-          video.src = streamInfo.streamUrl;
+          video.src = targetUrl;
           video.load();
+          video.addEventListener("loadedmetadata", restoreSavedTime, { once: true });
           return;
         }
 
@@ -254,13 +311,23 @@ function NativeDmHlsVideo({
         }
       }
     };
-  }, [streamInfo?.streamUrl, streamInfo?.streamType, usingProxySegments]);
+  }, [streamInfo?.streamUrl, streamInfo?.streamType, activeMp4Url, isMp4ListMode, usingProxySegments]);
 
-  function handleQualityChange(levelIdx) {
+  function handleHlsQualityChange(levelIdx) {
     setSelectedLevel(levelIdx);
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIdx;
     }
+  }
+
+  function handleMp4QualityChange(qIdx) {
+    const chosen = mp4Qualities[qIdx];
+    if (!chosen) return;
+    if (videoRef.current && videoRef.current.currentTime > 0 && resumeTimeRef) {
+      resumeTimeRef.current = videoRef.current.currentTime;
+    }
+    setSelectedLevel(qIdx);
+    setActiveMp4Url(chosen.url);
   }
 
   return (
@@ -271,11 +338,19 @@ function NativeDmHlsVideo({
         title={title}
         controls
         playsInline
-        crossOrigin="anonymous"
-        onEnded={onEnded}
+        onTimeUpdate={(e) => {
+          const t = e.currentTarget.currentTime;
+          if (resumeTimeRef && t > 1) resumeTimeRef.current = t;
+        }}
+        onEnded={() => {
+          if (resumeTimeRef) resumeTimeRef.current = 0;
+          if (onEnded) onEnded();
+        }}
         onError={() => {
           if (!usingProxySegments && onRequestProxySegments) {
             onRequestProxySegments();
+          } else if ((resumeTimeRef?.current || 0) > 3 && onRefreshStream) {
+            onRefreshStream();
           } else if (onFatalError) {
             onFatalError();
           }
@@ -294,14 +369,14 @@ function NativeDmHlsVideo({
         ))}
       </video>
 
-      {/* Floating Quality Selector Pill (Top-Right inside player) */}
-      {levels.length > 1 && (
+      {/* Quality Selector for HLS Streams */}
+      {!isMp4ListMode && levels.length > 1 && (
         <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-950/85 px-2 py-1 text-[11px] font-bold text-zinc-200 backdrop-blur-md opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition">
           <span className="text-orange-400 mr-0.5">HD</span>
           <select
             aria-label="Select video quality"
             value={selectedLevel}
-            onChange={(e) => handleQualityChange(Number(e.target.value))}
+            onChange={(e) => handleHlsQualityChange(Number(e.target.value))}
             className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer"
           >
             <option value={-1} className="bg-zinc-900 text-white">
@@ -310,6 +385,25 @@ function NativeDmHlsVideo({
             {levels.map((lvl) => (
               <option key={lvl.height} value={lvl.index} className="bg-zinc-900 text-white">
                 {lvl.height}p
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Quality Selector for Rumble Multi-MP4 Streams */}
+      {isMp4ListMode && mp4Qualities.length > 1 && (
+        <div className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-zinc-700/80 bg-zinc-950/85 px-2 py-1 text-[11px] font-bold text-zinc-200 backdrop-blur-md opacity-95 sm:opacity-80 sm:group-hover:opacity-100 transition">
+          <span className="text-orange-400 mr-0.5">HD</span>
+          <select
+            aria-label="Select MP4 quality"
+            value={selectedLevel}
+            onChange={(e) => handleMp4QualityChange(Number(e.target.value))}
+            className="bg-transparent text-[11px] font-bold text-white focus:outline-none cursor-pointer"
+          >
+            {mp4Qualities.map((q, idx) => (
+              <option key={`${q.quality}-${idx}`} value={idx} className="bg-zinc-900 text-white">
+                {q.quality}
               </option>
             ))}
           </select>
@@ -335,35 +429,45 @@ export default function VideoPlayer({
   const [reportSuccess, setReportSuccess] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // Dailymotion playback mode:
-  // "direct" = Proxy-extracted native HLS player (never shows Dailymotion "forbidden"!)
-  // "embed"  = Geo-player iframe fallback
-  const [dmMode, setDmMode] = useState("direct");
+  // Playback mode for Dailymotion & Rumble:
+  // - Dailymotion defaults to "embed" using Studio Player `x8lr5` (instant 0ms mount,
+  //   official Dailymotion CDN stability for full-length episodes!) OR "direct" (Proxy HLS).
+  //   Wait: let's check both! For Rumble, "direct" plays native MP4/HLS (zero ads!) with
+  //   instant toggle to official `rumble.com/embed/<embedId>/` iframe.
+  const [dmMode, setDmMode] = useState("embed");
   const [dmDirectState, setDmDirectState] = useState({
     loading: false,
     streamInfo: null,
     error: "",
   });
   const [useProxySegments, setUseProxySegments] = useState(false);
+  const [autoRefreshCount, setAutoRefreshCount] = useState(0);
+
+  // Rumble state
+  const [rumbleMode, setRumbleMode] = useState("direct"); // "direct" (native MP4/HLS) or "embed" (official Rumble iframe)
+  const [rumbleState, setRumbleState] = useState({
+    loading: false,
+    data: null,
+    error: "",
+  });
 
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
+  const resumeTimeRef = useRef(0);
 
-  // Reset server index when switching episodes if out of range
   useEffect(() => {
     if (activeIndex >= servers.length && servers.length > 0) {
       setActiveIndex(0);
     }
   }, [servers.length, activeIndex]);
 
-  // Check localStorage for My List status
   useEffect(() => {
     if (typeof window !== "undefined" && slug) {
       try {
         const stored = JSON.parse(localStorage.getItem("anime_donghuo_mylist") || "[]");
         setInMyList(stored.some((item) => item.slug === slug));
       } catch {
-        // ignore storage error
+        // ignore
       }
     }
   }, [slug]);
@@ -401,7 +505,7 @@ export default function VideoPlayer({
         });
         return;
       } catch {
-        // Fallback to clipboard
+        // fallback to clipboard
       }
     }
 
@@ -438,15 +542,92 @@ export default function VideoPlayer({
   const currentSrc = unwrapIframeSrc(currentServer?.embedUrl || "");
   const dmId = currentSrc ? getDailymotionVideoId(currentSrc) : null;
   const isDmServer = Boolean(currentServer && dmId && !isDirectVideoFile(currentSrc));
-  const alreadyHasDmPid = currentSrc ? hasDailymotionPlayerId(currentSrc) : false;
 
-  // Reset proxy-segment escalation & switch back to direct HLS when changing servers/episodes
+  const isRumbleServer = Boolean(currentServer && !isDmServer && isRumbleUrl(currentSrc));
+  const existingRumbleEmbedId = isRumbleServer ? getRumbleEmbedId(currentSrc) : null;
+
+  // Reset per-episode / per-server transient states
   useEffect(() => {
+    resumeTimeRef.current = 0;
     setUseProxySegments(false);
-    setDmMode("direct");
-  }, [dmId, activeIndex]);
+    setAutoRefreshCount(0);
+    setDmMode("embed");
+    setRumbleMode("direct");
+  }, [currentSrc, activeIndex]);
 
-  // 1) Fetch Proxy-Extracted Direct HLS Stream for ANY Dailymotion video (new OR already uploaded!)
+  // ---------------- RUMBLE RESOLUTION (`rumble.com/v7j3378-...html` -> Direct MP4/HLS + Official Embed) ----------------
+  useEffect(() => {
+    let cancelled = false;
+    if (!isRumbleServer || !currentSrc) {
+      setRumbleState({ loading: false, data: null, error: "" });
+      return;
+    }
+
+    setRumbleState((prev) => ({
+      loading: true,
+      data: prev.data?.sourceUrl === currentSrc ? prev.data : null,
+      error: "",
+    }));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+
+    (async () => {
+      try {
+        const qs = new URLSearchParams();
+        qs.set("url", currentSrc);
+        if (reloadNonce > 0) qs.set("refresh", "1");
+        const res = await fetch(`/api/player/rumble?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (res.ok && json?.ok && json?.embedId) {
+          const hasDirect =
+            (Array.isArray(json.mp4Qualities) && json.mp4Qualities.length > 0) ||
+            Boolean(json.hlsUrl);
+          setRumbleState({
+            loading: false,
+            data: { ...json, sourceUrl: currentSrc },
+            error: "",
+          });
+          if (!hasDirect) {
+            setRumbleMode("embed");
+          }
+        } else {
+          setRumbleState({
+            loading: false,
+            data: existingRumbleEmbedId
+              ? { embedId: existingRumbleEmbedId, embedUrl: `https://rumble.com/embed/${existingRumbleEmbedId}/` }
+              : null,
+            error: json?.error || "Could not resolve Rumble video",
+          });
+          if (existingRumbleEmbedId) setRumbleMode("embed");
+        }
+      } catch {
+        if (cancelled) return;
+        setRumbleState({
+          loading: false,
+          data: existingRumbleEmbedId
+            ? { embedId: existingRumbleEmbedId, embedUrl: `https://rumble.com/embed/${existingRumbleEmbedId}/` }
+            : null,
+          error: "Rumble resolution timed out",
+        });
+        if (existingRumbleEmbedId) setRumbleMode("embed");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isRumbleServer, currentSrc, existingRumbleEmbedId, reloadNonce]);
+
+  // ---------------- DAILYMOTION PROXY DIRECT HLS (with seamless mid-episode token refresh!) ----------------
   useEffect(() => {
     let cancelled = false;
     if (!isDmServer || !dmId || dmMode !== "direct") {
@@ -467,7 +648,7 @@ export default function VideoPlayer({
       try {
         const qs = new URLSearchParams();
         qs.set("video", dmId);
-        if (reloadNonce > 0) qs.set("refresh", "1");
+        if (reloadNonce > 0 || autoRefreshCount > 0) qs.set("refresh", "1");
         if (useProxySegments) qs.set("seg", "1");
 
         const res = await fetch(`/api/player/dm-stream?${qs.toString()}`, {
@@ -477,9 +658,17 @@ export default function VideoPlayer({
         if (cancelled) return;
 
         if (res.ok && data?.ok && data?.streamUrl) {
-          setDmDirectState({ loading: false, streamInfo: data, error: "" });
+          // Append refresh counter so hls.js reloads the fresh manifest cleanly
+          const bustUrl =
+            autoRefreshCount > 0
+              ? `${data.streamUrl}${data.streamUrl.includes("?") ? "&" : "?"}_r=${autoRefreshCount}`
+              : data.streamUrl;
+          setDmDirectState({
+            loading: false,
+            streamInfo: { ...data, streamUrl: bustUrl },
+            error: "",
+          });
         } else {
-          // Automatically fall back to upgraded Geo-Embed iframe if server/proxies couldn't extract HLS
           setDmDirectState({
             loading: false,
             streamInfo: null,
@@ -501,11 +690,18 @@ export default function VideoPlayer({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isDmServer, dmId, dmMode, reloadNonce, useProxySegments]);
+  }, [isDmServer, dmId, dmMode, reloadNonce, useProxySegments, autoRefreshCount]);
 
-  // 2) Keep Studio `<pid>` geo-player URL ready in parallel for Embed Mode fallback
+  // ---------------- DAILYMOTION STUDIO `<pid>` DISCOVERY ----------------
+  // `toEmbedUrl(currentSrc)` ALREADY uses Studio Player `x8lr5` (`geo.dailymotion.com/player/x8lr5.html?video=<id>`)
+  // instead of the broken bare `player.html`! If the video's own channel also exposes
+  // a custom Studio `<pid>`, upgrade to it seamlessly.
   const [upgradedDmUrl, setUpgradedDmUrl] = useState(null);
-  const needsPidUpgrade = Boolean(isDmServer && !alreadyHasDmPid);
+  const currentPidMatch = currentSrc.match(/geo\.dailymotion\.com\/player\/([A-Za-z0-9_-]{2,})\.html/i);
+  const hasCustomChannelPid = Boolean(
+    currentPidMatch && currentPidMatch[1] && currentPidMatch[1] !== DEFAULT_DM_PLAYER_ID
+  );
+  const needsPidUpgrade = Boolean(isDmServer && !hasCustomChannelPid);
 
   useEffect(() => {
     let cancelled = false;
@@ -537,9 +733,54 @@ export default function VideoPlayer({
     };
   }, [needsPidUpgrade, dmId, slug, reloadNonce]);
 
+  // Build final embed URL for iframe mode
   let embedSrc = currentServer ? toEmbedUrl(currentSrc) : "";
-  if (needsPidUpgrade && upgradedDmUrl) {
+  if (isDmServer && needsPidUpgrade && upgradedDmUrl) {
     embedSrc = upgradedDmUrl;
+  } else if (isRumbleServer) {
+    if (rumbleState.data?.embedUrl) {
+      embedSrc = rumbleState.data.embedUrl;
+    } else if (existingRumbleEmbedId) {
+      embedSrc = `https://rumble.com/embed/${existingRumbleEmbedId}/`;
+    } else {
+      embedSrc = ""; // Never put a bare Rumble watch page into an iframe (X-Frame-Options black screen!)
+    }
+  }
+
+  // Build native stream payload for Rumble when in "direct" mode
+  let rumbleStreamInfo = null;
+  if (isRumbleServer && rumbleState.data) {
+    const rd = rumbleState.data;
+    const subs = (rd.subtitles || []).map((s) => ({
+      lang: s.lang,
+      label: s.label,
+      src: s.url,
+    }));
+    if (Array.isArray(rd.mp4Qualities) && rd.mp4Qualities.length > 0) {
+      rumbleStreamInfo = {
+        streamType: "mp4",
+        streamUrl: rd.mp4Qualities[0].url,
+        mp4Qualities: rd.mp4Qualities,
+        poster: rd.poster || "",
+        subtitles: subs,
+      };
+    } else if (rd.hlsUrl) {
+      rumbleStreamInfo = {
+        streamType: "hls",
+        streamUrl: rd.hlsUrl,
+        mp4Qualities: [],
+        poster: rd.poster || "",
+        subtitles: subs,
+      };
+    }
+  }
+
+  function handleMidStreamRefresh() {
+    if (autoRefreshCount < 4) {
+      setAutoRefreshCount((c) => c + 1);
+    } else {
+      setDmMode("embed");
+    }
   }
 
   function handleRefreshPlayer() {
@@ -554,9 +795,9 @@ export default function VideoPlayer({
       }
     }
     setUseProxySegments(false);
-    if (isDmServer) setDmMode("direct");
+    setAutoRefreshCount(0);
     setReloadNonce((n) => n + 1);
-    setShareToast("Reloading stream via proxy…");
+    setShareToast("Reloading stream…");
     setTimeout(() => setShareToast(""), 2000);
   }
 
@@ -585,16 +826,73 @@ export default function VideoPlayer({
               }}
               className="h-full w-full bg-black"
             />
+          ) : isRumbleServer ? (
+            rumbleMode === "direct" && rumbleStreamInfo ? (
+              <NativeStreamVideo
+                key={`rumble-direct-${rumbleState.data?.embedId}-${reloadNonce}`}
+                streamInfo={rumbleStreamInfo}
+                videoRef={nativeVideoRef}
+                resumeTimeRef={resumeTimeRef}
+                title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
+                usingProxySegments={true}
+                onFatalError={() => setRumbleMode("embed")}
+                onEnded={() => {
+                  if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+                }}
+              />
+            ) : rumbleMode === "embed" && embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`rumble-embed-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || "Anime Donghuo Video Player"}
+                className="h-full w-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : rumbleState.loading ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
+                <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+                <p className="text-xs font-bold text-zinc-200">Loading Rumble HD stream…</p>
+              </div>
+            ) : embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`rumble-fallback-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || "Anime Donghuo Video Player"}
+                className="h-full w-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+                <p className="text-sm font-bold text-white">Could not load Rumble embed automatically.</p>
+                <a
+                  href={currentSrc}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 transition"
+                >
+                  ▶ Open Video on Rumble
+                </a>
+              </div>
+            )
           ) : isDmServer && dmMode === "direct" ? (
             dmDirectState.streamInfo ? (
-              <NativeDmHlsVideo
-                key={`${dmId}-${useProxySegments ? "seg" : "cdn"}-${reloadNonce}`}
+              <NativeStreamVideo
+                key={`${dmId}-${useProxySegments ? "seg" : "cdn"}-${autoRefreshCount}-${reloadNonce}`}
                 streamInfo={dmDirectState.streamInfo}
                 videoRef={nativeVideoRef}
+                resumeTimeRef={resumeTimeRef}
                 title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
                 usingProxySegments={useProxySegments}
                 onRequestProxySegments={() => setUseProxySegments(true)}
+                onRefreshStream={handleMidStreamRefresh}
                 onFatalError={() => setDmMode("embed")}
+                onEnded={() => {
+                  if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+                }}
               />
             ) : (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
@@ -607,7 +905,7 @@ export default function VideoPlayer({
                   onClick={() => setDmMode("embed")}
                   className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-zinc-300 hover:border-orange-500 hover:text-white transition"
                 >
-                  Switch to Embed Player
+                  Switch to Studio Player
                 </button>
               </div>
             )
@@ -655,19 +953,35 @@ export default function VideoPlayer({
             </button>
           ))}
 
-          {/* Dailymotion Direct HLS (Proxy) <-> Embed Mode Switch */}
+          {/* Dailymotion Studio Player <-> Proxy HLS Toggle */}
           {isDmServer && (
             <button
               type="button"
-              onClick={() => setDmMode((m) => (m === "direct" ? "embed" : "direct"))}
+              onClick={() => setDmMode((m) => (m === "embed" ? "direct" : "embed"))}
               className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
                 dmMode === "direct"
                   ? "border-orange-500/60 bg-orange-950/50 text-orange-300 hover:bg-orange-900/50"
                   : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
               }`}
-              title="Switch between Proxy Direct HLS player (bypasses 'forbidden') and Dailymotion Embed iframe"
+              title="Switch between Official Studio Player and Proxy Direct HLS"
             >
-              {dmMode === "direct" ? "⚡ Proxy HLS" : "🌐 Switch to Proxy HLS"}
+              {dmMode === "embed" ? "⚡ Try Proxy HLS" : "🎬 Studio Player"}
+            </button>
+          )}
+
+          {/* Rumble Direct HD <-> Official Rumble Embed Toggle */}
+          {isRumbleServer && rumbleState.data?.embedUrl && rumbleStreamInfo && (
+            <button
+              type="button"
+              onClick={() => setRumbleMode((m) => (m === "direct" ? "embed" : "direct"))}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                rumbleMode === "direct"
+                  ? "border-emerald-600/60 bg-emerald-950/50 text-emerald-300 hover:bg-emerald-900/50"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
+              }`}
+              title="Switch between Direct Ad-Free MP4/HLS Player and Official Rumble Embed"
+            >
+              {rumbleMode === "direct" ? "⚡ Direct HD" : "🌐 Rumble Embed"}
             </button>
           )}
         </div>

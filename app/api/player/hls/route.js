@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {
   extractDailymotionStream,
   isAllowedDailymotionHost,
-  dmUpstreamFetch,
+  dmResilientUpstreamFetch,
   rewriteM3u8Playlist,
 } from "@/lib/dm-hls";
 
@@ -19,12 +19,13 @@ export async function OPTIONS() {
 }
 
 /**
- * GET /api/player/hls?video=<videoId>[&seg=1]
- *   -> Serves the rewritten master `.m3u8` for `<videoId>` (extracting/caching on the fly).
+ * GET /api/player/hls?video=<videoId>[&seg=1][&refresh=1]
+ *   -> Serves the rewritten master `.m3u8` for `<videoId>` with `v1st` cookies.
  *
- * GET /api/player/hls?u=<upstream_dailymotion_url>[&p=<proxyUrl>][&seg=1]
+ * GET /api/player/hls?u=<upstream_dailymotion_url>[&p=<proxyUrl>][&c=<cookie>][&vid=<videoId>][&seg=1]
  *   -> Fetches child quality/audio `.m3u8` playlists (or media segments when `seg=1`)
- *      through the EXACT proxy IP `p` that signed the Dailymotion `sec(...)` token!
+ *      with automatic multi-proxy fallback (`dmResilientUpstreamFetch`) so a public
+ *      proxy dropping mid-episode NEVER breaks playback!
  */
 export async function GET(request) {
   try {
@@ -32,11 +33,14 @@ export async function GET(request) {
     const videoId = (searchParams.get("video") || "").trim();
     const targetUrl = (searchParams.get("u") || "").trim();
     const proxyUrl = (searchParams.get("p") || "").trim() || null;
+    const cookieParam = (searchParams.get("c") || "").trim();
+    const parentVid = (searchParams.get("vid") || "").trim();
     const proxySegments = searchParams.get("seg") === "1";
+    const forceRefresh = searchParams.get("refresh") === "1";
 
     // Mode 1: Serve master playlist by videoId
     if (videoId) {
-      const extracted = await extractDailymotionStream(videoId);
+      const extracted = await extractDailymotionStream(videoId, { forceRefresh });
       if (!extracted || !extracted.ok || !extracted.masterUrl || !extracted.masterBody) {
         return NextResponse.json(
           { error: "Unable to load Dailymotion HLS master manifest" },
@@ -47,6 +51,8 @@ export async function GET(request) {
       const rewritten = rewriteM3u8Playlist(extracted.masterBody, extracted.masterUrl, {
         proxyUrl: extracted.proxyUrl,
         proxySegments,
+        cookie: extracted.cookie || "",
+        videoId,
       });
 
       return new Response(rewritten, {
@@ -68,13 +74,11 @@ export async function GET(request) {
     }
 
     const rangeHeader = request.headers.get("range");
-    const extraHeaders = rangeHeader ? { Range: rangeHeader } : {};
+    const extraHeaders = {};
+    if (rangeHeader) extraHeaders.Range = rangeHeader;
+    if (cookieParam) extraHeaders.Cookie = cookieParam;
 
-    let upstreamRes = await dmUpstreamFetch(targetUrl, proxyUrl, extraHeaders);
-    // Self-heal: if pinned proxy timed out on a sub-playlist, try direct or fresh pool route
-    if ((!upstreamRes || !upstreamRes.ok) && proxyUrl) {
-      upstreamRes = await dmUpstreamFetch(targetUrl, null, extraHeaders);
-    }
+    const upstreamRes = await dmResilientUpstreamFetch(targetUrl, proxyUrl, extraHeaders);
 
     if (!upstreamRes || (!upstreamRes.ok && upstreamRes.status !== 206)) {
       return NextResponse.json(
@@ -96,6 +100,8 @@ export async function GET(request) {
         const rewritten = rewriteM3u8Playlist(text, finalBaseUrl, {
           proxyUrl,
           proxySegments,
+          cookie: cookieParam,
+          videoId: parentVid,
         });
         return new Response(rewritten, {
           status: 200,
@@ -108,7 +114,6 @@ export async function GET(request) {
       }
     }
 
-    // Binary media segment (`.ts` / `.m4s` / `.mp4` / `.aac`) when `seg=1`
     const buf = await upstreamRes.arrayBuffer();
     const outHeaders = {
       ...CORS_HEADERS,
