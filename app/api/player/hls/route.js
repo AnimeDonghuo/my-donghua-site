@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Range",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
 };
 
 export async function OPTIONS() {
@@ -78,7 +80,18 @@ export async function GET(request) {
     if (rangeHeader) extraHeaders.Range = rangeHeader;
     if (cookieParam) extraHeaders.Cookie = cookieParam;
 
-    const upstreamRes = await dmResilientUpstreamFetch(targetUrl, proxyUrl, extraHeaders);
+    const isManifestUrl =
+      /\.m3u8(\?|$)/i.test(targetUrl) || /\/manifest\//i.test(targetUrl);
+
+    const upstreamRes = await dmResilientUpstreamFetch(
+      targetUrl,
+      proxyUrl,
+      extraHeaders,
+      {
+        requirePartialContent: Boolean(rangeHeader && !isManifestUrl),
+        timeoutMs: isManifestUrl ? 5000 : 12000,
+      }
+    );
 
     if (!upstreamRes || (!upstreamRes.ok && upstreamRes.status !== 206)) {
       return NextResponse.json(
@@ -89,9 +102,7 @@ export async function GET(request) {
 
     const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
     const looksLikePlaylist =
-      /mpegurl|m3u8/i.test(contentType) ||
-      /\.m3u8(\?|$)/i.test(targetUrl) ||
-      /\/manifest\//i.test(targetUrl);
+      /mpegurl|m3u8/i.test(contentType) || isManifestUrl;
 
     if (looksLikePlaylist) {
       const text = await upstreamRes.text();
@@ -114,16 +125,18 @@ export async function GET(request) {
       }
     }
 
-    const buf = await upstreamRes.arrayBuffer();
     const outHeaders = {
       ...CORS_HEADERS,
       "Content-Type": contentType || "video/mp2t",
+      "Accept-Ranges": upstreamRes.headers.get("accept-ranges") || "bytes",
       "Cache-Control": "public, max-age=600",
     };
+    const contentLength = upstreamRes.headers.get("content-length");
+    if (contentLength) outHeaders["Content-Length"] = contentLength;
     const contentRange = upstreamRes.headers.get("content-range");
     if (contentRange) outHeaders["Content-Range"] = contentRange;
 
-    return new Response(buf, {
+    return new Response(upstreamRes.body, {
       status: upstreamRes.status === 206 ? 206 : 200,
       headers: outHeaders,
     });
@@ -133,4 +146,12 @@ export async function GET(request) {
       { status: 500, headers: CORS_HEADERS }
     );
   }
+}
+
+export async function HEAD(request) {
+  const res = await GET(request);
+  return new Response(null, {
+    status: res.status,
+    headers: res.headers,
+  });
 }

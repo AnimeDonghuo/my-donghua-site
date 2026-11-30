@@ -15,7 +15,56 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Range",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
 };
+
+// Cache redirect resolution (`player.odycdn.com/api/v3/streams/free/...` -> actual `sX.odycdn.com/...` CDN node)
+// so Range seeks go directly to the storage node without 302 redirect hops dropping `Range` headers!
+const odyseeRedirectCache = new Map();
+const REDIRECT_CACHE_TTL_MS = 20 * 60 * 1000;
+
+async function fetchOdyseeWithRangePreserved(initialUrl, reqHeaders) {
+  let currentUrl = initialUrl;
+
+  const cachedTarget = odyseeRedirectCache.get(initialUrl);
+  if (cachedTarget && Date.now() - cachedTarget.at < REDIRECT_CACHE_TTL_MS) {
+    currentUrl = cachedTarget.url;
+  }
+
+  for (let hop = 0; hop < 6; hop += 1) {
+    const res = await fetch(currentUrl, {
+      redirect: "manual",
+      headers: reqHeaders,
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      try {
+        await res.body?.cancel?.();
+      } catch {}
+      if (!loc) return res;
+      const nextUrl = new URL(loc, currentUrl).toString();
+      if (!isAllowedOdyseeCdnHost(nextUrl)) return res;
+      currentUrl = nextUrl;
+      odyseeRedirectCache.set(initialUrl, { url: currentUrl, at: Date.now() });
+      continue;
+    }
+
+    // If cached CDN node expired (403/404/410), clear cache and retry once from `initialUrl`
+    if ((res.status === 403 || res.status === 404 || res.status === 410) && currentUrl !== initialUrl) {
+      odyseeRedirectCache.delete(initialUrl);
+      try {
+        await res.body?.cancel?.();
+      } catch {}
+      currentUrl = initialUrl;
+      continue;
+    }
+
+    return Object.assign(res, { _finalUrl: currentUrl });
+  }
+
+  return fetch(currentUrl, { redirect: "follow", headers: reqHeaders });
+}
 
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -80,15 +129,13 @@ export async function GET(request) {
       const reqHeaders = {
         "User-Agent": UA,
         Accept: "*/*",
+        "Accept-Encoding": "identity",
         Referer: "https://odysee.com/",
         Origin: "https://odysee.com",
       };
       if (range) reqHeaders.Range = range;
 
-      const upstreamRes = await fetch(targetUrl, {
-        redirect: "follow",
-        headers: reqHeaders,
-      });
+      const upstreamRes = await fetchOdyseeWithRangePreserved(targetUrl, reqHeaders);
 
       if (!upstreamRes.ok && upstreamRes.status !== 206) {
         return NextResponse.json(
@@ -98,7 +145,7 @@ export async function GET(request) {
       }
 
       const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
-      const finalBaseUrl = upstreamRes.url || targetUrl;
+      const finalBaseUrl = upstreamRes._finalUrl || upstreamRes.url || targetUrl;
       const looksLikeM3u8 =
         /mpegurl|m3u8/i.test(contentType) || /\.m3u8(\?|$)/i.test(finalBaseUrl);
 
@@ -119,6 +166,7 @@ export async function GET(request) {
 
       const passthroughHeaders = new Headers(CORS_HEADERS);
       passthroughHeaders.set("Content-Type", contentType || "video/mp4");
+      passthroughHeaders.set("Cache-Control", "public, max-age=3600");
       for (const h of ["content-length", "content-range", "accept-ranges", "etag"]) {
         const val = upstreamRes.headers.get(h);
         if (val) passthroughHeaders.set(h, val);
@@ -173,4 +221,12 @@ export async function GET(request) {
   } catch (e) {
     return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
   }
+}
+
+export async function HEAD(request) {
+  const res = await GET(request);
+  return new Response(null, {
+    status: res.status,
+    headers: res.headers,
+  });
 }

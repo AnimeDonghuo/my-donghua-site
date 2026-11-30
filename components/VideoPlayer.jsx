@@ -160,13 +160,17 @@ function NativeStreamVideo({
 }) {
   const hlsRef = useRef(null);
   const qualityMenuRef = useRef(null);
+  const pendingSeekRef = useRef(0);
+  const lastSeekAttemptRef = useRef({ target: 0, at: 0 });
   const [levels, setLevels] = useState([]); // [{ index, height, url? }]
   const [selectedLevel, setSelectedLevel] = useState(-1); // -1 = Auto
   const [activeMp4Url, setActiveMp4Url] = useState(null);
+  const [forcedHlsUrl, setForcedHlsUrl] = useState(null);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
 
+  const effectiveStreamType = forcedHlsUrl ? "hls" : streamInfo?.streamType;
   const mp4Qualities = Array.isArray(streamInfo?.mp4Qualities) ? streamInfo.mp4Qualities : [];
-  const isMp4ListMode = mp4Qualities.length > 0 && streamInfo?.streamType === "mp4";
+  const isMp4ListMode = mp4Qualities.length > 0 && effectiveStreamType === "mp4";
 
   const formatMp4Label = (q, idx) =>
     String(
@@ -190,9 +194,16 @@ function NativeStreamVideo({
   }, []);
 
   useEffect(() => {
+    setForcedHlsUrl(null);
+  }, [streamInfo?.streamUrl]);
+
+  useEffect(() => {
     setQualityMenuOpen(false);
     if (isMp4ListMode) {
-      setActiveMp4Url(mp4Qualities[0]?.url || streamInfo.streamUrl);
+      setActiveMp4Url((prev) => {
+        if (prev && mp4Qualities.some((q) => q.url === prev)) return prev;
+        return mp4Qualities[0]?.url || streamInfo.streamUrl;
+      });
       setSelectedLevel(0);
     } else {
       setActiveMp4Url(null);
@@ -204,25 +215,41 @@ function NativeStreamVideo({
     const video = videoRef.current;
     if (!video) return;
 
-    const targetUrl = isMp4ListMode ? activeMp4Url : streamInfo?.streamUrl;
+    const targetUrl = forcedHlsUrl
+      ? forcedHlsUrl
+      : isMp4ListMode
+      ? activeMp4Url
+      : streamInfo?.streamUrl;
     if (!targetUrl) return;
 
     let cancelled = false;
     let hlsInstance = null;
 
+    const savedStart = Math.max(resumeTimeRef?.current || 0, pendingSeekRef.current || 0);
+
     const restoreSavedTime = () => {
-      const saved = resumeTimeRef?.current || 0;
-      if (saved > 2 && Number.isFinite(saved)) {
-        try {
-          video.currentTime = saved;
-          video.play().catch(() => {});
-        } catch {
-          // ignore
+      const saved = Math.max(resumeTimeRef?.current || 0, pendingSeekRef.current || 0);
+      if (saved > 0.5 && Number.isFinite(saved)) {
+        const applySeek = () => {
+          try {
+            if (Math.abs((video.currentTime || 0) - saved) > 0.5) {
+              video.currentTime = saved;
+            }
+            video.play().catch(() => {});
+          } catch {
+            // ignore
+          }
+        };
+
+        if (video.readyState >= 1) {
+          applySeek();
+        } else {
+          video.addEventListener("loadedmetadata", applySeek, { once: true });
         }
       }
     };
 
-    if (streamInfo.streamType === "mp4") {
+    if (effectiveStreamType === "mp4") {
       setLevels([]);
       video.src = targetUrl;
       video.load();
@@ -244,8 +271,11 @@ function NativeStreamVideo({
           hlsInstance = new Hls({
             enableWorker: true,
             lowLatencyMode: false,
+            startPosition: savedStart > 0.5 ? savedStart : -1,
             maxBufferLength: 30,
             backBufferLength: 30,
+            maxBufferHole: 0.5,
+            nudgeMaxRetry: 5,
             manifestLoadingMaxRetry: 3,
             levelLoadingMaxRetry: 4,
             fragLoadingMaxRetry: 4,
@@ -283,6 +313,15 @@ function NativeStreamVideo({
           hlsInstance.on(Hls.Events.ERROR, (_, data) => {
             if (cancelled || !data?.fatal) return;
 
+            const targetResume = Math.max(
+              video.currentTime || 0,
+              pendingSeekRef.current || 0,
+              resumeTimeRef?.current || 0
+            );
+            if (resumeTimeRef && targetResume > 0.5) {
+              resumeTimeRef.current = targetResume;
+            }
+
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
               mediaRecoveries += 1;
               hlsInstance.recoverMediaError();
@@ -291,7 +330,8 @@ function NativeStreamVideo({
 
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
               networkRecoveries += 1;
-              hlsInstance.startLoad();
+              // Pass exact `targetResume` to `startLoad(...)` so hls.js NEVER resets seek position to 0:00!
+              hlsInstance.startLoad(targetResume > 0.5 ? targetResume : -1);
               return;
             }
 
@@ -301,10 +341,9 @@ function NativeStreamVideo({
               return;
             }
 
-            // If playback was ALREADY running and a public proxy / signed token expired
-            // mid-episode, seamlessly refresh a brand-new stream at the SAME timestamp
-            // instead of kicking the user to Dailymotion's "forbidden" iframe!
-            if ((resumeTimeRef?.current || 0) > 3 && onRefreshStream) {
+            // If playback or seeking was active and a public proxy / signed token expired,
+            // seamlessly refresh a brand-new stream at the SAME seek timestamp!
+            if (targetResume > 0.5 && onRefreshStream) {
               onRefreshStream();
               return;
             }
@@ -338,7 +377,7 @@ function NativeStreamVideo({
         }
       }
     };
-  }, [streamInfo?.streamUrl, streamInfo?.streamType, activeMp4Url, isMp4ListMode, usingProxySegments]);
+  }, [streamInfo?.streamUrl, effectiveStreamType, forcedHlsUrl, activeMp4Url, isMp4ListMode, usingProxySegments]);
 
   function handleHlsQualityChange(levelIdx) {
     setSelectedLevel(levelIdx);
@@ -351,8 +390,14 @@ function NativeStreamVideo({
   function handleMp4QualityChange(qIdx) {
     const chosen = mp4Qualities[qIdx];
     if (!chosen) return;
-    if (videoRef.current && videoRef.current.currentTime > 0 && resumeTimeRef) {
-      resumeTimeRef.current = videoRef.current.currentTime;
+    const cur = Math.max(
+      videoRef.current?.currentTime || 0,
+      pendingSeekRef.current || 0,
+      resumeTimeRef?.current || 0
+    );
+    if (cur > 0) {
+      pendingSeekRef.current = cur;
+      if (resumeTimeRef) resumeTimeRef.current = cur;
     }
     setSelectedLevel(qIdx);
     setActiveMp4Url(chosen.url);
@@ -367,18 +412,78 @@ function NativeStreamVideo({
         title={title}
         controls
         playsInline
-        onTimeUpdate={(e) => {
+        onSeeking={(e) => {
           const t = e.currentTarget.currentTime;
-          if (resumeTimeRef && t > 1) resumeTimeRef.current = t;
+          if (!Number.isFinite(t)) return;
+          if (t > 2) {
+            lastSeekAttemptRef.current = { target: t, at: Date.now() };
+            pendingSeekRef.current = t;
+            if (resumeTimeRef) resumeTimeRef.current = t;
+          } else if (Date.now() - lastSeekAttemptRef.current.at > 2500) {
+            // Intentional rewind to the start by the user
+            pendingSeekRef.current = t;
+            if (resumeTimeRef) resumeTimeRef.current = t;
+          }
+        }}
+        onSeeked={(e) => {
+          const t = e.currentTarget.currentTime;
+          if (!Number.isFinite(t)) return;
+          const prevAttempt = lastSeekAttemptRef.current;
+          // Detect involuntary MP4 byte-range reset to 0:00 (when an upstream CDN returned HTTP 200 instead of 206 Partial Content!)
+          if (
+            effectiveStreamType === "mp4" &&
+            t < 1.5 &&
+            prevAttempt.target > 8 &&
+            Date.now() - prevAttempt.at < 3000 &&
+            streamInfo?.hlsFallbackUrl &&
+            !forcedHlsUrl
+          ) {
+            if (resumeTimeRef) resumeTimeRef.current = prevAttempt.target;
+            pendingSeekRef.current = prevAttempt.target;
+            setForcedHlsUrl(streamInfo.hlsFallbackUrl);
+            return;
+          }
+          pendingSeekRef.current = t;
+          if (resumeTimeRef && (t > 0.5 || Date.now() - prevAttempt.at > 2500)) {
+            resumeTimeRef.current = t;
+          }
+        }}
+        onTimeUpdate={(e) => {
+          const v = e.currentTarget;
+          if (v.seeking) return;
+          const t = v.currentTime;
+          if (!Number.isFinite(t)) return;
+          if (resumeTimeRef && t > 0.5) {
+            // Do not overwrite a brand-new forward seek target with a pre-seek 0.6s tick
+            if (Date.now() - lastSeekAttemptRef.current.at > 1500 || t >= lastSeekAttemptRef.current.target - 1) {
+              resumeTimeRef.current = t;
+              pendingSeekRef.current = t;
+            }
+          }
         }}
         onEnded={() => {
+          pendingSeekRef.current = 0;
+          lastSeekAttemptRef.current = { target: 0, at: 0 };
           if (resumeTimeRef) resumeTimeRef.current = 0;
           if (onEnded) onEnded();
         }}
         onError={() => {
-          if (!usingProxySegments && onRequestProxySegments) {
+          // When hls.js is attached, let `Hls.Events.ERROR` handle retry/recovery instead of double-triggering on `<video>`
+          if (effectiveStreamType === "hls" && hlsRef.current) {
+            return;
+          }
+          const targetResume = Math.max(
+            pendingSeekRef.current || 0,
+            resumeTimeRef?.current || 0
+          );
+          if (resumeTimeRef && targetResume > 0.5) {
+            resumeTimeRef.current = targetResume;
+          }
+          if (effectiveStreamType === "mp4" && streamInfo?.hlsFallbackUrl && !forcedHlsUrl) {
+            setForcedHlsUrl(streamInfo.hlsFallbackUrl);
+          } else if (!usingProxySegments && onRequestProxySegments) {
             onRequestProxySegments();
-          } else if ((resumeTimeRef?.current || 0) > 3 && onRefreshStream) {
+          } else if (targetResume > 0.5 && onRefreshStream) {
             onRefreshStream();
           } else if (onFatalError) {
             onFatalError();
@@ -1000,6 +1105,7 @@ export default function VideoPlayer({
         streamType: "mp4",
         streamUrl: rd.mp4Qualities[0].url,
         mp4Qualities: rd.mp4Qualities,
+        hlsFallbackUrl: rd.hlsUrl || "",
         poster: rd.poster || "",
         subtitles: subs,
       };
@@ -1023,6 +1129,7 @@ export default function VideoPlayer({
         streamType: "mp4",
         streamUrl: od.mp4Qualities[0].url,
         mp4Qualities: od.mp4Qualities,
+        hlsFallbackUrl: od.hlsUrl || "",
         poster: od.poster || "",
         subtitles: [],
       };
@@ -1295,7 +1402,7 @@ export default function VideoPlayer({
           ) : isDmServer && dmMode === "direct" ? (
             dmDirectState.streamInfo ? (
               <NativeStreamVideo
-                key={`${dmId}-${useProxySegments ? "seg" : "cdn"}-${autoRefreshCount}-${reloadNonce}`}
+                key={`${dmId}-${reloadNonce}`}
                 streamInfo={dmDirectState.streamInfo}
                 videoRef={nativeVideoRef}
                 resumeTimeRef={resumeTimeRef}

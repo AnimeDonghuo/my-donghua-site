@@ -13,6 +13,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Range",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
 };
 
 export async function OPTIONS() {
@@ -178,4 +179,12 @@ export async function GET(request) {
       { status: 500, headers: CORS_HEADERS }
     );
   }
+}
+
+export async function HEAD(request) {
+  const res = await GET(request);
+  return new Response(null, {
+    status: res.status,
+    headers: res.headers,
+  });
 }
