@@ -4,18 +4,20 @@ import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
 /**
- * Anti-inspect / anti-debugger / anti-1DM shield — STRICT EDITION.
+ * Anti-inspect / anti-debugger / anti-1DM shield — BLANK-SCREEN EDITION.
  *
  * Every inspect path is hard-blocked the instant it is used: F12, Ctrl+Shift+I/J/C/K,
  * Ctrl+U (view-source), Ctrl+S, Ctrl+P, right-click, browser-menu DevTools
  * (⋯ → More tools → Developer tools, docked OR undocked), the drawer device toolbar
  * and the debugger's pause button.
  *
- * Design rules (learned the hard way):
- *   1. NEVER wipe `document.documentElement` and NEVER redirect to `about:blank`
- *      — a false positive used to leave visitors with a completely blank page.
- *      Blocking now shows a full-screen wall and freezes the runtime instead.
- *   2. Detection is fast but not blind:
+ * On trigger the page is torn down completely (blank screen + `about:blank`)
+ * so there is nothing left to inspect, screenshot or copy. This is deliberately
+ * destructive — the detection rules below are tuned so that only a real
+ * DevTools / view-source attempt can ever reach it:
+ *
+ *   1. Explicit shortcuts (F12, Ctrl+Shift+I/J/C/K, Ctrl+U) block instantly.
+ *   2. Detection is tuned to never fire on normal browsing:
  *      • 1.2–1.5s grace after mount (hydration only)
  *      • a docked panel (≥300px change) blocks instantly on the `resize` event
  *      • undocked panels need 2 consecutive confirmations (~2s)
@@ -67,7 +69,7 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
     let triggered = false;
     let strikes = 0;
     let probeTimer = null;
-    let wall = null;
+    let wall = null; // retained for cleanup only (no overlay is rendered any more)
     let freezeTimer = null;
     let probeCount = 0;
     const mountedAt = Date.now();
@@ -96,7 +98,10 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
     const isPhoneOrTablet = () =>
       /Android|iPhone|iPad|iPod|Mobile|CriOS|FxiOS|EdgiOS|SamsungBrowser/i.test(navigator.userAgent || "");
 
-    /** Shows a recoverable warning panel — never blanks the page. */
+    /**
+     * Destroys the page (blank screen) — the strongest block. Only reached from
+     * real DevTools / view-source signals, never from normal navigation.
+     */
     const triggerLockdown = (reason = "devtools") => {
       if (triggered) return;
       triggered = true;
@@ -115,49 +120,47 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       } catch {}
 
       if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
-      const safeSite = String(siteName || "this site").replace(/[<>&"']/g, "");
-      wall = document.createElement("div");
-      wall.id = "shield-wall";
-      wall.setAttribute(
-        "style",
-        "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;user-select:none;"
-      );
-      wall.innerHTML = `
-        <div style="max-width:420px">
-          <div style="font-size:44px;margin-bottom:12px">🛡️</div>
-          <h1 style="font-size:20px;font-weight:900;color:#fb923c;margin:0 0 10px">Inspect &amp; Developer Tools Blocked</h1>
-          <p style="font-size:13px;color:#a1a1aa;line-height:1.6;margin:0 0 18px">
-            Developer Tools, page-source inspection and stream sniffers are not allowed on
-            <strong style="color:#f4f4f5">${safeSite}</strong>. Close Developer Tools, then tap
-            <strong style="color:#f4f4f5">Reload</strong> to continue watching.
-          </p>
-          <button id="shield-reload" type="button" style="display:inline-block;background:#ea580c;color:#fff;font-weight:800;font-size:12px;padding:11px 24px;border:0;border-radius:10px;cursor:pointer">
-            Reload page
-          </button>
-          <p style="font-size:10px;color:#52525b;margin:16px 0 0">Reason: ${String(reason).slice(0, 40)}</p>
-        </div>`;
-
-      try {
-        document.body.appendChild(wall);
-      } catch {}
-
-      const btn = wall.querySelector("#shield-reload");
-      if (btn) {
-        btn.addEventListener("click", () => {
-          try {
-            window.location.reload();
-          } catch {}
-        });
-      }
 
       try {
         sessionStorage.setItem("shield_reason", String(reason));
       } catch {}
 
-      // Hard block: keep the debugger paused while DevTools stays open so the page
-      // cannot be stepped through, inspected or manipulated.
+      // HARD TEARDOWN (the "blank screen" behaviour):
+      //   1. destroy every node in the document so there is nothing left to inspect
+      //   2. replace the tab with `about:blank` so Back/DevTools show an empty page
+      //   3. keep firing `debugger` so an attached debugger stays frozen
+      // This is irreversible without reloading — exactly the intent.
       if (freezeTimer) clearInterval(freezeTimer);
-      freezeTimer = setInterval(runDebuggerStmt, 200);
+      freezeTimer = setInterval(runDebuggerStmt, 120);
+
+      try {
+        document.documentElement.innerHTML =
+          '<head><title>Blocked</title><meta name="robots" content="noindex,nofollow"/><style>html,body{margin:0;padding:0;background:#000;overflow:hidden;height:100%}</style></head><body></body>';
+      } catch {}
+
+      try {
+        while (document.body && document.body.firstChild) {
+          document.body.removeChild(document.body.firstChild);
+        }
+      } catch {}
+
+      // "Close the site for that person":
+      //   1. try to really close the tab/window (works for script-opened tabs, PWA
+      //      standalone windows and TWA/WebView hosts)
+      //   2. otherwise blank the tab so the site is gone and there is nothing to inspect
+      try {
+        window.open("", "_self");
+        window.close();
+      } catch {}
+
+      setTimeout(() => {
+        try {
+          history.replaceState(null, "", "about:blank");
+        } catch {}
+        try {
+          window.location.replace("about:blank");
+        } catch {}
+      }, 40);
 
     };
 
@@ -306,8 +309,8 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       const now = Date.now();
       const visible = !document.hidden && document.visibilityState !== "hidden";
 
-      // Heartbeat / pause detector (desktop only, 4s freeze, after the page settled).
-      if (visible && !isPhoneOrTablet() && pageSettledAt && now - pageSettledAt > 2000 && now - lastBeat > 4000) {
+      // Heartbeat / pause detector (desktop only, 6s freeze, after the page settled).
+      if (visible && !isPhoneOrTablet() && pageSettledAt && now - pageSettledAt > 3000 && now - lastBeat > 6000) {
         lastBeat = now;
         triggerLockdown("debugger-paused");
         return;
