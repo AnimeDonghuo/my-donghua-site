@@ -4,18 +4,24 @@ import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
 /**
- * Anti-inspect / anti-debugger / anti-1DM shield — SAFE EDITION.
+ * Anti-inspect / anti-debugger / anti-1DM shield — STRICT EDITION.
+ *
+ * Every inspect path is hard-blocked the instant it is used: F12, Ctrl+Shift+I/J/C/K,
+ * Ctrl+U (view-source), Ctrl+S, Ctrl+P, right-click, browser-menu DevTools
+ * (⋯ → More tools → Developer tools, docked OR undocked), the drawer device toolbar
+ * and the debugger's pause button.
  *
  * Design rules (learned the hard way):
- *   1. NEVER wipe `document.documentElement` and NEVER redirect to `about:blank`.
- *      A false positive used to leave visitors with a completely blank page.
- *      We now only overlay a recoverable warning panel and pause playback.
- *   2. Detection is deliberately conservative:
- *      • 6-second grace period after mount (hydration / slow phones are ignored)
- *      • every signal must fire 3 consecutive times (≈3s) before acting
+ *   1. NEVER wipe `document.documentElement` and NEVER redirect to `about:blank`
+ *      — a false positive used to leave visitors with a completely blank page.
+ *      Blocking now shows a full-screen wall and freezes the runtime instead.
+ *   2. Detection is fast but not blind:
+ *      • 1.2–1.5s grace after mount (hydration only)
+ *      • a docked panel (≥300px change) blocks instantly on the `resize` event
+ *      • undocked panels need 2 consecutive confirmations (~2s)
  *      • huge viewport thresholds so DPI scaling, touchscreens, Edge vertical
- *        tabs, bookmarks bars and scrollbars can never trigger it
- *      • pause detector only on desktop, needs an 8s freeze
+ *        tabs, bookmark bars and scrollbars can never trigger it
+ *      • pause detector only on desktop, needs a 4s freeze
  *   3. The owner can always recover with `?shield=off` (remembered for 24h),
  *      and `/admin` is never shielded.
  *
@@ -62,7 +68,7 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
     let strikes = 0;
     let probeTimer = null;
     let wall = null;
-    let recoveryTimer = null;
+    let freezeTimer = null;
     let probeCount = 0;
     const mountedAt = Date.now();
     let lastBeat = Date.now();
@@ -119,7 +125,7 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       wall.innerHTML = `
         <div style="max-width:420px">
           <div style="font-size:44px;margin-bottom:12px">🛡️</div>
-          <h1 style="font-size:20px;font-weight:900;color:#fb923c;margin:0 0 10px">Developer Tools Detected</h1>
+          <h1 style="font-size:20px;font-weight:900;color:#fb923c;margin:0 0 10px">Inspect &amp; Developer Tools Blocked</h1>
           <p style="font-size:13px;color:#a1a1aa;line-height:1.6;margin:0 0 18px">
             Developer Tools, page-source inspection and stream sniffers are not allowed on
             <strong style="color:#f4f4f5">${safeSite}</strong>. Close Developer Tools, then tap
@@ -148,30 +154,11 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
         sessionStorage.setItem("shield_reason", String(reason));
       } catch {}
 
-      // Self-healing: if the signals disappear (DevTools closed, or this was a
-      // false positive), remove the panel automatically after ~4s of clear ticks.
-      let clearTicks = 0;
-      if (recoveryTimer) clearInterval(recoveryTimer);
-      recoveryTimer = setInterval(() => {
-        let suspicious = false;
-        try {
-          suspicious = measureDockedDevTools() || probeDevToolsConsole();
-        } catch {}
-        if (suspicious) {
-          clearTicks = 0;
-          return;
-        }
-        clearTicks += 1;
-        if (clearTicks >= 2) {
-          clearInterval(recoveryTimer);
-          recoveryTimer = null;
-          if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
-          wall = null;
-          triggered = false;
-          strikes = 0;
-          lastBeat = Date.now();
-        }
-      }, 2000);
+      // Hard block: keep the debugger paused while DevTools stays open so the page
+      // cannot be stepped through, inspected or manipulated.
+      if (freezeTimer) clearInterval(freezeTimer);
+      freezeTimer = setInterval(runDebuggerStmt, 200);
+
     };
 
     const isEditableTarget = (el) => {
@@ -319,24 +306,24 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       const now = Date.now();
       const visible = !document.hidden && document.visibilityState !== "hidden";
 
-      // Heartbeat / pause detector (desktop only, 8s freeze, after the page settled).
-      if (visible && !isPhoneOrTablet() && pageSettledAt && now - pageSettledAt > 4000 && now - lastBeat > 8000) {
+      // Heartbeat / pause detector (desktop only, 4s freeze, after the page settled).
+      if (visible && !isPhoneOrTablet() && pageSettledAt && now - pageSettledAt > 2000 && now - lastBeat > 4000) {
         lastBeat = now;
         triggerLockdown("debugger-paused");
         return;
       }
       if (visible) lastBeat = now;
 
-      // Grace period: ignore everything for the first 6 seconds after mount.
-      if (now - mountedAt < 6000) return;
+      // Short grace period: only long enough to let hydration finish, so a normal
+      // visitor is never hit by a first-paint false positive.
+      if (now - mountedAt < 1500) return;
 
       if (checkScraperEnvironment()) return;
 
-      // Each signal must repeat 3 ticks in a row (≈3s) before we act.
       const docked = measureDockedDevTools();
 
       probeCount += 1;
-      const consoleOpen = probeCount % 3 === 0 ? probeDevToolsConsole() : false;
+      const consoleOpen = probeCount % 2 === 0 ? probeDevToolsConsole() : false;
 
       let t0 = 0;
       let dt = 0;
@@ -346,11 +333,12 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
         dt = performance.now() - t0;
       }
 
-      const debuggerHalted = dt > 300;
+      const debuggerHalted = dt > 200;
 
       if (docked || consoleOpen || debuggerHalted) {
         strikes += 1;
-        if (strikes >= 3) {
+        // Two consecutive confirmations (~1s) is enough: DevTools never "blinks".
+        if (strikes >= 2) {
           triggerLockdown(consoleOpen ? "console-open" : debuggerHalted ? "debugger-halt" : "docked-devtools");
         }
       } else {
@@ -360,14 +348,13 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
 
     let resizeTimer = null;
     const handleResize = () => {
-      if (triggered || Date.now() - mountedAt < 6000) return;
+      if (triggered || Date.now() - mountedAt < 1200) return;
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        // A docked panel fires this instantly; still require 3 confirmations.
-        if (measureDockedDevTools()) {
-          strikes += 1;
-          if (strikes >= 3) triggerLockdown("docked-devtools");
-        }
+        // A docked panel always fires this instantly (≥300px change), so block
+        // immediately — this is the same "hard block" as the old behaviour, but
+        // without wiping the DOM or navigating to about:blank.
+        if (measureDockedDevTools()) triggerLockdown("docked-devtools");
       }, 60);
     };
 
@@ -407,7 +394,7 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       clearTimeout(initialTimer);
       if (resizeTimer) clearTimeout(resizeTimer);
       if (probeTimer) clearInterval(probeTimer);
-      if (recoveryTimer) clearInterval(recoveryTimer);
+      if (freezeTimer) clearInterval(freezeTimer);
       if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
     };
   }, [enabled, pathname, siteName]);
