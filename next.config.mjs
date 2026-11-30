@@ -97,6 +97,18 @@ const nextConfig = {
         ],
       },
       {
+        // Koyeb free-tier relief: let an edge CDN (Cloudflare) hold public HTML so
+        // most visits never touch the 0.1 vCPU container. Applied last, so it wins
+        // over the route's default `no-store` for dynamic pages.
+        source: "/((?!api|admin|_next|.*\\..*).*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400",
+          },
+        ],
+      },
+      {
         // Never let crawlers or caches store the private admin panel
         source: "/admin/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" }],

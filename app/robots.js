@@ -1,7 +1,7 @@
 import { getPublicSiteConfig } from "@/lib/site-config";
 import { getSiteOrigin } from "@/lib/seo";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 86400;
 
 /**
  * Dynamic `robots.txt` for Google / Bing.
@@ -27,10 +27,12 @@ export default async function robots() {
           "/api/publish",
           "/api/telegram/",
           "/my-list",
+          "/trap/",
+          "/honeypot/",
           "/_next/",
         ],
       },
-      { userAgent: "Googlebot", allow: "/", disallow: ["/admin", "/api/", "/my-list"] },
+      { userAgent: "Googlebot", allow: "/", disallow: ["/admin", "/api/", "/my-list", "/trap/"] },
       { userAgent: "Googlebot-Image", allow: "/" },
       { userAgent: "Bingbot", allow: "/", disallow: ["/admin", "/api/", "/my-list"] },
       { userAgent: "DuckDuckBot", allow: "/", disallow: ["/admin", "/api/"] },

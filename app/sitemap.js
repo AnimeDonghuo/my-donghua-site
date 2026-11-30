@@ -2,7 +2,8 @@ import { getSeriesCatalog } from "@/data/catalog";
 import { getPublicSiteConfig } from "@/lib/site-config";
 import { getSiteOrigin, PUBLIC_STATIC_ROUTES } from "@/lib/seo";
 
-export const dynamic = "force-dynamic";
+// Cached for an hour at the edge: Google re-reads it rarely, and this keeps the
+// 0.1 vCPU container free instead of rebuilding the sitemap on every crawl.
 export const revalidate = 3600;
 
 /**

@@ -40,7 +40,12 @@ export async function GET(request) {
       };
     });
 
-    return NextResponse.json({ results });
+    // Cheap edge caching: identical queries are served from the CDN, sparing the
+    // 0.1 vCPU container (search is the most-hit read-only endpoint).
+    return NextResponse.json(
+      { results },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+    );
   } catch (e) {
     return NextResponse.json({ results: [], error: publicError(e, "Search unavailable") }, { status: 500 });
   }

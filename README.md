@@ -83,6 +83,31 @@ The included `Dockerfile` uses a multi-stage Alpine Node.js image with Next.js s
 | Headers | HSTS (2y, preload), CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Permissions-Policy`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off`; `X-Powered-By` removed; `Server` rewritten to `cloudflare-edge`. |
 | `SecurityShield.jsx` | Detects DevTools opened **from the browser menu** (⋯ → More tools → Developer tools), docked *or* undocked: resize-gap detection, console getter probes, debugger timing trap and a heartbeat pause detector. Blocks `F12`, `Ctrl+Shift+I/J/C/K`, `Ctrl+U`, `Ctrl+S`, `Ctrl+P`, right-click and 1DM/Eruda/vConsole sniffers. **Non-destructive by design:** a 6s grace period, 3-strike confirmation, huge (≥300px) viewport thresholds, no DOM wipe and no `about:blank` redirect — it only overlays a recoverable panel that auto-dismisses when the signal disappears. Disabled on `/admin` and `/api/publish`; the owner can also disable it for 24h by visiting any page with `?shield=off` (`?shield=on` re-enables), or permanently via Admin → Settings → Anti-inspect protection. |
 
+### 🍯 Honeypot & decoy layer
+`lib/honeypot.js` + `middleware.js` never say "403" to a scraper — they hand it **fake data**:
+
+- Blocked clients (1DM, IDM, ADM, HTTrack, WebCopier, curl/python/okhttp scripts, empty User-Agent)
+  receive a convincing catalogue page whose stream/download URLs point at `*.invalid` hosts that can
+  never resolve, and the source IP is quietly banned for 2 hours (banned IPs get decoys everywhere).
+- Scanner paths (`/.env`, `/.git`, `/wp-admin`, `/phpmyadmin`, `/backup.zip`, `/db.sql`, `/actuator`, `/cgi-bin`, …)
+  answer `200 OK` with decoy JSON/HTML instead of a 403 fingerprint that confirms the probe worked.
+- Hidden `nofollow` links (`/trap/*`) exist in the page for link-following scrapers only — humans never see
+  them, Google is told to ignore them, and any hit instantly bans the crawler.
+- `/api/player/*` opened directly, or from another site, returns a fake HLS manifest instead of the real one.
+
+Legitimate crawlers and social previews (`Googlebot`, `bingbot`, `DuckDuckBot`, `YandexBot`, `Applebot`,
+`TelegramBot`, `Twitterbot`, `facebookexternalhit`, `Discordbot`) are never decoyed.
+
+### ⚡ Koyeb Free Tier (0.1 vCPU / 512 MB) optimisations
+- `next/image` optimisation disabled (covers are already CDN URLs) — no sharp/squoosh CPU burn.
+- Catalogue, slug, site-config and sitemap caches (stale-while-revalidate) → a page render costs ~0 DB queries.
+- Public HTML is sent with `s-maxage=90, stale-while-revalidate=600, stale-if-error=86400`, so a Cloudflare
+  proxy in front absorbs most traffic; APIs get their own short `s-maxage` (search 60s).
+- `robots.txt` revalidates daily and `sitemap.xml` hourly instead of being rebuilt per crawl.
+- Player resolve endpoints are rate limited and HLS manifests are cached in memory (bounded to 80 entries).
+- `productionBrowserSourceMaps: false`, `poweredByHeader: false` and the server runs with
+  `--max-old-space-size=320`.
+
 ### 🔒 Hiding the hosting provider in the Network tab
 The app itself scrubs every header it controls. The outer Koyeb load balancer still
 adds `server: envoy` (plus `x-envoy-*`) *after* the app responds, and no application

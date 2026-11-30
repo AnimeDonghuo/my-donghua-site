@@ -159,6 +159,18 @@ export default async function RootLayout({ children }) {
           siteName={site.siteName}
         />
 
+        {/*
+          HONEYPOT LINKS — invisible to humans, irresistible to scrapers.
+          Any crawler that follows these hits /trap/* and gets silently banned
+          (see lib/honeypot.js). They are `nofollow`, `aria-hidden` and hidden,
+          and /trap/ is disallowed in robots.txt, so Google never indexes them.
+        */}
+        <div style={{ display: "none" }} aria-hidden="true">
+          <a href="/trap/sitemap-private.xml" rel="nofollow noopener" tabIndex={-1}>Private sitemap</a>
+          <a href="/trap/stream-keys.json" rel="nofollow noopener" tabIndex={-1}>Stream keys</a>
+          <a href="/trap/mirror-list" rel="nofollow noopener" tabIndex={-1}>Mirror list</a>
+        </div>
+
         <div id="app-protected-shell" className="min-h-screen flex flex-col justify-between">
           <Navbar
             siteName={site.siteName}
