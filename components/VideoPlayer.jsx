@@ -12,6 +12,7 @@ import {
   getRumbleEmbedId,
   isOkRuUrl,
   getOkRuVideoId,
+  isOdyseeUrl,
 } from "@/lib/embed-url";
 
 /* ------------------------------------------------------------------ */
@@ -539,6 +540,14 @@ export default function VideoPlayer({
     error: "",
   });
 
+  // Odysee state (defaults to "direct" native MP4/HLS via `/api/player/odysee` so Odysee's 404 SPA screen never appears!)
+  const [odyseeMode, setOdyseeMode] = useState("direct");
+  const [odyseeState, setOdyseeState] = useState({
+    loading: false,
+    data: null,
+    error: "",
+  });
+
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
   const resumeTimeRef = useRef(0);
@@ -637,6 +646,10 @@ export default function VideoPlayer({
   const okruVideoId = !isDmServer && !isRumbleServer && currentSrc ? getOkRuVideoId(currentSrc) : null;
   const isOkruServer = Boolean(currentServer && okruVideoId && isOkRuUrl(currentSrc));
 
+  const isOdyseeServer = Boolean(
+    currentServer && !isDmServer && !isRumbleServer && !isOkruServer && isOdyseeUrl(currentSrc)
+  );
+
   // Reset per-episode / per-server transient states
   useEffect(() => {
     resumeTimeRef.current = 0;
@@ -645,7 +658,63 @@ export default function VideoPlayer({
     setDmMode("embed");
     setRumbleMode("direct");
     setOkruMode("direct");
+    setOdyseeMode("direct");
   }, [currentSrc, activeIndex]);
+
+  // ---------------- ODYSEE RESOLUTION (`odysee.com/...` -> Direct MP4/HLS + Canonical Claim ID Embed) ----------------
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOdyseeServer || !currentSrc) {
+      setOdyseeState({ loading: false, data: null, error: "" });
+      return;
+    }
+
+    setOdyseeState({ loading: true, data: null, error: "" });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+
+    (async () => {
+      try {
+        const qs = new URLSearchParams({ url: currentSrc });
+        if (reloadNonce > 0) qs.set("refresh", "1");
+        const res = await fetch(`/api/player/odysee?${qs.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (res.ok && json?.ok) {
+          setOdyseeState({ loading: false, data: json, error: "" });
+          if (!json.streamUrl && json.found !== false) {
+            setOdyseeMode("embed");
+          }
+        } else {
+          setOdyseeState({
+            loading: false,
+            data: null,
+            error: json?.error || "Could not resolve Odysee video",
+          });
+          setOdyseeMode("embed");
+        }
+      } catch {
+        if (cancelled) return;
+        setOdyseeState({
+          loading: false,
+          data: null,
+          error: "Odysee resolution timed out",
+        });
+        setOdyseeMode("embed");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOdyseeServer, currentSrc, reloadNonce]);
 
   // ---------------- OK.RU RESOLUTION (`ok.ru/video/<id>` -> Same-Origin Direct HD MP4/HLS + Embed) ----------------
   useEffect(() => {
@@ -913,6 +982,8 @@ export default function VideoPlayer({
     } else {
       embedSrc = ""; // Never put a bare Rumble watch page into an iframe (X-Frame-Options black screen!)
     }
+  } else if (isOdyseeServer && odyseeState.data?.embedUrl) {
+    embedSrc = odyseeState.data.embedUrl;
   }
 
   // Build native stream payload for Rumble when in "direct" mode
@@ -964,6 +1035,22 @@ export default function VideoPlayer({
         subtitles: [],
       };
     }
+  }
+
+  // Build native stream payload for Odysee (plays directly from `odycdn.com` via `/api/player/odysee`, bypassing Odysee's 404 SPA!)
+  let odyseeStreamInfo = null;
+  if (isOdyseeServer && odyseeState.data?.streamUrl) {
+    const ody = odyseeState.data;
+    odyseeStreamInfo = {
+      streamType: ody.streamType === "hls" ? "hls" : "mp4",
+      streamUrl: ody.streamUrl,
+      mp4Qualities:
+        ody.streamType === "hls"
+          ? []
+          : [{ quality: "HD", label: "HD", url: ody.streamUrl }],
+      poster: ody.poster || "",
+      subtitles: [],
+    };
   }
 
   function handleMidStreamRefresh() {
@@ -1135,6 +1222,76 @@ export default function VideoPlayer({
                 </a>
               </div>
             )
+          ) : isOdyseeServer ? (
+            odyseeMode === "direct" && odyseeStreamInfo ? (
+              <NativeStreamVideo
+                key={`odysee-direct-${odyseeState.data?.claimId || currentSrc}-${reloadNonce}`}
+                streamInfo={odyseeStreamInfo}
+                videoRef={nativeVideoRef}
+                resumeTimeRef={resumeTimeRef}
+                title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
+                usingProxySegments={true}
+                onFatalError={() => setOdyseeMode("embed")}
+                onEnded={() => {
+                  if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+                }}
+              />
+            ) : odyseeState.loading ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
+                <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+                <p className="text-xs font-bold text-zinc-200">
+                  Connecting Odysee Direct HD stream…
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOdyseeMode("embed")}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1 text-[11px] font-semibold text-zinc-300 hover:border-orange-500 hover:text-white transition"
+                >
+                  Switch to Odysee Embed
+                </button>
+              </div>
+            ) : odyseeState.data?.found === false ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+                <span className="text-3xl">⚠️</span>
+                <p className="text-sm font-bold text-white">
+                  This Odysee mirror was removed or unpublished by the uploader.
+                </p>
+                <p className="text-xs text-zinc-400 max-w-md">
+                  Select another server in the <strong className="text-orange-400">Server</strong> dropdown below (e.g. Dailymotion, Rumble, or Ok.ru) for instant playback!
+                </p>
+                {servers.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveIndex((prev) => (prev + 1) % servers.length)}
+                    className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 transition shadow"
+                  >
+                    ▶ Switch to Next Working Server
+                  </button>
+                )}
+              </div>
+            ) : embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`odysee-embed-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || `${siteName} Video Player`}
+                className="h-full w-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-6 text-center">
+                <p className="text-sm font-bold text-white">Could not load Odysee video automatically.</p>
+                <a
+                  href={currentSrc}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 transition"
+                >
+                  ▶ Open Video on Odysee
+                </a>
+              </div>
+            )
           ) : isDmServer && dmMode === "direct" ? (
             dmDirectState.streamInfo ? (
               <NativeStreamVideo
@@ -1258,6 +1415,22 @@ export default function VideoPlayer({
               title="Switch between Same-Origin Direct HD Stream (bypasses ISP connection resets) and OK.ru Embed"
             >
               {okruMode === "direct" ? "⚡ Direct HD (ISP Bypass)" : "🌐 OK.ru Embed"}
+            </button>
+          )}
+
+          {/* Odysee Direct HD <-> Odysee Embed Toggle */}
+          {isOdyseeServer && odyseeStreamInfo && (
+            <button
+              type="button"
+              onClick={() => setOdyseeMode((m) => (m === "direct" ? "embed" : "direct"))}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                odyseeMode === "direct"
+                  ? "border-emerald-600/60 bg-emerald-950/50 text-emerald-300 hover:bg-emerald-900/50"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
+              }`}
+              title="Switch between Direct Ad-Free Odysee CDN Stream and Odysee Embed"
+            >
+              {odyseeMode === "direct" ? "⚡ Direct HD" : "🌐 Odysee Embed"}
             </button>
           )}
         </div>

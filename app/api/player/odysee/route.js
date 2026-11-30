@@ -1,0 +1,176 @@
+import { NextResponse } from "next/server";
+import { isOdyseeUrl } from "@/lib/embed-url";
+import {
+  extractOdyseeVideo,
+  isAllowedOdyseeCdnHost,
+} from "@/lib/odysee-resolver";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Headers": "Range",
+};
+
+export async function OPTIONS() {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
+function rewriteOdyseeM3u8(body = "", baseUrl = "") {
+  return String(body)
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g, (_, uri) => {
+          try {
+            const abs = new URL(uri, baseUrl).toString();
+            const qs = new URLSearchParams({ stream: "1", u: abs });
+            return `URI="/api/player/odysee?${qs.toString()}"`;
+          } catch {
+            return `URI="${uri}"`;
+          }
+        });
+      }
+      try {
+        const abs = new URL(trimmed, baseUrl).toString();
+        const qs = new URLSearchParams({ stream: "1", u: abs });
+        return `/api/player/odysee?${qs.toString()}`;
+      } catch {
+        return line;
+      }
+    })
+    .join("\n");
+}
+
+/**
+ * Mode 1 — Resolve Odysee metadata & direct stream:
+ *   `GET /api/player/odysee?url=<odysee_watch_or_embed_url>[&refresh=1]`
+ *   Resolves ANY Odysee URL (even with `%24/embed/`, renamed channels, or old hashes!)
+ *   into:
+ *     - `directStreamUrl`: same-origin native MP4/HLS stream (`/api/player/odysee?stream=1&u=...`)
+ *       that plays directly inside `<NativeStreamVideo>` — completely immune to Odysee's
+ *       embedded SPA 404 screen!
+ *     - `embedUrl`: canonical `https://odysee.com/$/embed/<name>/<40-char-claimId>` fallback.
+ *
+ * Mode 2 — Stream byte-ranges / HLS playlists from Odysee CDN (`odycdn.com`):
+ *   `GET /api/player/odysee?stream=1&u=<odycdn_url>`
+ */
+export async function GET(request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const isStream = searchParams.get("stream") === "1";
+
+    if (isStream) {
+      const targetUrl = (searchParams.get("u") || "").trim();
+      if (!targetUrl || !isAllowedOdyseeCdnHost(targetUrl)) {
+        return NextResponse.json(
+          { error: "Missing or disallowed Odysee CDN URL" },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+
+      const range = request.headers.get("range") || "";
+      const reqHeaders = {
+        "User-Agent": UA,
+        Accept: "*/*",
+        Referer: "https://odysee.com/",
+        Origin: "https://odysee.com",
+      };
+      if (range) reqHeaders.Range = range;
+
+      const upstreamRes = await fetch(targetUrl, {
+        redirect: "follow",
+        headers: reqHeaders,
+      });
+
+      if (!upstreamRes.ok && upstreamRes.status !== 206) {
+        return NextResponse.json(
+          { error: `Odysee CDN returned HTTP ${upstreamRes.status}` },
+          { status: 502, headers: CORS_HEADERS }
+        );
+      }
+
+      const contentType = (upstreamRes.headers.get("content-type") || "").toLowerCase();
+      const finalBaseUrl = upstreamRes.url || targetUrl;
+      const looksLikeM3u8 =
+        /mpegurl|m3u8/i.test(contentType) || /\.m3u8(\?|$)/i.test(finalBaseUrl);
+
+      if (looksLikeM3u8) {
+        const text = await upstreamRes.text();
+        if (text.trimStart().startsWith("#EXTM3U")) {
+          const rewritten = rewriteOdyseeM3u8(text, finalBaseUrl);
+          return new Response(rewritten, {
+            status: 200,
+            headers: {
+              ...CORS_HEADERS,
+              "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+      }
+
+      const passthroughHeaders = new Headers(CORS_HEADERS);
+      passthroughHeaders.set("Content-Type", contentType || "video/mp4");
+      for (const h of ["content-length", "content-range", "accept-ranges", "etag"]) {
+        const val = upstreamRes.headers.get(h);
+        if (val) passthroughHeaders.set(h, val);
+      }
+      if (!passthroughHeaders.has("accept-ranges")) {
+        passthroughHeaders.set("Accept-Ranges", "bytes");
+      }
+
+      return new Response(upstreamRes.body, {
+        status: upstreamRes.status,
+        headers: passthroughHeaders,
+      });
+    }
+
+    // Mode 1: Resolve Odysee URL
+    const rawUrl = (searchParams.get("url") || "").trim();
+    const forceRefresh = searchParams.get("refresh") === "1";
+
+    if (!rawUrl || !isOdyseeUrl(rawUrl)) {
+      return NextResponse.json(
+        { ok: false, error: "Valid odysee.com URL required" },
+        { status: 400 }
+      );
+    }
+
+    const resolved = await extractOdyseeVideo(rawUrl, { forceRefresh });
+    if (!resolved) {
+      return NextResponse.json(
+        { ok: false, error: "Could not resolve Odysee URL" },
+        { status: 502 }
+      );
+    }
+
+    const proxiedStreamUrl = resolved.streamUrl
+      ? `/api/player/odysee?${new URLSearchParams({
+          stream: "1",
+          u: resolved.streamUrl,
+        }).toString()}`
+      : "";
+
+    return NextResponse.json({
+      ok: true,
+      found: resolved.found,
+      claimId: resolved.claimId || "",
+      title: resolved.title || "",
+      poster: resolved.poster || "",
+      embedUrl: resolved.embedUrl,
+      streamType: resolved.streamType || "mp4",
+      streamUrl: proxiedStreamUrl,
+      rawStreamUrl: resolved.streamUrl || "",
+    });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
+  }
+}
