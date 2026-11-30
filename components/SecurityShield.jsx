@@ -4,33 +4,27 @@ import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
 /**
- * Multi-vector anti-inspect / anti-debugger / anti-1DM shield.
+ * Anti-inspect / anti-debugger / anti-1DM shield — SAFE EDITION.
  *
- * Covers the exact bypass routes people use against "no right click" scripts:
+ * Design rules (learned the hard way):
+ *   1. NEVER wipe `document.documentElement` and NEVER redirect to `about:blank`.
+ *      A false positive used to leave visitors with a completely blank page.
+ *      We now only overlay a recoverable warning panel and pause playback.
+ *   2. Detection is deliberately conservative:
+ *      • 6-second grace period after mount (hydration / slow phones are ignored)
+ *      • every signal must fire 3 consecutive times (≈3s) before acting
+ *      • huge viewport thresholds so DPI scaling, touchscreens, Edge vertical
+ *        tabs, bookmarks bars and scrollbars can never trigger it
+ *      • pause detector only on desktop, needs an 8s freeze
+ *   3. The owner can always recover with `?shield=off` (remembered for 24h),
+ *      and `/admin` is never shielded.
  *
- *  A. Browser menu -> ⋯ More tools -> Developer tools (Edge / Chrome / Brave / Opera)
- *     • `resize` listener: fires the instant a docked panel appears (0 ms reaction).
- *     • DPI/baseline-normalised `outerWidth - innerWidth` + `outerHeight - innerHeight`
- *       measurement, so 125% / 150% Windows scaling and touchscreen laptops no longer
- *       produce false negatives (the old code skipped the whole check when
- *       `navigator.maxTouchPoints > 0`, which is most modern Windows laptops).
- *     • Undocked DevTools window: detected with console object-getter traps
- *       (`HTMLImageElement.id`, `RegExp.toString`, `Error.stack`) which only ever
- *       execute when a DevTools console prints the object.
- *
- *  B. Pausing the debugger to read state
- *     • Heartbeat pause detector: if the timer loop is suspended for > 1.2 s while the
- *       page is visible, DevTools paused the runtime -> immediate teardown.
- *     • Live `debugger` statement trap with a timing check (> 90 ms = a debugger was
- *       attached and actually halted execution).
- *
- *  C. `Ctrl+U` / `view-source:` / `Ctrl+S` / `Ctrl+P` (save whole DOM) and F12 / Ctrl+Shift+I-J-C-K
- *     • Cancel + wipe.
- *
- *  D. 1DM / IDM / ADM / Eruda / vConsole sniffers
- *     • UA + injected-inspector detection, plus all media pipelines are destroyed.
- *
- * Automatically disabled on `/admin` and `/api/publish` so the owner keeps full access.
+ * Detection layers:
+ *   • `resize` + viewport gap maths → docked DevTools (incl. Edge ⋯ More tools)
+ *   • console getter probes → undocked DevTools window
+ *   • `debugger` timing + heartbeat freeze → paused debugger
+ *   • F12 / Ctrl+Shift+I-J-C-K / Ctrl+U-S-P / right-click / deep-copy blocking
+ *   • 1DM / IDM / ADM / Eruda / vConsole detection
  */
 export default function SecurityShield({ enabled = true, siteName = "Protected Stream" }) {
   const pathname = usePathname();
@@ -38,40 +32,66 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
   useEffect(() => {
     if (!enabled) return;
     if (typeof window === "undefined") return;
-    if (pathname && (pathname.startsWith("/admin") || pathname.startsWith("/api/publish"))) {
-      return;
-    }
+    if (pathname && (pathname.startsWith("/admin") || pathname.startsWith("/api/publish"))) return;
 
+    // ---------- owner escape hatches ----------
+    const SAFE_KEY = "shield-safe-mode-until";
+    let safeUntil = 0;
+    try {
+      safeUntil = Number(localStorage.getItem(SAFE_KEY) || 0);
+    } catch {}
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("shield") === "off") {
+        localStorage.setItem(SAFE_KEY, String(Date.now() + 24 * 60 * 60 * 1000));
+        safeUntil = Date.now() + 24 * 60 * 60 * 1000;
+        params.delete("shield");
+        const qs = params.toString();
+        history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+      } else if (params.get("shield") === "on") {
+        localStorage.removeItem(SAFE_KEY);
+        safeUntil = 0;
+      }
+    } catch {}
+
+    if (safeUntil > Date.now()) return;
+
+    // ---------- shared state ----------
     let triggered = false;
-    let freezeTimer = null;
+    let strikes = 0;
     let probeTimer = null;
+    let wall = null;
+    let recoveryTimer = null;
+    let probeCount = 0;
+    const mountedAt = Date.now();
     let lastBeat = Date.now();
+    let pageSettledAt = 0;
 
-    // Capture the real console methods BEFORE we silence them, because the
-    // DevTools-open detector must still be able to print its probe object.
     const rawConsole = {
       log: console.log ? console.log.bind(console) : null,
-      table: console.table ? console.table.bind(console) : null,
-      dir: console.dir ? console.dir.bind(console) : null,
       clear: console.clear ? console.clear.bind(console) : null,
     };
 
     const noop = () => {};
     try {
-      for (const k of ["log", "info", "debug", "warn", "error", "table", "dir", "dirxml", "trace", "group", "groupEnd"]) {
+      for (const k of ["log", "info", "debug", "warn", "table", "dir", "dirxml", "trace", "group", "groupEnd"]) {
         if (typeof console[k] === "function") console[k] = noop;
       }
     } catch {}
 
     const runDebuggerStmt = () => {
       try {
-        // Built dynamically so simple source filters cannot strip the statement.
         const Fn = [].constructor.constructor;
         Fn("de" + "bu" + "gg" + "er")();
       } catch {}
     };
 
-    const triggerLockdown = () => {
+    const isPhoneOrTablet = () =>
+      /Android|iPhone|iPad|iPod|Mobile|CriOS|FxiOS|EdgiOS|SamsungBrowser/i.test(navigator.userAgent || "");
+
+    /** Shows a recoverable warning panel — never blanks the page. */
+    const triggerLockdown = (reason = "devtools") => {
       if (triggered) return;
       triggered = true;
 
@@ -79,44 +99,79 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
         rawConsole.clear && rawConsole.clear();
       } catch {}
 
-      // Kill playback + embeds immediately so nothing can be captured/recorded.
+      // Stop playback so nothing can be screen-captured or sniffed.
       try {
         document.querySelectorAll("video, audio").forEach((el) => {
           try {
             el.pause();
-            el.removeAttribute("src");
-            while (el.firstChild) el.removeChild(el.firstChild);
-            el.load();
-          } catch {}
-        });
-        document.querySelectorAll("iframe").forEach((f) => {
-          try {
-            f.src = "about:blank";
-            f.remove();
           } catch {}
         });
       } catch {}
 
+      if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
       const safeSite = String(siteName || "this site").replace(/[<>&"']/g, "");
+      wall = document.createElement("div");
+      wall.id = "shield-wall";
+      wall.setAttribute(
+        "style",
+        "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;user-select:none;"
+      );
+      wall.innerHTML = `
+        <div style="max-width:420px">
+          <div style="font-size:44px;margin-bottom:12px">🛡️</div>
+          <h1 style="font-size:20px;font-weight:900;color:#fb923c;margin:0 0 10px">Developer Tools Detected</h1>
+          <p style="font-size:13px;color:#a1a1aa;line-height:1.6;margin:0 0 18px">
+            Developer Tools, page-source inspection and stream sniffers are not allowed on
+            <strong style="color:#f4f4f5">${safeSite}</strong>. Close Developer Tools, then tap
+            <strong style="color:#f4f4f5">Reload</strong> to continue watching.
+          </p>
+          <button id="shield-reload" type="button" style="display:inline-block;background:#ea580c;color:#fff;font-weight:800;font-size:12px;padding:11px 24px;border:0;border-radius:10px;cursor:pointer">
+            Reload page
+          </button>
+          <p style="font-size:10px;color:#52525b;margin:16px 0 0">Reason: ${String(reason).slice(0, 40)}</p>
+        </div>`;
+
       try {
-        document.documentElement.innerHTML = `<head><title>Session Terminated</title><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex,nofollow"/></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;user-select:none;"><div><div style="font-size:44px;margin-bottom:12px;">🛡️</div><h1 style="font-size:20px;font-weight:900;margin:0 0 8px;color:#fb923c;">Protected Session Closed</h1><p style="font-size:13px;color:#a1a1aa;max-width:400px;margin:0 auto 18px;line-height:1.55;">Developer Tools, page-source inspection and external stream sniffers are strictly prohibited on <strong>${safeSite}</strong>. Close Developer Tools, then reload to continue watching.</p><a href="/" rel="nofollow" style="display:inline-block;background:#ea580c;color:#fff;text-decoration:none;font-weight:800;font-size:12px;padding:10px 22px;border-radius:10px;">Return to Homepage</a></div></body>`;
+        document.body.appendChild(wall);
       } catch {}
 
-      // Keep halting the runtime while DevTools stays open.
-      freezeTimer = setInterval(runDebuggerStmt, 60);
+      const btn = wall.querySelector("#shield-reload");
+      if (btn) {
+        btn.addEventListener("click", () => {
+          try {
+            window.location.reload();
+          } catch {}
+        });
+      }
 
       try {
-        window.close();
+        sessionStorage.setItem("shield_reason", String(reason));
       } catch {}
 
-      setTimeout(() => {
+      // Self-healing: if the signals disappear (DevTools closed, or this was a
+      // false positive), remove the panel automatically after ~4s of clear ticks.
+      let clearTicks = 0;
+      if (recoveryTimer) clearInterval(recoveryTimer);
+      recoveryTimer = setInterval(() => {
+        let suspicious = false;
         try {
-          history.replaceState(null, "", "about:blank");
+          suspicious = measureDockedDevTools() || probeDevToolsConsole();
         } catch {}
-        try {
-          window.location.replace("about:blank");
-        } catch {}
-      }, 60);
+        if (suspicious) {
+          clearTicks = 0;
+          return;
+        }
+        clearTicks += 1;
+        if (clearTicks >= 2) {
+          clearInterval(recoveryTimer);
+          recoveryTimer = null;
+          if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
+          wall = null;
+          triggered = false;
+          strikes = 0;
+          lastBeat = Date.now();
+        }
+      }, 2000);
     };
 
     const isEditableTarget = (el) => {
@@ -129,7 +184,6 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       if (isEditableTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      return false;
     };
 
     const handleDragStart = (e) => {
@@ -139,11 +193,12 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
 
     const handleCopyCut = (e) => {
       if (isEditableTarget(e.target)) return;
-      // Block whole-DOM copy scraping, keep normal short selections usable.
       if (String(window.getSelection?.() || "").length > 350) e.preventDefault();
     };
 
+    // Explicit user shortcuts: instant block (no false-positive risk).
     const handleKeyDown = (e) => {
+      if (triggered) return;
       const key = String(e.key || "").toUpperCase();
       const code = e.keyCode || e.which;
       const ctrlOrMeta = Boolean(e.ctrlKey || e.metaKey);
@@ -152,40 +207,31 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       if (key === "F12" || code === 123) {
         e.preventDefault();
         e.stopPropagation();
-        triggerLockdown();
-        return false;
+        triggerLockdown("F12");
+        return;
       }
-
       if (ctrlOrMeta && shiftOrAlt && ["I", "J", "C", "K", "E"].includes(key)) {
         e.preventDefault();
         e.stopPropagation();
-        triggerLockdown();
-        return false;
+        triggerLockdown("shortcut");
+        return;
       }
-
-      if (e.shiftKey && (key === "F10" || code === 121)) {
-        e.preventDefault();
-        e.stopPropagation();
-        return false;
-      }
-
       if (ctrlOrMeta && !e.altKey && ["U", "S", "P"].includes(key)) {
         e.preventDefault();
         e.stopPropagation();
-        if (key === "U") triggerLockdown();
-        return false;
+        if (key === "U") triggerLockdown("view-source");
+        return;
+      }
+      if (e.shiftKey && (key === "F10" || code === 121)) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
-
-    // Real phones/tablets are excluded from viewport-gap maths (their browser UI
-    // makes outer/inner differences meaningless) — but touchscreen Windows
-    // laptops are NOT excluded any more.
-    const isPhoneOrTablet = () => /Android|iPhone|iPad|iPod|Mobile|CriOS|FxiOS|EdgiOS/i.test(navigator.userAgent || "");
 
     const checkScraperEnvironment = () => {
       const ua = navigator.userAgent || "";
       if (/\b(1DM|1DM\+|IDM|ADM|LJ\s*Video|WebVideoCaster|SoulBrowser)\b/i.test(ua)) {
-        triggerLockdown();
+        triggerLockdown("downloader-browser");
         return true;
       }
       if (
@@ -193,10 +239,9 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
         window.__ERUDA ||
         window.VConsole ||
         document.getElementById("eruda") ||
-        document.getElementById("__vconsole") ||
-        document.querySelector('[class*="eruda-"], [id^="__vconsole"]')
+        document.getElementById("__vconsole")
       ) {
-        triggerLockdown();
+        triggerLockdown("injected-inspector");
         return true;
       }
       return false;
@@ -205,6 +250,12 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
     let baselineWidthGap = null;
     let baselineHeightGap = null;
 
+    /**
+     * Docked DevTools detection.
+     * Thresholds are intentionally huge (≥300px), because a real docked panel is
+     * 400px+ on desktop. Anything smaller is browser chrome (sidebars, bookmark
+     * bars, scrollbars, DPI rounding) and must NOT be treated as DevTools.
+     */
     const measureDockedDevTools = () => {
       if (isPhoneOrTablet()) return false;
       if (document.fullscreenElement || document.webkitFullscreenElement) return false;
@@ -215,8 +266,6 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       const ih = window.innerHeight || 0;
       if (ow <= 0 || oh <= 0 || iw <= 0 || ih <= 0) return false;
 
-      // Normalise across DPI scaling: Chromium can report outer sizes in
-      // device pixels while inner sizes stay in CSS pixels (and vice versa).
       const dpr = window.devicePixelRatio || 1;
       const rawW = ow - iw;
       const scaledW = ow - Math.round(iw * dpr);
@@ -226,96 +275,100 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       const scaledH = oh - Math.round(ih * dpr);
       const heightGap = Math.abs(rawH) <= Math.abs(scaledH) ? rawH : scaledH;
 
-      // Learn the normal browser-chrome thickness (side borders / vertical-tab rail
-      // / address bar) while DevTools is definitely closed.
-      if (baselineWidthGap === null && widthGap >= 0 && widthGap < 140) baselineWidthGap = widthGap;
-      if (baselineHeightGap === null && heightGap >= 0 && heightGap < 200) baselineHeightGap = heightGap;
+      // Learn "normal browser chrome" once, only from clearly-sane values.
+      if (baselineWidthGap === null && widthGap >= 0 && widthGap < 180) baselineWidthGap = widthGap;
+      if (baselineHeightGap === null && heightGap >= 0 && heightGap < 260) baselineHeightGap = heightGap;
 
-      const widthJump = baselineWidthGap !== null ? widthGap - baselineWidthGap : widthGap;
-      const heightJump = baselineHeightGap !== null ? heightGap - baselineHeightGap : heightGap;
+      const widthJump = baselineWidthGap !== null ? widthGap - baselineWidthGap : 0;
+      const heightJump = baselineHeightGap !== null ? heightGap - baselineHeightGap : 0;
 
-      // A docked DevTools panel is essentially never thinner than 260px (side dock)
-      // or 240px (bottom dock); normal chrome stays well under that.
-      return widthGap > 260 || heightGap > 240 || widthJump > 160 || heightJump > 160;
+      return widthGap > 340 || heightGap > 320 || widthJump > 260 || heightJump > 260;
     };
 
-    // Console probe that ONLY executes when a DevTools console renders the object.
+    /** Console-only object getters: execute only when a DevTools console prints them. */
     const probeDevToolsConsole = () => {
-      if (!rawConsole.log) return;
+      if (!rawConsole.log) return false;
       try {
-        const probeImg = new Image();
         let fired = false;
-        Object.defineProperty(probeImg, "id", {
+        const img = document.createElement("img");
+        Object.defineProperty(img, "id", {
           get() {
             fired = true;
-            return "probe";
+            return "p";
           },
           configurable: true,
         });
-        rawConsole.log(probeImg);
+        rawConsole.log(img);
         if (fired) return true;
 
-        const probeRe = /probe/;
-        probeRe.toString = function toString() {
+        const re = /p/;
+        re.toString = function toString() {
           fired = true;
-          return "/probe/";
+          return "/p/";
         };
-        rawConsole.log(probeRe);
-        if (fired) return true;
-
-        const probeErr = new Error("probe");
-        Object.defineProperty(probeErr, "stack", {
-          get() {
-            fired = true;
-            return "";
-          },
-          configurable: true,
-        });
-        rawConsole.log(probeErr);
-        if (fired) return true;
-      } catch {}
-      return false;
+        rawConsole.log(re);
+        return fired;
+      } catch {
+        return false;
+      }
     };
-
-    let probeCount = 0;
 
     const tick = () => {
       if (triggered) return;
 
-      // Pause detector: if the loop was frozen for over 2.5s while the page was
-      // visible, someone used "Pause script execution" in DevTools.
       const now = Date.now();
-      if (!document.hidden && now - lastBeat > 2500) {
+      const visible = !document.hidden && document.visibilityState !== "hidden";
+
+      // Heartbeat / pause detector (desktop only, 8s freeze, after the page settled).
+      if (visible && !isPhoneOrTablet() && pageSettledAt && now - pageSettledAt > 4000 && now - lastBeat > 8000) {
         lastBeat = now;
-        triggerLockdown();
+        triggerLockdown("debugger-paused");
         return;
       }
-      lastBeat = now;
+      if (visible) lastBeat = now;
+
+      // Grace period: ignore everything for the first 6 seconds after mount.
+      if (now - mountedAt < 6000) return;
 
       if (checkScraperEnvironment()) return;
-      if (measureDockedDevTools()) {
-        triggerLockdown();
-        return;
-      }
-      // The console probe is cheap but noisy — run it every third tick.
+
+      // Each signal must repeat 3 ticks in a row (≈3s) before we act.
+      const docked = measureDockedDevTools();
+
       probeCount += 1;
-      if (probeCount % 3 === 0 && probeDevToolsConsole()) {
-        triggerLockdown();
-        return;
+      const consoleOpen = probeCount % 3 === 0 ? probeDevToolsConsole() : false;
+
+      let t0 = 0;
+      let dt = 0;
+      if (!isPhoneOrTablet()) {
+        t0 = performance.now();
+        runDebuggerStmt();
+        dt = performance.now() - t0;
       }
 
-      const t0 = performance.now();
-      runDebuggerStmt();
-      if (performance.now() - t0 > 90) triggerLockdown();
+      const debuggerHalted = dt > 300;
+
+      if (docked || consoleOpen || debuggerHalted) {
+        strikes += 1;
+        if (strikes >= 3) {
+          triggerLockdown(consoleOpen ? "console-open" : debuggerHalted ? "debugger-halt" : "docked-devtools");
+        }
+      } else {
+        strikes = 0;
+      }
     };
 
     let resizeTimer = null;
     const handleResize = () => {
-      if (triggered) return;
+      if (triggered || Date.now() - mountedAt < 6000) return;
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        if (measureDockedDevTools()) triggerLockdown();
-      }, 50);
+        // A docked panel fires this instantly; still require 3 confirmations.
+        if (measureDockedDevTools()) {
+          strikes += 1;
+          if (strikes >= 3) triggerLockdown("docked-devtools");
+        }
+      }, 60);
     };
 
     document.addEventListener("contextmenu", handleContextMenu, { capture: true });
@@ -326,14 +379,20 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
     window.addEventListener("resize", handleResize, { passive: true });
     window.addEventListener("focus", handleResize, { passive: true });
 
-    // Never let a backgrounded tab (throttled timers) look like a debugger pause.
     const handleVisibility = () => {
       lastBeat = Date.now();
     };
     document.addEventListener("visibilitychange", handleVisibility);
 
-    const initialTimer = setTimeout(tick, 250);
-    probeTimer = setInterval(tick, 900);
+    const markSettled = () => {
+      pageSettledAt = Date.now();
+      lastBeat = Date.now();
+    };
+    if (document.readyState === "complete") markSettled();
+    else window.addEventListener("load", markSettled, { once: true });
+
+    const initialTimer = setTimeout(tick, 1200);
+    probeTimer = setInterval(tick, 1000);
 
     return () => {
       document.removeEventListener("contextmenu", handleContextMenu, { capture: true });
@@ -343,11 +402,13 @@ export default function SecurityShield({ enabled = true, siteName = "Protected S
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
       window.removeEventListener("resize", handleResize);
       window.removeEventListener("focus", handleResize);
+      window.removeEventListener("load", markSettled);
       document.removeEventListener("visibilitychange", handleVisibility);
       clearTimeout(initialTimer);
       if (resizeTimer) clearTimeout(resizeTimer);
       if (probeTimer) clearInterval(probeTimer);
-      if (freezeTimer) clearInterval(freezeTimer);
+      if (recoveryTimer) clearInterval(recoveryTimer);
+      if (wall && wall.parentNode) wall.parentNode.removeChild(wall);
     };
   }, [enabled, pathname, siteName]);
 

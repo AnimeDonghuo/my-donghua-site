@@ -87,7 +87,10 @@ const nextConfig = {
               "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self'",
-              "frame-ancestors 'self'",
+              // Allows the Arena preview sandbox to frame the site while still
+              // blocking third-party clickjacking (CSP frame-ancestors supersedes
+              // the legacy X-Frame-Options header).
+              "frame-ancestors 'self' https://*.e2b.app",
               "upgrade-insecure-requests",
             ].join("; "),
           },

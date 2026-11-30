@@ -11,8 +11,9 @@ import { NextResponse } from "next/server";
  * 2. Blocks exploit path probes (`/.env`, `/.git`, `/wp-admin`, `/wp-login.php`, `/phpmyadmin`,
  *    `/vendor/phpunit`, `/actuator`, etc.) with an instant `403` so brute-force / hacker bots
  *    get zero foothold and zero CPU/DB access!
- * 3. Strips hosting/upstream fingerprint headers and sets hardened security headers (`X-Frame-Options`,
- *    `X-Permitted-Cross-Domain-Policies`, `Cross-Origin-Opener-Policy`, `X-DNS-Prefetch-Control`).
+ * 3. Strips hosting/upstream fingerprint headers and sets hardened security headers
+ *    (`X-Permitted-Cross-Domain-Policies`, `Cross-Origin-Opener-Policy`, `X-DNS-Prefetch-Control`,
+ *    HSTS). Framing is controlled by the CSP `frame-ancestors` directive in `next.config.mjs`.
  */
 
 const BLOCKED_UA_REGEX =
@@ -148,7 +149,6 @@ export function middleware(request) {
   ]) {
     response.headers.delete(h);
   }
-  response.headers.set("X-Frame-Options", "SAMEORIGIN");
   response.headers.set("X-Permitted-Cross-Domain-Policies", "none");
   response.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   response.headers.set("X-Content-Type-Options", "nosniff");
