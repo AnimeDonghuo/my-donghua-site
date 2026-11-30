@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicError } from "@/lib/public-data";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -48,7 +49,7 @@ export async function GET(request) {
       seriesViews: Number(doc.views || 0),
     });
   } catch (e) {
-    return NextResponse.json({ views: 0, seriesViews: 0, error: e.message }, { status: 200 });
+    return NextResponse.json({ views: 0, seriesViews: 0 }, { status: 200 });
   }
 }
 
@@ -154,6 +155,6 @@ export async function POST(request) {
       seriesViews: nextSeriesViews,
     });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ error: publicError(e, "Could not update views") }, { status: 500 });
   }
 }

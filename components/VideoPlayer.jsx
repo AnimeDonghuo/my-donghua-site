@@ -631,15 +631,22 @@ export default function VideoPlayer({
   slug = "",
   siteName = "Anime Donghuo",
 }) {
-  const servers = useMemo(() => {
-    if (sealedServers) {
-      const decoded = unsealPayloadOnClient(sealedServers, []);
-      if (Array.isArray(decoded) && decoded.length > 0) return decoded;
-    }
-    return Array.isArray(rawServersProp) ? rawServersProp : [];
-  }, [sealedServers, rawServersProp]);
-
+  // Sealed player payload is decrypted ONLY in the browser after mount, so the
+  // server-rendered HTML / `view-source:` / 1DM page-source contains no embed URL,
+  // and React never hits a hydration mismatch.
+  const [servers, setServers] = useState(() =>
+    Array.isArray(rawServersProp) ? rawServersProp : []
+  );
   const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    if (!sealedServers) return;
+    const decoded = unsealPayloadOnClient(sealedServers, []);
+    if (Array.isArray(decoded) && decoded.length > 0) {
+      setServers(decoded);
+      setActiveIndex(0);
+    }
+  }, [sealedServers]);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [inMyList, setInMyList] = useState(false);
   const [shareToast, setShareToast] = useState("");

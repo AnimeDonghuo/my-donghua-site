@@ -1,10 +1,27 @@
 import { NextResponse } from "next/server";
+import { publicError } from "@/lib/public-data";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   extractDailymotionStream,
   isAllowedDailymotionHost,
   dmResilientUpstreamFetch,
   rewriteM3u8Playlist,
 } from "@/lib/dm-hls";
+
+/**
+ * Per-IP limiter for player resolver endpoints.
+ * 300 requests / minute is generous for HLS segment playback while still
+ * blocking bulk stream-URL harvesting scripts and 1DM-style crawlers.
+ */
+function rateLimitPlayer(request) {
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(`player:${ip}`, 300, 60 * 1000);
+  if (rate.allowed) return null;
+  return NextResponse.json(
+    { ok: false, error: "Too many stream requests. Slow down." },
+    { status: 429, headers: { "Retry-After": String(rate.resetInSeconds) } }
+  );
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,6 +67,13 @@ export async function OPTIONS() {
  *      proxy dropping mid-episode NEVER breaks playback!
  */
 export async function GET(request) {
+  // Anti-scrape guard: the player resolvers are the most abusable endpoints
+  // (each hit costs an upstream request), so cap them per IP.
+  {
+    const limited = rateLimitPlayer(request);
+    if (limited) return limited;
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const videoId = (searchParams.get("video") || "").trim();
@@ -187,7 +211,7 @@ export async function GET(request) {
     });
   } catch (e) {
     return NextResponse.json(
-      { error: e.message },
+      { error: publicError(e, "Stream unavailable") },
       { status: 500, headers: CORS_HEADERS }
     );
   }

@@ -3,6 +3,7 @@ import Navbar from "@/components/Navbar";
 import SecurityShield from "@/components/SecurityShield";
 import Link from "next/link";
 import { getPublicSiteConfig, splitBrandWords } from "@/lib/site-config";
+import { buildPageMetadata, getSiteOrigin, websiteJsonLd } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -15,20 +16,38 @@ export const viewport = {
 
 export async function generateMetadata() {
   const site = await getPublicSiteConfig();
+  const base = await buildPageMetadata({
+    title: `${site.siteName} — Watch Chinese Donghua Online in 4K Ultra HD`,
+    description:
+      site.description ||
+      `Watch and download Chinese 3D & 2D Donghua anime series and movies in 4K Ultra HD with English subtitles on ${site.siteName}.`,
+    path: "/",
+    images: ["/icon.svg"],
+  });
+
   return {
-    title: `${site.siteName} — Premier Donghua Streaming Platform`,
-    description: site.description,
+    ...base,
     applicationName: site.siteName,
     manifest: "/manifest.webmanifest",
     icons: {
       icon: "/icon.svg",
+      shortcut: "/icon.svg",
       apple: "/apple-touch-icon.png",
     },
+    authors: [{ name: site.siteName, url: getSiteOrigin(site.siteUrl) }],
+    creator: site.siteName,
+    publisher: site.siteName,
+    category: "entertainment",
+    formatDetection: { telephone: false, email: false, address: false },
+    appleWebApp: {
+      capable: true,
+      title: site.siteName,
+      statusBarStyle: "black-translucent",
+    },
     openGraph: {
-      title: `${site.siteName} — Premier Donghua Streaming`,
-      description: site.description,
-      siteName: site.siteName,
-      type: "website",
+      ...base.openGraph,
+      title: `${site.siteName} — Watch Chinese Donghua Online in 4K`,
+      images: [{ url: `${getSiteOrigin(site.siteUrl)}/icon.svg`, alt: site.siteName }],
     },
   };
 }
@@ -41,6 +60,19 @@ export default async function RootLayout({ children }) {
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.webmanifest" />
+        {/* Schema.org structured data: WebSite + SearchAction (Google sitelinks searchbox) + Organization */}
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(websiteJsonLd(site)).replace(/</g, "\\u003c"),
+          }}
+        />
+        <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+        <meta name="bingbot" content="index, follow" />
+        <meta name="rating" content="general" />
+        <meta name="language" content="English" />
+        <meta name="revisit-after" content="1 days" />
+        <meta name="distribution" content="global" />
         <meta name="theme-color" content="#ea580c" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />

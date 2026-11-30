@@ -51,6 +51,7 @@ export async function POST(request) {
 
     return response;
   } catch (e) {
-    return NextResponse.json({ error: e.message || "Login failed" }, { status: 500 });
+    console.error("[SECURITY] Admin login error:", e?.message || e);
+    return NextResponse.json({ error: "Login failed. Please try again." }, { status: 500 });
   }
 }

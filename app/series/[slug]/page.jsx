@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog, getSeriesTotalViews } from "@/data/catalog";
 import { getPublicSiteConfig } from "@/lib/site-config";
 import { sealPayloadForClient } from "@/lib/payload-seal";
+import { absoluteUrl, breadcrumbJsonLd, buildPageMetadata, getSiteOrigin } from "@/lib/seo";
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 import { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -16,11 +17,37 @@ export async function generateMetadata({ params }) {
     getPublicSiteConfig(),
   ]);
   const siteName = siteConfig.siteName || "Anime Donghuo";
-  if (!series) return { title: `Content Not Found — ${siteName}` };
-  return {
-    title: `${series.title} — ${siteName}`,
-    description: series.synopsis?.substring(0, 160) || `Watch ${series.title} in 4K Ultra HD on ${siteName}.`,
-  };
+  if (!series) {
+    return { title: `Content Not Found — ${siteName}`, robots: { index: false, follow: false } };
+  }
+
+  const isMovie = series.contentType === "movie" || series.type === "Movie";
+  const genres = Array.isArray(series.genres) ? series.genres : [];
+  const keywordLine = genres.slice(0, 4).join(", ");
+  const year = series.releaseYear || new Date().getFullYear();
+
+  return buildPageMetadata({
+    title: `${series.title}${series.altTitle ? ` (${series.altTitle})` : ""} — Watch Online in ${
+      series.quality || "4K"
+    } HD | ${siteName}`,
+    description:
+      (series.synopsis || `Watch ${series.title} online in ${series.quality || "4K"} Ultra HD.`).slice(0, 300) +
+      ` Stream all ${isMovie ? "movie parts" : "episodes"} with ${
+        series.subtitle || "English"
+      } subtitles free on ${siteName}.`,
+    path: `/series/${series.slug}`,
+    type: isMovie ? "video.movie" : "video.tv_show",
+    images: [series.banner, series.cover].filter(Boolean),
+    keywords: [
+      series.title,
+      series.altTitle,
+      ...genres,
+      `${series.title} ${year}`,
+      `${series.title} english sub`,
+      `${series.title} watch online`,
+      keywordLine,
+    ].filter(Boolean),
+  });
 }
 
 export default async function SeriesDetailsPage({ params }) {
@@ -60,8 +87,75 @@ export default async function SeriesDetailsPage({ params }) {
   const latestEp = episodesAsc[episodesAsc.length - 1];
   const isMultiPartMovie = isMovie && episodesAsc.length > 1;
 
+  // ---- Schema.org structured data (Google rich results) ----
+  const origin = getSiteOrigin(siteConfig.siteUrl);
+  const canonical = absoluteUrl(`/series/${series.slug}`, origin);
+  const poster = series.cover || series.banner || `${origin}/icon.svg`;
+
+  const seriesJsonLd = {
+    "@context": "https://schema.org",
+    "@type": isMovie ? "Movie" : "TVSeries",
+    name: series.title,
+    ...(series.altTitle ? { alternateName: series.altTitle } : {}),
+    description: series.synopsis || `Watch ${series.title} online in ${series.quality || "4K"}.`,
+    url: canonical,
+    image: poster,
+    ...(series.banner ? { thumbnailUrl: series.banner } : {}),
+    ...(series.genres?.length ? { genre: series.genres } : {}),
+    ...(series.releaseYear ? { datePublished: `${series.releaseYear}-01-01` } : {}),
+    inLanguage: "zh",
+    ...(series.subtitle ? { subtitleLanguage: series.subtitle } : {}),
+    ...(series.studio ? { productionCompany: { "@type": "Organization", name: series.studio } } : {}),
+    ...(Number(series.rating) > 0
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: Number(series.rating),
+            bestRating: 10,
+            worstRating: 1,
+            ratingCount: Math.max(12, Number(series.views || 0) || 40),
+          },
+        }
+      : {}),
+    ...(isMovie
+      ? {}
+      : {
+          numberOfEpisodes: episodesAsc.length,
+          numberOfSeasons: Math.max(1, seasons.length),
+          ...(episodesAsc.length
+            ? {
+                episode: episodesAsc.slice(0, 60).map((ep) => ({
+                  "@type": "TVEpisode",
+                  episodeNumber: Number(ep.number || 0),
+                  seasonNumber: Number(ep.season || 1),
+                  name: ep.title || `Episode ${ep.number}`,
+                  url: absoluteUrl(`/watch/${series.slug}/${ep.number}`, origin),
+                })),
+              }
+            : {}),
+        }),
+  };
+
+  const breadcrumbLd = breadcrumbJsonLd([
+    { name: "Home", url: `${origin}/` },
+    { name: isMovie ? "Movies" : "Series", url: `${origin}${isMovie ? "/movies" : "/"}` },
+    { name: series.title, url: canonical },
+  ]);
+
   return (
     <div className="space-y-10">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(seriesJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(breadcrumbLd).replace(/</g, "\\u003c"),
+        }}
+      />
       {/* Top Breadcrumb */}
       <nav className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
         <Link href="/" className="hover:text-white transition">Home</Link>
@@ -387,7 +481,7 @@ export default async function SeriesDetailsPage({ params }) {
 
                 <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
                   <LiveReleaseBadge
-                    ep={ep}
+                    ep={{ releasedAt: ep.releasedAt, addedAt: ep.addedAt }}
                     seriesDate={series.updatedAt || series.createdAt}
                     fallback="Available"
                   />

@@ -4,6 +4,7 @@ import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import { resolveServerList } from "@/lib/player-resolver";
 import { getPublicSiteConfig } from "@/lib/site-config";
 import { sealPayloadForClient } from "@/lib/payload-seal";
+import { absoluteUrl, breadcrumbJsonLd, buildPageMetadata, getSiteOrigin } from "@/lib/seo";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 import EpisodeEngagement, { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -18,21 +19,42 @@ export async function generateMetadata({ params }) {
     getPublicSiteConfig(),
   ]);
   const siteName = siteConfig.siteName || "Anime Donghuo";
-  if (!series) return { title: `Episode Not Found — ${siteName}` };
-  const epNum = Number(ep);
+  if (!series) return { title: `Episode Not Found — ${siteName}`, robots: { index: false, follow: false } };
+
+  const epNum = Number(ep) || 1;
   const isMovie = series.contentType === "movie" || series.type === "Movie";
   const isMultiPartMovie = isMovie && Array.isArray(series.episodes) && series.episodes.length > 1;
-  if (isMovie) {
-    const partSuffix = isMultiPartMovie ? ` Part ${epNum}` : "";
-    return {
-      title: `Watch ${series.title}${partSuffix} [Movie] ${series.quality || "4K"} — ${siteName}`,
-      description: `Stream or download ${series.title}${partSuffix} in ${series.quality || "4K"} Ultra HD with ${series.subtitle || "English"} subtitles on ${siteName}.`,
-    };
-  }
-  return {
-    title: `Watch ${series.title} Episode ${epNum} 4K — ${siteName}`,
-    description: `Stream or download ${series.title} Episode ${epNum} in 4K Ultra HD with English subtitles on ${siteName}.`,
-  };
+  const foundEp = Array.isArray(series.episodes)
+    ? series.episodes.find((e) => Number(e.number) === epNum)
+    : null;
+  const epTitle = foundEp?.title && !/^(Episode|Part)\s+\d+$/i.test(foundEp.title) ? foundEp.title : "";
+  const quality = foundEp?.quality || series.quality || "4K";
+  const subtitle = foundEp?.subtitle || series.subtitle || "English";
+  const genres = Array.isArray(series.genres) ? series.genres : [];
+
+  const label = isMovie
+    ? isMultiPartMovie
+      ? `Part ${epNum}`
+      : "Full Movie"
+    : `Episode ${epNum}`;
+
+  const headline = `${series.title} ${label}${epTitle ? ` — ${epTitle}` : ""}`;
+
+  return buildPageMetadata({
+    title: `Watch ${headline} Online in ${quality} HD with ${subtitle} Sub | ${siteName}`,
+    description: `Stream or download ${headline} in ${quality} Ultra HD with ${subtitle} subtitles free on ${siteName}. Multiple fast servers, no signup, mobile friendly.`,
+    path: `/watch/${series.slug}/${epNum}`,
+    type: "video.episode",
+    images: [series.banner, series.cover].filter(Boolean),
+    keywords: [
+      series.title,
+      series.altTitle,
+      `${series.title} ${label}`,
+      `${series.title} ${label} english sub`,
+      `watch ${series.title} ${label} online`,
+      ...genres,
+    ].filter(Boolean),
+  });
 }
 
 export default async function WatchPage({ params }) {
@@ -166,8 +188,112 @@ export default async function WatchPage({ params }) {
   const sealedDownloadServers =
     downloadServers.length > 0 ? sealPayloadForClient(downloadServers) : "";
 
+  // ---- Schema.org VideoObject + TVEpisode + BreadcrumbList (Google video rich results) ----
+  const origin = getSiteOrigin(siteConfig.siteUrl);
+  const canonical = absoluteUrl(`/watch/${series.slug}/${episode.number}`, origin);
+  const thumbnail = series.banner || series.cover || `${origin}/icon.svg`;
+  const displayTitle = `${series.title} ${
+    isMultiPartMovie ? `Part ${episode.number}` : isMovie ? "Full Movie" : `Episode ${episode.number}`
+  }${currentPartSubtitle ? ` — ${currentPartSubtitle}` : ""}`;
+
+  const videoJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "VideoObject",
+    name: displayTitle,
+    description: (
+      episode.synopsis ||
+      series.synopsis ||
+      `Watch ${displayTitle} online in ${episode.quality || series.quality || "4K"} HD with ${
+        episode.subtitle || "English"
+      } subtitles on ${siteConfig.siteName}.`
+    ).slice(0, 300),
+    thumbnailUrl: [thumbnail],
+    uploadDate: new Date(episode.addedAt || series.updatedAt || Date.now()).toISOString(),
+    ...(series.updatedAt ? { dateModified: new Date(series.updatedAt).toISOString() } : {}),
+    url: canonical,
+    embedUrl: canonical,
+    isFamilyFriendly: true,
+    inLanguage: "en",
+    ...(series.genres?.length ? { genre: series.genres } : {}),
+    ...(Number(episode.views || series.views || 0) > 0
+      ? { interactionStatistic: {
+          "@type": "InteractionCounter",
+          interactionType: { "@type": "WatchAction" },
+          userInteractionCount: Number(episode.views || series.views || 0),
+        } }
+      : {}),
+    publisher: {
+      "@type": "Organization",
+      name: siteConfig.siteName,
+      url: origin,
+      logo: { "@type": "ImageObject", url: `${origin}/icon.svg` },
+    },
+    ...(Number(series.rating) > 0
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: Number(series.rating),
+            bestRating: 10,
+            worstRating: 1,
+            ratingCount: Math.max(12, Number(series.views || 0) || 40),
+          },
+        }
+      : {}),
+    partOfSeries: {
+      "@type": isMovie ? "Movie" : "TVSeries",
+      name: series.title,
+      url: absoluteUrl(`/series/${series.slug}`, origin),
+    },
+    ...(isMovie
+      ? {}
+      : {
+          "@type": "VideoObject",
+          episodeNumber: Number(episode.number || 1),
+          seasonNumber: Number(episode.season || 1),
+        }),
+  };
+
+  const episodeJsonLd = isMovie
+    ? null
+    : {
+        "@context": "https://schema.org",
+        "@type": "TVEpisode",
+        name: displayTitle,
+        episodeNumber: Number(episode.number || 1),
+        partOfSeason: { "@type": "TVSeason", seasonNumber: Number(episode.season || 1) },
+        partOfSeries: {
+          "@type": "TVSeries",
+          name: series.title,
+          url: absoluteUrl(`/series/${series.slug}`, origin),
+        },
+        url: canonical,
+        ...(episode.synopsis ? { description: episode.synopsis } : {}),
+        ...(episode.addedAt ? { datePublished: new Date(episode.addedAt).toISOString() } : {}),
+      };
+
+  const breadcrumbLd = breadcrumbJsonLd([
+    { name: "Home", url: `${origin}/` },
+    { name: isMovie ? "Movies" : "Series", url: `${origin}${isMovie ? "/movies" : "/"}` },
+    { name: series.title, url: absoluteUrl(`/series/${series.slug}`, origin) },
+    { name: isMultiPartMovie ? `Part ${episode.number}` : isMovie ? "Movie" : `Episode ${episode.number}`, url: canonical },
+  ]);
+
   return (
     <div className="space-y-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(videoJsonLd).replace(/</g, "\\u003c") }}
+      />
+      {episodeJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(episodeJsonLd).replace(/</g, "\\u003c") }}
+        />
+      )}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd).replace(/</g, "\\u003c") }}
+      />
       {/* Breadcrumb Navigation */}
       <nav className="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-400">
         <Link href="/" className="hover:text-white transition">Home</Link>
@@ -222,8 +348,10 @@ export default async function WatchPage({ params }) {
           {!isMovie && (
             <span className="rounded-md bg-zinc-900 border border-zinc-700 px-2.5 py-1 text-zinc-400">
               🕒{" "}
+              {/* Only the two fields the badge needs are serialized to the client —
+                  never the episode's server/download arrays. */}
               <LiveReleaseBadge
-                ep={episode}
+                ep={{ releasedAt: episode.releasedAt, addedAt: episode.addedAt }}
                 seriesDate={series.updatedAt || series.createdAt}
                 fallback="Recent"
               />

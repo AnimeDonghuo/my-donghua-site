@@ -1,4 +1,5 @@
 import { connectDB } from "../lib/db.js";
+import { toPublicSeries, toPublicCatalog } from "../lib/public-data.js";
 import Series from "../models/Series.js";
 
 export const SERIES_CATALOG = [
@@ -285,7 +286,10 @@ async function fetchCatalogFromDB(filter = {}) {
   const docs = await Series.find(query, BROWSE_PROJECTION)
     .sort({ updatedAt: -1, createdAt: -1, _id: -1 })
     .lean();
-  const cleaned = (docs || []).map(({ _id, __v, ...x }) => x);
+  // Strip MongoDB internals (`_id`, `__v`, telegram bookkeeping, moderation flags)
+  // and project a strict public DTO so nothing sensitive is ever serialized
+  // into the React Server Component payload sent to the browser.
+  const cleaned = toPublicCatalog(docs || []);
   // Ensure strict Newest -> Oldest ordering across series & movies even when
   // an episode was added directly or `updatedAt` ties
   cleaned.sort((a, b) => {
@@ -341,7 +345,7 @@ export async function getSeriesCatalog(filter = {}) {
     console.error("MongoDB catalog read error:", e.message);
     if (!hasFilter && catalogCache.data) return catalogCache.data;
   }
-  return SERIES_CATALOG;
+  return toPublicCatalog(SERIES_CATALOG);
 }
 
 async function fetchSeriesBySlugFromDB(slug) {
@@ -349,8 +353,7 @@ async function fetchSeriesBySlugFromDB(slug) {
   if (!conn) return undefined; // undefined = no DB configured
   const doc = await Series.findOne({ slug, published: { $ne: false } }).lean();
   if (!doc) return null;
-  const { _id, __v, ...cleaned } = doc;
-  return cleaned;
+  return toPublicSeries(doc);
 }
 
 export async function getSeriesBySlug(slug) {
@@ -396,7 +399,7 @@ export async function getSeriesBySlug(slug) {
     console.error("MongoDB getSeriesBySlug error:", e.message);
     if (cached) return cached.data;
   }
-  return SERIES_CATALOG.find((s) => s.slug === slug) || null;
+  return toPublicSeries(SERIES_CATALOG.find((s) => s.slug === slug)) || null;
 }
 
 /**

@@ -1,22 +1,46 @@
 import Link from "next/link";
 import { getAllMovies } from "@/data/catalog";
 import { getPublicSiteConfig } from "@/lib/site-config";
+import { absoluteUrl, buildPageMetadata, getSiteOrigin } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata() {
   const site = await getPublicSiteConfig();
-  return {
-    title: `Donghua Movies — ${site.siteName}`,
-    description: "Browse and watch high-definition original Chinese animation feature films in Ultra HD 4K.",
-  };
+  return buildPageMetadata({
+    title: `Donghua Movies — Watch Chinese Animated Films in 4K HD | ${site.siteName}`,
+    description: `Browse and stream full-length Chinese 3D & 2D Donghua animated feature films in 4K Ultra HD with English subtitles on ${site.siteName}.`,
+    path: "/movies",
+    images: ["/icon.svg"],
+    keywords: ["donghua movies", "chinese animated movies", "donghua film 4K", "watch donghua movie online"],
+  });
 }
 
 export default async function MoviesPage() {
-  const movies = await getAllMovies();
+  const [movies, site] = await Promise.all([getAllMovies(), getPublicSiteConfig()]);
+  const origin = getSiteOrigin(site.siteUrl);
+
+  const itemListJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: `Donghua Movies on ${site.siteName}`,
+    numberOfItems: movies.length,
+    itemListElement: movies.slice(0, 50).map((movie, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      url: absoluteUrl(`/series/${movie.slug}`, origin),
+      name: movie.title,
+    })),
+  };
 
   return (
     <div className="space-y-8">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(itemListJsonLd).replace(/</g, "\\u003c"),
+        }}
+      />
       {/* Page Header */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800 pb-4">
         <div>

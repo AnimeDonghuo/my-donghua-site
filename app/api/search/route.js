@@ -1,13 +1,22 @@
 import { NextResponse } from "next/server";
+import { publicError } from "@/lib/public-data";
 import { getSeriesCatalog } from "@/data/catalog";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { matchCatalogItems } from "@/lib/search-match";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   try {
+    // Anti-scrape / anti-abuse: 40 searches per minute per IP
+    const ip = getClientIp(request);
+    const rate = checkRateLimit(`search:${ip}`, 40, 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json({ results: [] }, { status: 429 });
+    }
+
     const { searchParams } = new URL(request.url);
-    const q = (searchParams.get("q") || "").trim();
+    const q = (searchParams.get("q") || "").trim().slice(0, 120);
 
     if (!q) {
       return NextResponse.json({ results: [] });
@@ -33,6 +42,6 @@ export async function GET(request) {
 
     return NextResponse.json({ results });
   } catch (e) {
-    return NextResponse.json({ results: [], error: e.message }, { status: 500 });
+    return NextResponse.json({ results: [], error: publicError(e, "Search unavailable") }, { status: 500 });
   }
 }

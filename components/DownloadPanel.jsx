@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { unsealPayloadOnClient } from "@/lib/payload-unseal";
 
 /**
@@ -21,13 +21,17 @@ export default function DownloadPanel({
 }) {
   const [selectedQuality, setSelectedQuality] = useState("all");
 
-  const downloadServers = useMemo(() => {
-    if (sealedDownloadServers) {
-      const decoded = unsealPayloadOnClient(sealedDownloadServers, []);
-      if (Array.isArray(decoded)) return decoded;
-    }
-    return Array.isArray(rawDownloadProp) ? rawDownloadProp : [];
-  }, [sealedDownloadServers, rawDownloadProp]);
+  // Decode ONLY after mount: the server-rendered HTML (what "View Page Source" and
+  // 1DM read) therefore contains zero download URLs, and hydration never mismatches.
+  const [downloadServers, setDownloadServers] = useState(() =>
+    Array.isArray(rawDownloadProp) ? rawDownloadProp : []
+  );
+
+  useEffect(() => {
+    if (!sealedDownloadServers) return;
+    const decoded = unsealPayloadOnClient(sealedDownloadServers, []);
+    if (Array.isArray(decoded) && decoded.length > 0) setDownloadServers(decoded);
+  }, [sealedDownloadServers]);
 
   const validServers = (Array.isArray(downloadServers) ? downloadServers : []).filter(
     (s) => s && String(s.url || "").trim()

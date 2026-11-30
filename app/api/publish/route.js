@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
-import { validatePublishAuth, getActivePublishApiConfig } from "@/lib/auth";
+import { validatePublishAuth, getActivePublishApiConfig, isAdmin } from "@/lib/auth";
 import {
   sendTelegramAnnouncement,
   syncExistingTelegramAnnouncement,
@@ -92,7 +92,7 @@ function buildInteractiveDocsHtml({ baseUrl, siteName, isConfigured }) {
         <li>Every <code>POST ${endpoint}</code> request needs <strong>two security fields</strong> (either as HTTP headers OR inside your JSON body):
           <ul>
             <li><strong>API Key</strong>: Header <code>X-API-Key: YOUR_API_KEY</code> (or <code>Authorization: Bearer YOUR_API_KEY</code>, or JSON field <code>"apiKey": "YOUR_API_KEY"</code>)</li>
-            <li><strong>AYU Security Phrase</strong>: Header <code>X-AYU-Phrase: AYU</code> (or JSON field <code>"ayuPhrase": "AYU"</code>)</li>
+            <li><strong>Security Phrase</strong>: Header <code>X-AYU-Phrase: &lt;PHRASE&gt;</code> (set in Admin → Settings)</li>
           </ul>
         </li>
       </ol>
@@ -272,7 +272,7 @@ print(r.status_code, r.json())</code></pre>
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-API-Key": process.env.PUBLISH_API_KEY,
+    "X-API-Key": "<YOUR_PUBLISH_API_KEY>",
     "X-AYU-Phrase": "AYU",
   },
   body: JSON.stringify({
@@ -420,6 +420,14 @@ console.log(data);</code></pre>
  *   describing authentication, actions, fields, and how payloads are processed.
  */
 export async function GET(request) {
+  // SECURITY: the interactive guide/tester must never be publicly readable.
+  // Anyone hitting /api/publish in a browser gets a bare 404 (no docs, no hints),
+  // while the logged-in admin (cookie or Bearer token) still gets the full guide.
+  const adminAuthed = await isAdmin(request);
+  if (!adminAuthed) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   const url = new URL(request.url);
   const proto = request.headers.get("x-forwarded-proto") || url.protocol.replace(":", "") || "https";
   const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host;

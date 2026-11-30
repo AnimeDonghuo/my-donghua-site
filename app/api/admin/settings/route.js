@@ -46,7 +46,8 @@ export async function GET(request) {
       }
     );
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error("Settings read error:", e?.message || e);
+    return NextResponse.json({ error: "Could not load settings" }, { status: 500 });
   }
 }
 

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { publicError } from "@/lib/public-data";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
   getDailymotionVideoId,
   hasDailymotionPlayerId,
@@ -11,6 +13,21 @@ import {
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { invalidateCatalogCache } from "@/data/catalog";
+
+/**
+ * Per-IP limiter for player resolver endpoints.
+ * 300 requests / minute is generous for HLS segment playback while still
+ * blocking bulk stream-URL harvesting scripts and 1DM-style crawlers.
+ */
+function rateLimitPlayer(request) {
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(`player:${ip}`, 300, 60 * 1000);
+  if (rate.allowed) return null;
+  return NextResponse.json(
+    { ok: false, error: "Too many stream requests. Slow down." },
+    { status: 429, headers: { "Retry-After": String(rate.resetInSeconds) } }
+  );
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -65,6 +82,13 @@ async function writeBackPlayerIdToSeries(slug, videoId, resolvedUrl) {
  * `<pid>` back to the Series document so future loads are 0ms.
  */
 export async function GET(request) {
+  // Anti-scrape guard: the player resolvers are the most abusable endpoints
+  // (each hit costs an upstream request), so cap them per IP.
+  {
+    const limited = rateLimitPlayer(request);
+    if (limited) return limited;
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const raw = (searchParams.get("url") || searchParams.get("video") || "").trim();
@@ -95,7 +119,7 @@ export async function GET(request) {
       hasPlayerId: hasPid,
     });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ error: publicError(e, "Could not resolve stream") }, { status: 500 });
   }
 }
 
@@ -107,6 +131,13 @@ export async function GET(request) {
  * future page load for every user gets the exact Studio player immediately.
  */
 export async function POST(request) {
+  // Anti-scrape guard: the player resolvers are the most abusable endpoints
+  // (each hit costs an upstream request), so cap them per IP.
+  {
+    const limited = rateLimitPlayer(request);
+    if (limited) return limited;
+  }
+
   try {
     const body = await request.json();
     const rawUrl = String(body?.url || "").trim();
@@ -132,6 +163,6 @@ export async function POST(request) {
 
     return NextResponse.json({ ok: true, url: savedUrl, videoId, playerId });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: e.message }, { status: 500 });
+    return NextResponse.json({ ok: false, error: publicError(e, "Could not resolve stream") }, { status: 500 });
   }
 }

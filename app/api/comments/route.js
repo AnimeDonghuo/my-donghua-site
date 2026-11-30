@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicError } from "@/lib/public-data";
 import { connectDB } from "@/lib/db";
 import Comment from "@/models/Comment";
 import { isAdmin } from "@/lib/auth";
@@ -66,7 +67,7 @@ export async function GET(request) {
       isAdmin: adminAuth,
     });
   } catch (e) {
-    return NextResponse.json({ comments: [], isAdmin: false, error: e.message }, { status: 500 });
+    return NextResponse.json({ comments: [], isAdmin: false, error: publicError(e, "Could not load comments") }, { status: 500 });
   }
 }
 
@@ -139,7 +140,7 @@ export async function POST(request) {
 
     return NextResponse.json({ ok: true, comment: plain }, { status: 201 });
   } catch (e) {
-    return NextResponse.json({ error: e.message || "Failed to post comment" }, { status: 500 });
+    return NextResponse.json({ error: publicError(e, "Failed to post comment") }, { status: 500 });
   }
 }
 
@@ -178,6 +179,6 @@ export async function DELETE(request) {
     await Comment.findByIdAndDelete(commentId);
     return NextResponse.json({ ok: true, deletedId: commentId });
   } catch (e) {
-    return NextResponse.json({ error: e.message || "Failed to delete comment" }, { status: 500 });
+    return NextResponse.json({ error: publicError(e, "Failed to delete comment") }, { status: 500 });
   }
 }

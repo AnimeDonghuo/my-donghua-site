@@ -68,5 +68,46 @@ The included `Dockerfile` uses a multi-stage Alpine Node.js image with Next.js s
 
 ---
 
+## 🛡️ Security & Hardening (what is enforced)
+
+| Layer | What it does |
+| --- | --- |
+| `middleware.js` | Blocks stream rippers / site cloners / exploit scanners (`1DM`, `1DM+`, `IDM`, `ADM`, `HTTrack`, `WebCopier`, `sqlmap`, `nikto`, `nuclei`, `dirbuster`, …) **before any HTML is rendered**, while always allowing `Googlebot`, `bingbot`, `DuckDuckBot`, `YandexBot`, `Applebot`, `TelegramBot`, `Twitterbot`, `facebookexternalhit`, `Discordbot`. Instantly `403`s `/.env`, `/.git`, `/wp-admin`, `/phpmyadmin`, `/actuator`, … |
+| Player API guard | `/api/player/*` only answers **same-origin** browser contexts (`Sec-Fetch-Site` / `Referer`), rejects script clients (`curl`, `python-requests`, `okhttp`, `puppeteer`, …) and is rate limited (300 req/min/IP). |
+| Payload sealing | Every player/download URL is XOR-sealed per request and decrypted **only in the browser after mount**, so `view-source:` / 1DM page-source / JS-disabled scrapers see no stream or download URL at all. |
+| Admin CSRF | `/api/admin/*` mutations reject any cross-origin `Origin` header. |
+| Admin login | `ADMIN_PASSWORD` compared in constant time, HTTP-only JWT cookie, 5 attempts / 15 min / IP lockout. |
+| Telegram bot | Webhook requires `X-Telegram-Bot-Api-Secret-Token` (`TELEGRAM_WEBHOOK_SECRET`); `/login` has **no default code**, uses constant-time compare and is rate limited. |
+| Error hygiene | Public API responses never echo driver/Mongo/host error text (mapped through `lib/public-data.js` → `publicError()`). |
+| Client data hygiene | All catalogue reads are projected through `toPublicSeries()` — `_id`, `__v`, `telegramMessageId`, `published` and internal flags are stripped before RSC serialization. |
+| Headers | HSTS (2y, preload), CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Permissions-Policy`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off`; `X-Powered-By` removed; `Server` rewritten to `cloudflare-edge`. |
+| `SecurityShield.jsx` | Detects DevTools opened **from the browser menu** (⋯ → More tools → Developer tools), docked *or* undocked, on touchscreen / 125–150% DPI Windows laptops: resize-gap detection, console getter probes, debugger timing trap and a heartbeat pause detector. Also kills `F12`, `Ctrl+Shift+I/J/C/K`, `Ctrl+U`, `Ctrl+S`, `Ctrl+P`, right-click and 1DM/Eruda/vConsole sniffers. Disabled on `/admin` and `/api/publish` for the owner. |
+
+### 🔒 Hiding the hosting provider in the Network tab
+The app itself scrubs every header it controls. The outer Koyeb load balancer still
+adds `server: envoy` (plus `x-envoy-*`) *after* the app responds, and no application
+code can remove that. To mask it completely:
+
+1. Put the domain behind **Cloudflare (orange cloud / proxied)** — the `A`/`CNAME`
+   record for the site must be proxied, not DNS-only.
+2. Cloudflare dashboard → **Rules → Transform Rules → Modify Response Header**:
+   - `Set` `server` → `cloudflare`
+   - `Remove` `x-envoy-upstream-service-time`, `x-envoy-decorator-operation`, `x-envoy-attempt-count`
+3. Result: Network tab shows `server: cloudflare`, zero `koyeb` / `envoy` traces.
+
+This also gives free DDoS protection, bot-fight and edge caching in front of the app.
+
+---
+
+## 🔍 SEO (Google Search)
+
+- `app/robots.js` → dynamic `/robots.txt` (public pages allowed, `/admin`, `/api/`, `/my-list` disallowed, sitemap advertised).
+- `app/sitemap.js` → dynamic `/sitemap.xml` with every static page, every `/series/[slug]` and every `/watch/[slug]/[ep]` URL (`lastModified`, `changeFrequency`, `priority`).
+- `lib/seo.js` → shared `buildPageMetadata()` (canonical, keywords, OpenGraph, Twitter `summary_large_image`, Googlebot directives) plus JSON-LD builders.
+- Structured data: `WebSite` + `SearchAction` + `Organization` site-wide, `TVSeries` / `Movie` + `BreadcrumbList` on series pages, `VideoObject` + `TVEpisode` + `BreadcrumbList` on watch pages, `ItemList` on `/movies`.
+- After deploying: add the domain in **Google Search Console**, submit `https://<domain>/sitemap.xml`, and use *URL Inspection → Request indexing* for key pages.
+
+---
+
 ## 📱 Android App (APK)
 See the [android/README.md](android/README.md) file for instructions on building and signing the Android Trusted Web Activity APK.

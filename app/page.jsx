@@ -8,10 +8,48 @@ import {
 } from "@/data/catalog";
 import { matchCatalogItems } from "@/lib/search-match";
 import { getPublicSiteConfig } from "@/lib/site-config";
+import { buildPageMetadata } from "@/lib/seo";
 import FeaturedCarousel from "@/components/FeaturedCarousel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Google-optimized home metadata. Filtered/search views get `noindex` so Google
+ * only ever ranks the canonical homepage instead of thousands of `?q=` duplicates.
+ */
+export async function generateMetadata({ searchParams }) {
+  const params = await searchParams;
+  const hasFilter = Boolean(params?.q || params?.status || params?.genre || params?.year);
+  const site = await getPublicSiteConfig();
+  const currentYear = new Date().getFullYear();
+
+  const base = await buildPageMetadata({
+    title: `Watch Chinese Donghua Online Free in 4K HD — ${site.siteName} ${currentYear}`,
+    description:
+      site.description ||
+      `Stream and download the latest Chinese 3D & 2D Donghua anime with English subtitles in 4K Ultra HD on ${site.siteName}. New episodes added daily.`,
+    path: "/",
+    images: ["/icon.svg"],
+    keywords: [
+      "watch donghua online",
+      "donghua english sub",
+      "chinese anime 4K",
+      `donghua ${currentYear}`,
+      "battle through the heavens",
+      "perfect world donghua",
+      "donghua download",
+    ],
+    noIndex: hasFilter,
+  });
+
+  return {
+    ...base,
+    title: {
+      absolute: `Watch Chinese Donghua Online Free in 4K HD — ${site.siteName} ${currentYear}`,
+    },
+  };
+}
 
 export default async function HomePage({ searchParams }) {
   const params = await searchParams;
@@ -291,8 +329,11 @@ export default async function HomePage({ searchParams }) {
                         </h3>
                         <p className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                           <span>{ep.subtitle || "English"} Sub</span>
+                          {/* Pass only what the badge needs — never the full episode
+                              object, whose `servers[].embedUrl` would be serialized
+                              into the public RSC payload. */}
                           <LiveReleaseBadge
-                            ep={ep}
+                            ep={{ releasedAt: ep.releasedAt, addedAt: ep.addedAt }}
                             seriesDate={ep._seriesDate}
                             fallback="Recent"
                           />

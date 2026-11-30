@@ -12,5 +12,8 @@ export async function POST(request) {
   if(count) return NextResponse.json({message:"Database already contains series; import skipped."});
   await Series.insertMany(SERIES_CATALOG);
   return NextResponse.json({ok:true,message:`Imported ${SERIES_CATALOG.length} sample series.`});
- } catch(e){return NextResponse.json({error:e.message},{status:500});}
+ } catch(e){
+  console.error("Seed error:", e?.message || e);
+  return NextResponse.json({error:"Seed failed. Check the server logs."},{status:500});
+ }
 }
