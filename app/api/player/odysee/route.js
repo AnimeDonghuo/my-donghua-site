@@ -46,6 +46,10 @@ async function fetchOdyseeWithRangePreserved(initialUrl, reqHeaders) {
       const nextUrl = new URL(loc, currentUrl).toString();
       if (!isAllowedOdyseeCdnHost(nextUrl)) return res;
       currentUrl = nextUrl;
+      if (odyseeRedirectCache.size >= 150) {
+        const oldestKey = odyseeRedirectCache.keys().next().value;
+        if (oldestKey) odyseeRedirectCache.delete(oldestKey);
+      }
       odyseeRedirectCache.set(initialUrl, { url: currentUrl, at: Date.now() });
       continue;
     }
@@ -71,29 +75,33 @@ export async function OPTIONS() {
 }
 
 function rewriteOdyseeM3u8(body = "", baseUrl = "") {
-  return String(body)
-    .split(/\r?\n/)
+  const lines = String(body).split(/\r?\n/);
+  const isMaster = lines.some((l) => l.trim().startsWith("#EXT-X-STREAM-INF"));
+
+  const wrapPlaylistOnly = (uri) => {
+    try {
+      const abs = new URL(uri, baseUrl).toString();
+      const isPlaylist = isMaster || /\.m3u8(\?|$)/i.test(abs);
+      if (!isPlaylist) {
+        // Offload heavy `.ts` / `.m4s` video segments directly to `odycdn.com`!
+        // Saves 100% of Koyeb Free Tier CPU & RAM while keeping playlist resolution same-origin.
+        return abs;
+      }
+      const qs = new URLSearchParams({ stream: "1", u: abs });
+      return `/api/player/odysee?${qs.toString()}`;
+    } catch {
+      return uri;
+    }
+  };
+
+  return lines
     .map((line) => {
       const trimmed = line.trim();
       if (!trimmed) return line;
       if (trimmed.startsWith("#")) {
-        return line.replace(/URI="([^"]+)"/g, (_, uri) => {
-          try {
-            const abs = new URL(uri, baseUrl).toString();
-            const qs = new URLSearchParams({ stream: "1", u: abs });
-            return `URI="/api/player/odysee?${qs.toString()}"`;
-          } catch {
-            return `URI="${uri}"`;
-          }
-        });
+        return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${wrapPlaylistOnly(uri)}"`);
       }
-      try {
-        const abs = new URL(trimmed, baseUrl).toString();
-        const qs = new URLSearchParams({ stream: "1", u: abs });
-        return `/api/player/odysee?${qs.toString()}`;
-      } catch {
-        return line;
-      }
+      return wrapPlaylistOnly(trimmed);
     })
     .join("\n");
 }
@@ -175,6 +183,16 @@ export async function GET(request) {
         passthroughHeaders.set("Accept-Ranges", "bytes");
       }
 
+      if (request.signal && upstreamRes.body) {
+        const cancelUpstream = () => {
+          try {
+            upstreamRes.body?.cancel?.();
+          } catch {}
+        };
+        if (request.signal.aborted) cancelUpstream();
+        else request.signal.addEventListener("abort", cancelUpstream, { once: true });
+      }
+
       return new Response(upstreamRes.body, {
         status: upstreamRes.status,
         headers: passthroughHeaders,
@@ -207,6 +225,14 @@ export async function GET(request) {
         }).toString()}`
       : "";
 
+    // Offload Odysee MP4 streaming directly to `odycdn.com` by default so Koyeb Free Tier
+    // (`0.1 vCPU` / `512MB RAM`) uses ZERO bandwidth/CPU/RAM for video bytes, while keeping
+    // `proxiedStreamUrl` ready as automatic fallback!
+    const primaryStreamUrl =
+      resolved.streamType === "hls"
+        ? proxiedStreamUrl
+        : resolved.streamUrl || proxiedStreamUrl;
+
     return NextResponse.json({
       ok: true,
       found: resolved.found,
@@ -215,7 +241,8 @@ export async function GET(request) {
       poster: resolved.poster || "",
       embedUrl: resolved.embedUrl,
       streamType: resolved.streamType || "mp4",
-      streamUrl: proxiedStreamUrl,
+      streamUrl: primaryStreamUrl,
+      proxiedStreamUrl,
       rawStreamUrl: resolved.streamUrl || "",
     });
   } catch (e) {

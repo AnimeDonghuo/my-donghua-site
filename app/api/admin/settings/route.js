@@ -22,7 +22,7 @@ export async function GET(request) {
   const admin = await isAdmin(request);
 
   try {
-    const config = await getPublicSiteConfig({ fresh: true });
+    const config = await getPublicSiteConfig({ fresh: admin });
     let adminApiFields = {};
     if (admin) {
       const pubAuth = await getActivePublishApiConfig();

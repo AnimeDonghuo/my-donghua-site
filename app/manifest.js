@@ -3,7 +3,7 @@ import { getPublicSiteConfig } from "@/lib/site-config";
 export const dynamic = "force-dynamic";
 
 export default async function manifest() {
-  const site = await getPublicSiteConfig({ fresh: true });
+  const site = await getPublicSiteConfig();
   const name = site.siteName || "Anime Donghuo";
   const shortName = name.replace(/\s+/g, "").slice(0, 15) || "Donghua";
 

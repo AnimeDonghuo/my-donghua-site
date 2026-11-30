@@ -384,8 +384,8 @@ export async function getSeriesBySlug(slug) {
   try {
     const result = await fetchSeriesBySlugFromDB(slug);
     if (result !== undefined) {
-      // Bound slugCache size
-      if (slugCache.size >= 200) {
+      // Bound slugCache size tightly (60 series max) so full episode arrays never bloat Koyeb Free Tier 512MB RAM
+      if (slugCache.size >= 60) {
         const oldestKey = slugCache.keys().next().value;
         if (oldestKey) slugCache.delete(oldestKey);
       }

@@ -200,11 +200,20 @@ function NativeStreamVideo({
   useEffect(() => {
     setQualityMenuOpen(false);
     if (isMp4ListMode) {
+      // Default to 720p/1080p instead of 4K (2160p) so Koyeb Free Tier (`512MB RAM` / `0.1 vCPU`)
+      // doesn't pump 3 GB 4K streams by default unless the viewer explicitly selects 4K in the HD menu!
+      const defaultIdx = (() => {
+        const idx720 = mp4Qualities.findIndex((q) => Number(q?.height) === 720);
+        if (idx720 >= 0) return idx720;
+        const idx1080 = mp4Qualities.findIndex((q) => Number(q?.height) === 1080);
+        if (idx1080 >= 0) return idx1080;
+        return 0;
+      })();
       setActiveMp4Url((prev) => {
         if (prev && mp4Qualities.some((q) => q.url === prev)) return prev;
-        return mp4Qualities[0]?.url || streamInfo.streamUrl;
+        return mp4Qualities[defaultIdx]?.url || mp4Qualities[0]?.url || streamInfo.streamUrl;
       });
-      setSelectedLevel(0);
+      setSelectedLevel((prev) => (prev >= 0 && prev < mp4Qualities.length ? prev : defaultIdx));
     } else {
       setActiveMp4Url(null);
       setSelectedLevel(-1);
@@ -251,6 +260,7 @@ function NativeStreamVideo({
 
     if (effectiveStreamType === "mp4") {
       setLevels([]);
+      video.preload = "metadata";
       video.src = targetUrl;
       video.load();
       video.addEventListener("loadedmetadata", restoreSavedTime, { once: true });
@@ -272,13 +282,15 @@ function NativeStreamVideo({
             enableWorker: true,
             lowLatencyMode: false,
             startPosition: savedStart > 0.5 ? savedStart : -1,
-            maxBufferLength: 30,
-            backBufferLength: 30,
+            capLevelToPlayerSize: true,
+            maxBufferLength: 18,
+            maxMaxBufferLength: 30,
+            backBufferLength: 15,
             maxBufferHole: 0.5,
             nudgeMaxRetry: 5,
-            manifestLoadingMaxRetry: 3,
-            levelLoadingMaxRetry: 4,
-            fragLoadingMaxRetry: 4,
+            manifestLoadingMaxRetry: 2,
+            levelLoadingMaxRetry: 2,
+            fragLoadingMaxRetry: 2,
           });
           hlsRef.current = hlsInstance;
 
@@ -434,14 +446,20 @@ function NativeStreamVideo({
             effectiveStreamType === "mp4" &&
             t < 1.5 &&
             prevAttempt.target > 8 &&
-            Date.now() - prevAttempt.at < 3000 &&
-            streamInfo?.hlsFallbackUrl &&
-            !forcedHlsUrl
+            Date.now() - prevAttempt.at < 3000
           ) {
-            if (resumeTimeRef) resumeTimeRef.current = prevAttempt.target;
-            pendingSeekRef.current = prevAttempt.target;
-            setForcedHlsUrl(streamInfo.hlsFallbackUrl);
-            return;
+            if (streamInfo?.proxyFallbackUrl && activeMp4Url !== streamInfo.proxyFallbackUrl) {
+              if (resumeTimeRef) resumeTimeRef.current = prevAttempt.target;
+              pendingSeekRef.current = prevAttempt.target;
+              setActiveMp4Url(streamInfo.proxyFallbackUrl);
+              return;
+            }
+            if (streamInfo?.hlsFallbackUrl && !forcedHlsUrl) {
+              if (resumeTimeRef) resumeTimeRef.current = prevAttempt.target;
+              pendingSeekRef.current = prevAttempt.target;
+              setForcedHlsUrl(streamInfo.hlsFallbackUrl);
+              return;
+            }
           }
           pendingSeekRef.current = t;
           if (resumeTimeRef && (t > 0.5 || Date.now() - prevAttempt.at > 2500)) {
@@ -479,7 +497,9 @@ function NativeStreamVideo({
           if (resumeTimeRef && targetResume > 0.5) {
             resumeTimeRef.current = targetResume;
           }
-          if (effectiveStreamType === "mp4" && streamInfo?.hlsFallbackUrl && !forcedHlsUrl) {
+          if (effectiveStreamType === "mp4" && streamInfo?.proxyFallbackUrl && activeMp4Url !== streamInfo.proxyFallbackUrl) {
+            setActiveMp4Url(streamInfo.proxyFallbackUrl);
+          } else if (effectiveStreamType === "mp4" && streamInfo?.hlsFallbackUrl && !forcedHlsUrl) {
             setForcedHlsUrl(streamInfo.hlsFallbackUrl);
           } else if (!usingProxySegments && onRequestProxySegments) {
             onRequestProxySegments();
@@ -1144,13 +1164,17 @@ export default function VideoPlayer({
     }
   }
 
-  // Build native stream payload for Odysee (plays directly from `odycdn.com` via `/api/player/odysee`, bypassing Odysee's 404 SPA!)
+  // Build native stream payload for Odysee (streams directly from `odycdn.com` for zero Koyeb load, with automatic `/api/player/odysee` fallback!)
   let odyseeStreamInfo = null;
   if (isOdyseeServer && odyseeState.data?.streamUrl) {
     const ody = odyseeState.data;
     odyseeStreamInfo = {
       streamType: ody.streamType === "hls" ? "hls" : "mp4",
       streamUrl: ody.streamUrl,
+      proxyFallbackUrl:
+        ody.proxiedStreamUrl && ody.proxiedStreamUrl !== ody.streamUrl
+          ? ody.proxiedStreamUrl
+          : "",
       mp4Qualities:
         ody.streamType === "hls"
           ? []

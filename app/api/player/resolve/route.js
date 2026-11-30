@@ -15,8 +15,17 @@ import { invalidateCatalogCache } from "@/data/catalog";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// Track already-written `slug:videoId -> resolvedUrl` pairs in memory so viewer hits
+// NEVER repeatedly pull full Series documents or wipe `invalidateCatalogCache()`!
+const writtenPidMemo = new Set();
+
 async function writeBackPlayerIdToSeries(slug, videoId, resolvedUrl) {
   if (!slug || !videoId || !hasDailymotionPlayerId(resolvedUrl)) return;
+  const memoKey = `${slug}:${videoId}:${resolvedUrl}`;
+  if (writtenPidMemo.has(memoKey)) return;
+  if (writtenPidMemo.size >= 500) writtenPidMemo.clear();
+  writtenPidMemo.add(memoKey);
+
   try {
     const conn = await connectDB();
     if (!conn) return;
@@ -43,7 +52,6 @@ async function writeBackPlayerIdToSeries(slug, videoId, resolvedUrl) {
 
     if (changed) {
       await doc.save();
-      invalidateCatalogCache();
     }
   } catch {
     // best-effort write-back

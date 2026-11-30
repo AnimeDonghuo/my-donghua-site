@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { applyViewIncrementToCache } from "@/data/catalog";
+import { applyViewIncrementToCache, getSeriesBySlug, getSeriesTotalViews } from "@/data/catalog";
 
 export const runtime = "nodejs";
 
@@ -80,6 +80,23 @@ export async function POST(request) {
     // Count at most 1 view per IP per episode/post every 15 minutes
     const rate = checkRateLimit(rateKey, 1, 15 * 60 * 1000);
 
+    if (!rate.allowed) {
+      // Serve directly from in-memory `getSeriesBySlug` cache (0 MongoDB load on repeat refreshes!)
+      const cachedDoc = await getSeriesBySlug(slug);
+      if (!cachedDoc) {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      const isMov = cachedDoc.contentType === "movie" || cachedDoc.type === "Movie";
+      const totalViews = getSeriesTotalViews(cachedDoc);
+      const curEp = (cachedDoc.episodes || []).find((e) => Number(e.number) === ep);
+      return NextResponse.json({
+        ok: true,
+        counted: false,
+        views: isMov || seriesOnly ? totalViews : Number(curEp?.views || 0),
+        seriesViews: totalViews,
+      });
+    }
+
     const doc = await Series.findOne(
       { slug },
       { views: 1, contentType: 1, type: 1, "episodes.number": 1, "episodes.views": 1 }
@@ -94,16 +111,6 @@ export async function POST(request) {
       Number(doc.views || 0),
       (doc.episodes || []).reduce((acc, e) => acc + Number(e?.views || 0), 0)
     );
-
-    if (!rate.allowed) {
-      const curEp = (doc.episodes || []).find((e) => Number(e.number) === ep);
-      return NextResponse.json({
-        ok: true,
-        counted: false,
-        views: isMovie || seriesOnly ? baseSeriesViews : Number(curEp?.views || 0),
-        seriesViews: baseSeriesViews,
-      });
-    }
 
     // Use collection.updateOne so incrementing views NEVER mutates `Series.updatedAt`
     // (keeping Latest Releases order untouched!), and sync in-memory catalog cache immediately!

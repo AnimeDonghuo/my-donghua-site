@@ -116,6 +116,16 @@ export async function GET(request) {
       const contentRange = upstreamRes.headers.get("content-range");
       if (contentRange) passthroughHeaders["Content-Range"] = contentRange;
 
+      if (request.signal && upstreamRes.body) {
+        const cancelUpstream = () => {
+          try {
+            upstreamRes.body?.cancel?.();
+          } catch {}
+        };
+        if (request.signal.aborted) cancelUpstream();
+        else request.signal.addEventListener("abort", cancelUpstream, { once: true });
+      }
+
       return new Response(upstreamRes.body, {
         status: upstreamRes.status,
         headers: passthroughHeaders,

@@ -16,6 +16,26 @@ const CORS_HEADERS = {
   "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
 };
 
+// Short-lived in-memory cache for rewritten VOD child `.m3u8` playlists so quality switches
+// or concurrent viewers don't re-fetch & re-parse the same manifest repeatedly on Koyeb 0.1 vCPU
+const childPlaylistCache = new Map();
+const CHILD_PLAYLIST_TTL_MS = 60 * 1000;
+
+function pipeAbortOnDisconnect(clientSignal, upstreamRes) {
+  if (!clientSignal || !upstreamRes?.body) return upstreamRes.body;
+  const onAbort = () => {
+    try {
+      upstreamRes.body?.cancel?.();
+    } catch {}
+  };
+  if (clientSignal.aborted) {
+    onAbort();
+  } else {
+    clientSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  return upstreamRes.body;
+}
+
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -83,6 +103,21 @@ export async function GET(request) {
     const isManifestUrl =
       /\.m3u8(\?|$)/i.test(targetUrl) || /\/manifest\//i.test(targetUrl);
 
+    if (isManifestUrl && !forceRefresh) {
+      const mKey = `${targetUrl}|${proxySegments ? "1" : "0"}`;
+      const hit = childPlaylistCache.get(mKey);
+      if (hit && Date.now() - hit.at < CHILD_PLAYLIST_TTL_MS) {
+        return new Response(hit.body, {
+          status: 200,
+          headers: {
+            ...CORS_HEADERS,
+            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+            "Cache-Control": "private, max-age=30",
+          },
+        });
+      }
+    }
+
     const upstreamRes = await dmResilientUpstreamFetch(
       targetUrl,
       proxyUrl,
@@ -114,6 +149,16 @@ export async function GET(request) {
           cookie: cookieParam,
           videoId: parentVid,
         });
+        if (rewritten.includes("#EXT-X-ENDLIST")) {
+          if (childPlaylistCache.size >= 80) {
+            const oldestKey = childPlaylistCache.keys().next().value;
+            if (oldestKey) childPlaylistCache.delete(oldestKey);
+          }
+          childPlaylistCache.set(`${targetUrl}|${proxySegments ? "1" : "0"}`, {
+            body: rewritten,
+            at: Date.now(),
+          });
+        }
         return new Response(rewritten, {
           status: 200,
           headers: {
@@ -136,7 +181,7 @@ export async function GET(request) {
     const contentRange = upstreamRes.headers.get("content-range");
     if (contentRange) outHeaders["Content-Range"] = contentRange;
 
-    return new Response(upstreamRes.body, {
+    return new Response(pipeAbortOnDisconnect(request.signal, upstreamRes), {
       status: upstreamRes.status === 206 ? 206 : 200,
       headers: outHeaders,
     });
