@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
+import { unsealPayloadOnClient } from "@/lib/payload-unseal";
 import {
   toEmbedUrl,
   unwrapIframeSrc,
@@ -423,6 +424,8 @@ function NativeStreamVideo({
         poster={streamInfo.poster || undefined}
         title={title}
         controls
+        controlsList="nodownload"
+        onContextMenu={(e) => e.preventDefault()}
         playsInline
         onSeeking={(e) => {
           const t = e.currentTarget.currentTime;
@@ -619,7 +622,8 @@ function NativeStreamVideo({
 }
 
 export default function VideoPlayer({
-  servers = [],
+  servers: rawServersProp = [],
+  sealedServers = "",
   title = "",
   episodeNumber,
   nextEpUrl = null,
@@ -627,6 +631,14 @@ export default function VideoPlayer({
   slug = "",
   siteName = "Anime Donghuo",
 }) {
+  const servers = useMemo(() => {
+    if (sealedServers) {
+      const decoded = unsealPayloadOnClient(sealedServers, []);
+      if (Array.isArray(decoded) && decoded.length > 0) return decoded;
+    }
+    return Array.isArray(rawServersProp) ? rawServersProp : [];
+  }, [sealedServers, rawServersProp]);
+
   const [activeIndex, setActiveIndex] = useState(0);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [inMyList, setInMyList] = useState(false);
@@ -1232,6 +1244,8 @@ export default function VideoPlayer({
               src={currentSrc}
               title={currentServer.name || `${siteName} Video Player`}
               controls
+              controlsList="nodownload"
+              onContextMenu={(e) => e.preventDefault()}
               playsInline
               onEnded={() => {
                 if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;

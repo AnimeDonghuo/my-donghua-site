@@ -126,6 +126,12 @@ export async function POST(request) {
       apkDownloadUrl: pickField("apkDownloadUrl", true),
       apkFileUrl: pickField("apkFileUrl", true),
       apkButtonLabel: pickField("apkButtonLabel", true),
+      antiInspectEnabled:
+        typeof body.antiInspectEnabled === "boolean"
+          ? body.antiInspectEnabled
+          : typeof current.antiInspectEnabled === "boolean"
+          ? current.antiInspectEnabled
+          : true,
     };
 
     await Setting.findOneAndUpdate(

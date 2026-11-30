@@ -2,6 +2,7 @@
 const nextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  productionBrowserSourceMaps: false,
   reactStrictMode: true,
   images: {
     // Disable on-the-fly sharp/squoosh CPU image resizing on Koyeb Free Tier (`0.1 vCPU` / `512MB RAM`)

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog, getSeriesTotalViews } from "@/data/catalog";
 import { getPublicSiteConfig } from "@/lib/site-config";
+import { sealPayloadForClient } from "@/lib/payload-seal";
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 import { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -314,7 +315,11 @@ export default async function SeriesDetailsPage({ params }) {
           season={1}
           episodeNumber={null}
           subtitle={series.subtitle || "English"}
-          downloadServers={series.downloadServers || []}
+          sealedDownloadServers={
+            Array.isArray(series.downloadServers) && series.downloadServers.length > 0
+              ? sealPayloadForClient(series.downloadServers)
+              : ""
+          }
           contentType="movie"
           siteName={siteConfig.siteName}
           telegramChannelUrl={siteConfig.telegramChannelUrl}

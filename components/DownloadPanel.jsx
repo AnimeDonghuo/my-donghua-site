@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
+import { unsealPayloadOnClient } from "@/lib/payload-unseal";
 
 /**
  * Prominent Download Section matching the reference screenshot design.
@@ -11,13 +12,22 @@ export default function DownloadPanel({
   season = 1,
   episodeNumber,
   subtitle = "English",
-  downloadServers = [],
+  downloadServers: rawDownloadProp = [],
+  sealedDownloadServers = "",
   contentType = "series",
   siteName = "Anime Donghuo",
   telegramChannelUrl = "",
   apkDownloadUrl = "/download",
 }) {
   const [selectedQuality, setSelectedQuality] = useState("all");
+
+  const downloadServers = useMemo(() => {
+    if (sealedDownloadServers) {
+      const decoded = unsealPayloadOnClient(sealedDownloadServers, []);
+      if (Array.isArray(decoded)) return decoded;
+    }
+    return Array.isArray(rawDownloadProp) ? rawDownloadProp : [];
+  }, [sealedDownloadServers, rawDownloadProp]);
 
   const validServers = (Array.isArray(downloadServers) ? downloadServers : []).filter(
     (s) => s && String(s.url || "").trim()

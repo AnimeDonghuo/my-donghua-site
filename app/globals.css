@@ -115,3 +115,12 @@ html.light-theme footer {
   background-color: #ffffff !important;
   border-top-color: #e2e8f0 !important;
 }
+
+/* Prevent casual drag/save on media & posters while keeping inputs/search editable */
+img,
+video {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+

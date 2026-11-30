@@ -167,6 +167,7 @@ export default function AdminPage() {
     apkDownloadUrl: "/download",
     apkFileUrl: "",
     apkButtonLabel: "⬇ Download Android APK",
+    antiInspectEnabled: true,
     hasPublishKey: false,
     publishApiKey: "",
     publishKeySource: "none",
@@ -4492,6 +4493,41 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     }
                   />
                 </div>
+              </div>
+
+              {/* Anti-Inspect / Anti-Source-Theft / Require-JS Shield Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-900/50 bg-zinc-900/80 p-4">
+                <div className="space-y-0.5">
+                  <h4 className="text-xs font-black text-white flex items-center gap-1.5">
+                    <span>🛡️</span>
+                    <span>Anti-Inspect, View-Source &amp; Require-JavaScript Shield</span>
+                  </h4>
+                  <p className="text-[11px] text-zinc-400 max-w-2xl">
+                    Blocks right-click, <code className="text-orange-400">F12</code>, <code className="text-orange-400">Ctrl+Shift+I/J/C</code>, and <code className="text-orange-400">Ctrl+U</code>, seals player/download URLs out of Page Source, locks the site if JavaScript is disabled, and auto-terminates public tabs when DevTools opens. (Admin Panel is never locked.)
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={siteSettings.antiInspectEnabled !== false}
+                    onChange={(e) =>
+                      setSiteSettings((p) => ({
+                        ...p,
+                        antiInspectEnabled: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 accent-orange-500 rounded cursor-pointer"
+                  />
+                  <span
+                    className={`text-xs font-extrabold ${
+                      siteSettings.antiInspectEnabled !== false
+                        ? "text-emerald-400"
+                        : "text-zinc-400"
+                    }`}
+                  >
+                    {siteSettings.antiInspectEnabled !== false ? "ENABLED (Protected)" : "DISABLED"}
+                  </span>
+                </label>
               </div>
 
               <div className="flex justify-end pt-2">

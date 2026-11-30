@@ -1,5 +1,6 @@
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import SecurityShield from "@/components/SecurityShield";
 import Link from "next/link";
 import { getPublicSiteConfig, splitBrandWords } from "@/lib/site-config";
 
@@ -55,20 +56,92 @@ export default async function RootLayout({ children }) {
         />
       </head>
       <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-orange-600 selection:text-white flex flex-col justify-between">
-        <Navbar
+        {/* Strict No-JavaScript Hard Gate: if a visitor disables JavaScript (in browser settings or DevTools)
+            to bypass protection or scrape links, hide the entire app & show a full-screen lock wall! */}
+        {site.antiInspectEnabled !== false && (
+          <noscript>
+            <style
+              dangerouslySetInnerHTML={{
+                __html: `#app-protected-shell { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; } html, body { overflow: hidden !important; background: #09090b !important; }`,
+              }}
+            />
+            <div
+              style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 2147483647,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "#09090b",
+                color: "#f4f4f5",
+                padding: "24px",
+                textAlign: "center",
+                fontFamily: "system-ui, -apple-system, sans-serif",
+              }}
+            >
+              <div style={{ maxWidth: "420px" }}>
+                <div style={{ fontSize: "44px", marginBottom: "12px" }}>🔒</div>
+                <h1
+                  style={{
+                    fontSize: "20px",
+                    fontWeight: 900,
+                    color: "#fb923c",
+                    margin: "0 0 10px",
+                  }}
+                >
+                  JavaScript Required
+                </h1>
+                <p
+                  style={{
+                    fontSize: "13px",
+                    color: "#a1a1aa",
+                    lineHeight: 1.6,
+                    margin: "0 0 18px",
+                  }}
+                >
+                  <strong>{site.siteName}</strong> requires JavaScript to stay enabled for secure video playback and stream protection. Disabling JavaScript automatically locks site access.
+                </p>
+                <a
+                  href="/"
+                  style={{
+                    display: "inline-block",
+                    backgroundColor: "#ea580c",
+                    color: "#ffffff",
+                    fontWeight: 800,
+                    fontSize: "12px",
+                    padding: "10px 20px",
+                    borderRadius: "10px",
+                    textDecoration: "none",
+                  }}
+                >
+                  Re-enable JavaScript &amp; Reload
+                </a>
+              </div>
+            </div>
+          </noscript>
+        )}
+
+        <SecurityShield
+          enabled={site.antiInspectEnabled !== false}
           siteName={site.siteName}
-          siteTagline={site.siteTagline}
-          telegramChannelUrl={site.telegramChannelUrl}
-          telegramBotUrl={site.telegramBotUrl}
-          apkDownloadUrl={site.apkDownloadUrl}
         />
 
-        <main className="mx-auto w-full max-w-7xl px-4 py-6 flex-1">
-          {children}
-        </main>
+        <div id="app-protected-shell" className="min-h-screen flex flex-col justify-between">
+          <Navbar
+            siteName={site.siteName}
+            siteTagline={site.siteTagline}
+            telegramChannelUrl={site.telegramChannelUrl}
+            telegramBotUrl={site.telegramBotUrl}
+            apkDownloadUrl={site.apkDownloadUrl}
+          />
 
-        {/* Global Footer */}
-        <footer className="mt-16 border-t border-zinc-800/80 bg-zinc-950/90 pt-12 pb-8">
+          <main className="mx-auto w-full max-w-7xl px-4 py-6 flex-1">
+            {children}
+          </main>
+
+          {/* Global Footer */}
+          <footer className="mt-16 border-t border-zinc-800/80 bg-zinc-950/90 pt-12 pb-8">
           <div className="mx-auto max-w-7xl px-4">
             <div className="grid gap-8 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5">
               {/* Brand Column */}
@@ -173,7 +246,8 @@ export default async function RootLayout({ children }) {
               )}
             </div>
           </div>
-        </footer>
+          </footer>
+        </div>
 
         {/* PWA Service Worker Registration Script */}
         <script

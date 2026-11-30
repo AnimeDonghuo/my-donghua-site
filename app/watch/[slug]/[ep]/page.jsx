@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import { resolveServerList } from "@/lib/player-resolver";
 import { getPublicSiteConfig } from "@/lib/site-config";
+import { sealPayloadForClient } from "@/lib/payload-seal";
 import VideoPlayer from "@/components/VideoPlayer";
 import DownloadPanel from "@/components/DownloadPanel";
 import EpisodeEngagement, { EpisodeStatsBar } from "@/components/EpisodeEngagement";
@@ -159,6 +160,12 @@ export default async function WatchPage({ params }) {
       ? series.downloadServers
       : [];
 
+  // Seal player & download server URLs so raw HTML / `view-source:` / JS-disabled scrapers
+  // NEVER see plain-text embed or download URLs in the page source!
+  const sealedServers = sealPayloadForClient(playerServers);
+  const sealedDownloadServers =
+    downloadServers.length > 0 ? sealPayloadForClient(downloadServers) : "";
+
   return (
     <div className="space-y-8">
       {/* Breadcrumb Navigation */}
@@ -233,7 +240,7 @@ export default async function WatchPage({ params }) {
 
       {/* 1. VIDEO PLAYER (Multi-server, interactive controls, share, report) */}
       <VideoPlayer
-        servers={playerServers}
+        sealedServers={sealedServers}
         title={isMultiPartMovie ? `${series.title} (Part ${episode.number})` : series.title}
         episodeNumber={episode.number}
         slug={series.slug}
@@ -355,7 +362,7 @@ export default async function WatchPage({ params }) {
         season={episode.season || series.totalSeasons || 1}
         episodeNumber={episode.number}
         subtitle={episode.subtitle || series.subtitle || "English"}
-        downloadServers={downloadServers}
+        sealedDownloadServers={sealedDownloadServers}
         contentType={isMovie ? "movie" : "series"}
         siteName={siteConfig.siteName}
         telegramChannelUrl={siteConfig.telegramChannelUrl}
