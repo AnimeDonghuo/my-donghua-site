@@ -128,6 +128,13 @@ export default function AdminPage() {
   const [batchMeta, setBatchMeta] = useState(true);
   const [batchReport, setBatchReport] = useState(null);
   const [batchCursor, setBatchCursor] = useState(0);
+  const [batchMode, setBatchMode] = useState("links"); // links | series
+  const [seriesUrl, setSeriesUrl] = useState("");
+  const [seriesFrom, setSeriesFrom] = useState("1");
+  const [seriesTo, setSeriesTo] = useState("");
+  const [seriesLimit, setSeriesLimit] = useState("12");
+  const [seriesInfo, setSeriesInfo] = useState(null);
+  const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeSource, setMergeSource] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
@@ -971,6 +978,37 @@ export default function AdminPage() {
   // ---------------- BATCH ANIMEXIN MULTI-POST ----------------
   const BATCH_MAX_LINKS = 5;
 
+  /** Maps a /api/admin/batch-animexin scan response into editable rows. */
+  function mapScanRows(dataRows = []) {
+    return (dataRows || []).map((r) => ({
+      url: r.url,
+      ok: r.ok,
+      error: r.error || "",
+      seriesTitle: r.seriesTitle || "",
+      seriesSlug: r.seriesSlug || "",
+      seriesExists: Boolean(r.seriesExists),
+      episodeNumber: r.episodeNumber || 1,
+      title: "",
+      season: 1,
+      quality: "",
+      subtitle: "",
+      servers: (r.servers || []).map((sv) => ({
+        name: String(sv?.name || "").trim(),
+        embedUrl: String(sv?.embedUrl || "").trim(),
+        type: sv?.type || "embed",
+      })),
+      downloadServers: [],
+      allMirrors: r.allMirrors || [],
+      via: r.via || "",
+      targetSlug: "",
+      episodeExists: Boolean(r.episodeExists),
+      existingEpisode: r.existingEpisode || null,
+      // Default: never duplicate — merge the new players into the episode that exists.
+      action: r.episodeExists ? "merge" : "create",
+      include: Boolean(r.ok),
+    }));
+  }
+
   async function handleBatchScan() {
     const urls = batchUrls
       .split(/[\n,\s]+/)
@@ -994,49 +1032,106 @@ export default function AdminPage() {
     notify(`Scanning ${urls.length} AnimeXin link(s)…`, "info");
 
     try {
-      const res = await fetch("/api/admin/batch-animexin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "scan", urls }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Scan failed");
-
-      const rows = (data.rows || []).map((r) => ({
-        url: r.url,
-        ok: r.ok,
-        error: r.error || "",
-        seriesTitle: r.seriesTitle || "",
-        seriesSlug: r.seriesSlug || "",
-        seriesExists: Boolean(r.seriesExists),
-        episodeNumber: r.episodeNumber || 1,
-        title: "",
-        season: 1,
-        quality: "",
-        subtitle: "",
-        servers: (r.servers || []).map((sv) => ({
-          name: String(sv?.name || "").trim(),
-          embedUrl: String(sv?.embedUrl || "").trim(),
-          type: sv?.type || "embed",
-        })),
-        downloadServers: (r.downloadServers || []).map((d) => ({
-          name: String(d?.name || "").trim(),
-          url: String(d?.url || "").trim(),
-          quality: d?.quality || "1080p",
-        })),
-        allMirrors: r.allMirrors || [],
-        via: r.via || "",
-        targetSlug: "",
-        episodeExists: Boolean(r.episodeExists),
-        existingEpisode: r.existingEpisode || null,
-        // Default: never duplicate — merge the new players into the episode that exists.
-        action: r.episodeExists ? "merge" : "create",
-        include: Boolean(r.ok),
-      }));
+      const rows = await fetchScanRows(urls);
       setBatchRows(rows);
       setBatchCursor(0);
       const okCount = rows.filter((r) => r.ok).length;
       notify(`Scanned ${rows.length} link(s) — ${okCount} ready to post.`, okCount ? "success" : "error");
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  /** Fetches player links for a list of episode URLs and returns editable rows. */
+  async function fetchScanRows(urls) {
+    const res = await fetch("/api/admin/batch-animexin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "scan", urls }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Scan failed");
+    return mapScanRows(data.rows || []);
+  }
+
+  // ---------------- MASS BATCH (one series/details page, with a range) ----------------
+  async function handleSeriesScan() {
+    if (!seriesUrl.trim()) {
+      notify("Paste the AnimeXin series (details) page URL.", "error");
+      return;
+    }
+    setBatchBusy(true);
+    setBatchReport(null);
+    setSeriesInfo(null);
+    setSeriesEpisodes([]);
+    notify("Reading the series page…", "info");
+
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "series-scan",
+          url: seriesUrl.trim(),
+          from: Number(seriesFrom) || 1,
+          to: Number(seriesTo) || 0,
+          limit: Number(seriesLimit) || 12,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not read that series page");
+
+      setSeriesInfo(data);
+      setSeriesEpisodes(
+        (data.episodes || []).map((ep) => ({
+          ...ep,
+          // Existing episodes start unticked so a mass run never duplicates them.
+          include: !ep.episodeExists,
+        }))
+      );
+      notify(
+        `Found ${data.episodes?.length || 0} episode(s) in range${data.seriesExists ? " · series exists" : " · series will be created"}`,
+        "success"
+      );
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  function toggleSeriesEpisode(index) {
+    setSeriesEpisodes((prev) =>
+      prev.map((ep, i) => (i === index ? { ...ep, include: !ep.include } : ep))
+    );
+  }
+
+  async function handleSeriesPublish() {
+    const chosen = seriesEpisodes.filter((ep) => ep.include);
+    if (!chosen.length) {
+      notify("Tick at least one episode to publish.", "error");
+      return;
+    }
+
+    setBatchBusy(true);
+    setBatchReport(null);
+    notify(`Extracting players from ${chosen.length} episode(s)…`, "info");
+
+    try {
+      const rows = await fetchScanRows(chosen.map((ep) => ep.url));
+      // Attach the series title from the details page so every row lands correctly.
+      const title = seriesInfo?.seriesTitle || "";
+      const prepared = rows.map((row) => ({
+        ...row,
+        seriesTitle: title || row.seriesTitle,
+        seriesSlug: seriesInfo?.seriesSlug || row.seriesSlug,
+      }));
+      setBatchRows(prepared);
+      setBatchCursor(0);
+      notify("Publishing…", "info");
+      await handleBatchImport(prepared);
     } catch (e) {
       notify(e.message, "error");
     } finally {
@@ -1122,8 +1217,9 @@ export default function AdminPage() {
     setBatchRows((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleBatchImport() {
-    const chosen = batchRows.filter((r) => r.include && r.ok !== false && r.action !== "skip");
+  async function handleBatchImport(rowsOverride = null) {
+    const source = Array.isArray(rowsOverride) ? rowsOverride : batchRows;
+    const chosen = source.filter((r) => r.include && r.ok !== false && r.action !== "skip");
     const items = chosen.map((r) => ({
       url: r.url,
       seriesTitle: r.seriesTitle,
@@ -1163,6 +1259,7 @@ export default function AdminPage() {
       if (!res.ok) throw new Error(data.error || "Import failed");
 
       setBatchReport(data);
+      setSeriesInfo((prev) => prev); // keep the mass-batch summary visible
       notify(
         `Done — ${data.created} created, ${data.failed} failed.`,
         data.failed ? "info" : "success"
@@ -4195,7 +4292,208 @@ export default function AdminPage() {
       {/* TAB: BATCH MULTI-POST — one episode at a time, like the Episode Manager */}
       {activeTab === "batch" && (
         <div className="space-y-4">
+          {/* Mode switch */}
+          <div className="flex flex-wrap gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1.5">
+            {[
+              { id: "links", label: "🔗 Episode links (max 5)" },
+              { id: "series", label: "📚 Mass batch — one series page" },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setBatchMode(m.id)}
+                className={`rounded-lg px-3 py-2 text-[11px] font-bold transition ${
+                  batchMode === m.id
+                    ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow"
+                    : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {/* MASS BATCH: one details page + range */}
+          {batchMode === "series" && (
+            <div className="rounded-2xl border border-purple-900/50 bg-gradient-to-br from-zinc-950 via-purple-950/10 to-zinc-950 p-6 space-y-4">
+              <div>
+                <h3 className="text-sm font-black text-white">📚 Mass Batch — full series</h3>
+                <p className="text-[11px] text-zinc-400">
+                  Paste only the <strong>series / details page</strong> URL (the one that lists every
+                  episode). It reads that page, finds each episode link, extracts the players and posts
+                  them — one series at a time, limited by the range below so nothing gets overloaded.
+                </p>
+              </div>
+
+              <div>
+                <label className={labelClass}>Series (details) page URL</label>
+                <input
+                  type="url"
+                  value={seriesUrl}
+                  onChange={(e) => setSeriesUrl(e.target.value)}
+                  placeholder="https://animexin.dev/ancient-god-sovereign/"
+                  className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3 font-mono text-[11px] text-zinc-200 outline-none focus:border-purple-500"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className={labelClass}>From episode</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={seriesFrom}
+                    onChange={(e) => setSeriesFrom(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>To episode (blank = latest)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={seriesTo}
+                    onChange={(e) => setSeriesTo(e.target.value)}
+                    placeholder="latest"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Max episodes this run (max 20)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={seriesLimit}
+                    onChange={(e) => setSeriesLimit(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSeriesScan}
+                  disabled={batchBusy}
+                  className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-bold text-white hover:bg-purple-500 disabled:opacity-50"
+                >
+                  {batchBusy ? "Working…" : "🔍 Scan series page"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSeriesUrl("");
+                    setSeriesInfo(null);
+                    setSeriesEpisodes([]);
+                    setBatchReport(null);
+                  }}
+                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                >
+                  Clear
+                </button>
+                <label className="ml-auto flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+                  <input
+                    type="checkbox"
+                    checked={batchAnnounce}
+                    onChange={(e) => setBatchAnnounce(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                  />
+                  Post to Telegram
+                </label>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-sky-400">
+                  <input
+                    type="checkbox"
+                    checked={batchMeta}
+                    onChange={(e) => setBatchMeta(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-sky-500 focus:ring-0"
+                  />
+                  Auto-fill metadata
+                </label>
+              </div>
+
+              {seriesInfo && (
+                <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+                  <p className="text-xs font-bold text-white">
+                    {seriesInfo.seriesTitle}{" "}
+                    <span className="font-normal text-zinc-400">
+                      · {seriesInfo.totalOnPage} episode(s) on the page · latest{" "}
+                      {seriesInfo.latestEpisode || "?"} · {seriesInfo.seriesExists ? "series exists" : "series will be created"}
+                    </span>
+                  </p>
+                  {seriesInfo.truncated ? (
+                    <p className="text-[11px] font-semibold text-amber-300">
+                      Showing the first {seriesInfo.episodes?.length} of {seriesInfo.inRange} episodes in
+                      this range — publish these, then run the next range.
+                    </p>
+                  ) : null}
+
+                  <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-800">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="sticky top-0 bg-zinc-900 text-zinc-400">
+                        <tr>
+                          <th className="px-2 py-2">Use</th>
+                          <th className="px-2 py-2">Episode</th>
+                          <th className="px-2 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {seriesEpisodes.map((ep, idx) => (
+                          <tr key={ep.number} className="border-t border-zinc-800/70">
+                            <td className="px-2 py-1.5">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(ep.include)}
+                                onChange={() => toggleSeriesEpisode(idx)}
+                                className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                              />
+                            </td>
+                            <td className="px-2 py-1.5 font-semibold text-zinc-200">
+                              EP {ep.number}
+                              <a
+                                href={ep.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="ml-2 text-[10px] text-sky-400 hover:underline"
+                              >
+                                open ↗
+                              </a>
+                            </td>
+                            <td className="px-2 py-1.5">
+                              {ep.episodeExists ? (
+                                <span className="text-amber-300">exists — will merge players</span>
+                              ) : (
+                                <span className="text-emerald-400">new</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] text-zinc-500">
+                      {seriesEpisodes.filter((e) => e.include).length} selected · players are extracted
+                      automatically, then each episode is created/merged and posted.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleSeriesPublish}
+                      disabled={batchBusy || seriesEpisodes.filter((e) => e.include).length === 0}
+                      className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-50"
+                    >
+                      🚀 Extract &amp; publish {seriesEpisodes.filter((e) => e.include).length || ""}{" "}
+                      episode(s)
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* STEP 1 — paste up to 5 links */}
+          {batchMode === "links" && (
           <div className="rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
             <div className="flex flex-col gap-2 border-b border-zinc-800 pb-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -4269,8 +4567,10 @@ export default function AdminPage() {
             </div>
           </div>
 
+          )}
+
           {/* STEP 2 — episode-by-episode editor */}
-          {batchRows.length > 0 && (
+          {batchMode === "links" && batchRows.length > 0 && (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-4">
               {/* Episode chips */}
               <div className="flex flex-wrap items-center gap-1.5">

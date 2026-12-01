@@ -148,6 +148,20 @@ embedded control bar is never clipped.
   (`POST /api/admin/series/clean-downloads`) repairs existing records and reports how many rows it
   removed.
 
+### 📚 Mass batch — whole series from one details page
+Admin → **⚡ Batch Multi-Post → 📚 Mass batch — one series page**: paste only the AnimeXin
+**series/details** URL. It reads that page (`scrapeAnimexinSeriesPage`), finds every episode link
+(`parseAnimexinSeriesHtml`), shows them with a `new` / `exists` badge, and after you confirm it extracts
+each episode's players, creates/merges the episodes and posts them to Telegram — all in one run.
+
+- **One details page per run**, with a **range** (`from` … `to`, blank `to` = latest) so you never
+  overload the free-tier container.
+- **Max 20 episodes per run** (`limit`, default 12); when the range has more, it publishes the first
+  batch and tells you to run the next range.
+- Episodes already in the database start **unticked** (never duplicated); tick one and it is merged.
+- `POST /api/admin/batch-animexin` `{ mode: "series-scan", url, from, to, limit }` returns the episode
+  list without writing anything; publishing reuses the normal scan + import pipeline.
+
 ### 🔀 Merging duplicates afterwards
 Admin → **🎬 Content → 🔀 Merge a duplicate series into another**: pick the duplicate (source) and the
 one to keep (target); episodes are moved, players/downloads combined without duplicates, missing

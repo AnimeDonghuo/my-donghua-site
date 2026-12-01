@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
-import { scrapeAnimexinPage } from "@/lib/animexin-scraper";
+import { scrapeAnimexinPage, scrapeAnimexinSeriesPage } from "@/lib/animexin-scraper";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import {
@@ -182,6 +182,70 @@ export async function POST(request) {
       }
 
       return NextResponse.json({ ok: true, rows });
+    }
+
+    /* ---------------- SERIES SCAN (one details page -> episode links) ---------------- */
+    if (mode === "series-scan") {
+      const url = String(body.url || "").trim();
+      if (!url) {
+        return NextResponse.json({ error: "Paste the AnimeXin series (details) page URL." }, { status: 400 });
+      }
+
+      const page = await scrapeAnimexinSeriesPage(url);
+      const seriesTitle = deriveSeriesTitle(page.pageTitle, page.url || url);
+      const slug = slugify(seriesTitle);
+
+      const fromNum = Math.max(1, Number(body.from) || 1);
+      const toNum = Number(body.to) || 0;
+      // Hard cap keeps one run light enough for the free-tier container.
+      const limit = Math.min(Math.max(Number(body.limit) || 12, 1), 20);
+
+      let selected = page.episodes.filter((ep) => ep.number >= fromNum);
+      if (toNum > 0) selected = selected.filter((ep) => ep.number <= toNum);
+      const inRange = selected.length;
+      const episodes = selected.slice(0, limit);
+
+      const existingDocs = await Series.find(
+        {},
+        { slug: 1, title: 1, altTitle: 1, episodes: 1 }
+      ).lean();
+      const bySlug = new Map(existingDocs.map((doc) => [doc.slug, doc]));
+      const norm = (v) =>
+        String(v || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim();
+      const match =
+        bySlug.get(slug) ||
+        existingDocs.find(
+          (doc) => norm(doc.title) === norm(seriesTitle) || norm(doc.altTitle) === norm(seriesTitle)
+        ) ||
+        null;
+      const existingNumbers = new Set(
+        (match?.episodes || []).map((e) => Number(e.number))
+      );
+
+      return NextResponse.json({
+        ok: true,
+        url: page.url || url,
+        seriesTitle,
+        seriesSlug: match?.slug || slug,
+        seriesExists: Boolean(match),
+        via: page.via || "",
+        totalOnPage: page.episodes.length,
+        latestEpisode: page.episodes.length
+          ? page.episodes[page.episodes.length - 1].number
+          : null,
+        inRange,
+        truncated: inRange > episodes.length,
+        limit,
+        episodes: episodes.map((ep) => ({
+          number: ep.number,
+          url: ep.url,
+          label: ep.title || `Episode ${ep.number}`,
+          episodeExists: existingNumbers.has(Number(ep.number)),
+        })),
+      });
     }
 
     /* ---------------- IMPORT (writes + announcements) ---------------- */
