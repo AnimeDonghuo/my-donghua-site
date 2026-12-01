@@ -186,6 +186,9 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **APK line:** every announcement ends with `⬇ DOWNLOAD APK: <link>` (Telegram setting → site
+  `apkFileUrl` → site `apkDownloadUrl` → `<site>/download`), range posts included. "Download Link"
+  in the status line still means the *episode's* download link.
 - **Downloads are per-episode, never inherited:** a series episode shows the Download panel only
   for links added to *that* episode. Series-level download links belong to a movie and are never
   copied onto episodes, so a mass batch can never produce "fake" download buttons — and the
