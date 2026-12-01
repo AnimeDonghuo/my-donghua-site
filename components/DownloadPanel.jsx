@@ -33,8 +33,10 @@ export default function DownloadPanel({
     if (Array.isArray(decoded) && decoded.length > 0) setDownloadServers(decoded);
   }, [sealedDownloadServers]);
 
+  // Only real remote links render a button: an empty or relative URL can never turn
+  // into a fake download link.
   const validServers = (Array.isArray(downloadServers) ? downloadServers : []).filter(
-    (s) => s && String(s.url || "").trim()
+    (s) => s && /^https?:\/\/|^tg:\/\//i.test(String(s.url || "").trim())
   );
 
   // If the admin removed all download servers, do NOT render a fake download panel!

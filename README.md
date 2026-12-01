@@ -186,6 +186,10 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **Downloads are per-episode, never inherited:** a series episode shows the Download panel only
+  for links added to *that* episode. Series-level download links belong to a movie and are never
+  copied onto episodes, so a mass batch can never produce "fake" download buttons — and the
+  Download panel needs a real `http(s)`/`tg:` URL to render at all.
 - **Download links:** nothing invents them, but a batch can attach them: the mass panel has
   **Download link for every episode (optional)** with an `{ep}` placeholder
   (`https://t.me/channel/{ep}` → 501, 502, …) plus a label (1080p). Single episodes: **Content →

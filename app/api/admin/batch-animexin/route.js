@@ -492,10 +492,19 @@ export async function POST(request) {
       const range = formatEpisodeRange(numbers);
       if (!range) return NextResponse.json({ error: "No episode numbers supplied." }, { status: 400 });
 
-      const hasDownload = hasRealDownloadLinks(
-        series.downloadServers,
-        ...(Array.isArray(series.episodes) ? series.episodes.map((ep) => ep?.downloadServers) : [])
-      );
+      const isMovieContent = series.contentType === "movie" || series.type === "Movie";
+      // Honest download line: a range post only claims a Download Link when every
+      // episode it advertises really has one (template links included). Series-level
+      // downloads only count for a movie; they are never inherited by episodes.
+      const announced = Array.isArray(series.episodes)
+        ? series.episodes.filter((ep) => numbers.map(Number).includes(Number(ep?.number)))
+        : [];
+      const hasDownload = isMovieContent
+        ? hasRealDownloadLinks(
+            series.downloadServers,
+            ...(Array.isArray(series.episodes) ? series.episodes.map((ep) => ep?.downloadServers) : [])
+          )
+        : announced.length > 0 && announced.every((ep) => hasRealDownloadLinks(ep?.downloadServers));
       const telegram = await sendTelegramAnnouncement({
         title: series.title,
         season: series.totalSeasons || 1,

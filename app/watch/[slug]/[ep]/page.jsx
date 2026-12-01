@@ -194,10 +194,16 @@ export default async function WatchPage({ params }) {
   };
 
   const episodeDownloads = dedupeDownloads(episode.downloadServers);
+  // STRICT: an episode only ever shows links that were added to THAT episode. The
+  // series-level downloads belong to a movie, so a series episode never inherits
+  // them (mass-batch episodes therefore show no Download panel until you add a
+  // link yourself).
   const downloadServers =
     episodeDownloads.length > 0
       ? episodeDownloads
-      : dedupeDownloads(series.downloadServers);
+      : isMovie
+      ? dedupeDownloads(series.downloadServers)
+      : [];
 
   // Seal player & download server URLs so raw HTML / `view-source:` / JS-disabled scrapers
   // NEVER see plain-text embed or download URLs in the page source!
