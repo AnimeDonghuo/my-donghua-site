@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { publicError } from "@/lib/public-data";
+import { isSavedPoolProxy } from "@/lib/dm-proxy";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { isOkRuUrl } from "@/lib/embed-url";
 import {
@@ -91,7 +92,10 @@ export async function GET(request) {
 
     if (isStream) {
       const targetUrl = (searchParams.get("u") || "").trim();
-      const proxyUrl = (searchParams.get("p") || "").trim() || null;
+      const requestedProxy = (searchParams.get("p") || "").trim();
+      // SSRF guard: only a proxy from our own pool is accepted.
+      const proxyUrl =
+        requestedProxy && (await isSavedPoolProxy(requestedProxy)) ? requestedProxy : null;
 
       if (!targetUrl || !isAllowedOkCdnHost(targetUrl)) {
         return NextResponse.json(

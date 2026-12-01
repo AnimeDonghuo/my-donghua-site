@@ -195,6 +195,13 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
 - **APK line:** every announcement ends with `⬇ DOWNLOAD APK: <link>` (Telegram setting → site
   `apkFileUrl` → site `apkDownloadUrl` → `<site>/download`), range posts included. "Download Link"
   in the status line still means the *episode's* download link.
+- **Security baseline (do not regress):** document routes answer only GET/HEAD/OPTIONS (everything
+  else is a 405 with `Allow`), unknown URLs are a real 404, API bodies over 1 MB are rejected with 413,
+  `/api/*` is rate limited at the edge (180/min; 120/min for `/api/admin/*`, which is also always
+  `private, no-store`), JWTs are verified with `algorithms: ["HS256"]`, login requires JSON and is
+  locked out per IP and globally, and the CSP has no `unsafe-eval`, no `https:` in script/style/font
+  and an explicit `frame-src` allowlist. Player endpoints only accept proxy URLs that already exist
+  in our own proxy pool (SSRF guard).
 - **Honeypot false positives & owner recovery:** `/admin`, `/api/admin/*` and `/api/publish` are never
   decoyed, a player-API hit only bans the player APIs (not the whole site), a missing client IP is
   never banned (so one bad request can't decoy the site for everyone), and `?shield=off` clears the

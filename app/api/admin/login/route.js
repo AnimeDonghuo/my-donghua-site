@@ -17,8 +17,40 @@ export async function POST(request) {
     );
   }
 
+  // Second, coarser bucket: caps a distributed attempt across many IPs too.
+  const globalRate = checkRateLimit("login_attempt:global", 40, 15 * 60 * 1000);
+  if (!globalRate.allowed) {
+    return NextResponse.json(
+      { error: `Too many login attempts right now. Try again in ${globalRate.resetInSeconds} seconds.` },
+      { status: 429, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   try {
-    const { password } = await request.json();
+    const contentType = request.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      return NextResponse.json(
+        { error: "Expected a JSON body." },
+        { status: 415, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const raw = await request.text();
+    if (raw.length > 4096) {
+      return NextResponse.json(
+        { error: "Request body too large." },
+        { status: 413, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    let parsedBody = {};
+    try {
+      parsedBody = JSON.parse(raw || "{}");
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON body." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const password = typeof parsedBody?.password === "string" ? parsedBody.password : "";
     const expected = process.env.ADMIN_PASSWORD || "";
 
     if (!expected) {
@@ -39,7 +71,10 @@ export async function POST(request) {
     }
 
     const token = await createToken({ role: "admin", ip });
-    const response = NextResponse.json({ ok: true, message: "Logged in successfully" });
+    const response = NextResponse.json(
+      { ok: true, message: "Logged in successfully" },
+      { headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" } }
+    );
 
     response.cookies.set("admin_token", token, {
       httpOnly: true,
@@ -52,6 +87,9 @@ export async function POST(request) {
     return response;
   } catch (e) {
     console.error("[SECURITY] Admin login error:", e?.message || e);
-    return NextResponse.json({ error: "Login failed. Please try again." }, { status: 500 });
+    return NextResponse.json(
+      { error: "Login failed. Please try again." },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
+    );
   }
 }

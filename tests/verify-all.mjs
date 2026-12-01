@@ -51,7 +51,24 @@ async function runTests() {
   assert(seriesAnnouncement.includes("🟡 <b>Episode:</b> 105 (202)"), "Contains formatted episode number and total count");
   assert(seriesAnnouncement.includes("🟡 <b>Subtitle:</b> English"), "Contains subtitle info");
   assert(seriesAnnouncement.includes("🟡 <b>Quality:</b> 4K ✨"), "Contains quality with sparkle");
-  assert(seriesAnnouncement.includes("🔥 <b>Download Link:</b> ⚡ Added ⚡"), "Contains download link header");
+  // Contract: no real download link => the post must say "Watch Online" (never
+  // claim a Download Link exists); with one, it says "Download Link".
+  assert(
+    seriesAnnouncement.includes("🔥 <b>Watch Online:</b> ⚡ Added ⚡"),
+    "No download link -> Watch Online line (never a fake Download Link claim)"
+  );
+  const withDownload = formatTelegramAnnouncement({
+    title: "Battle Through the Heavens",
+    season: 5,
+    episodeNumber: 105,
+    contentUrl: "https://animedonghuo.com/watch/btth/105",
+    apkUrl: "https://animedonghuo.com/app",
+    hasDownload: true,
+  });
+  assert(
+    withDownload.includes("🔥 <b>Download Link:</b> ⚡ Added ⚡"),
+    "Real download link -> Download Link line"
+  );
   assert(seriesAnnouncement.includes("▶ <b>Episode 105:</b>"), "Contains episode link");
   assert(seriesAnnouncement.includes("⬇ <b>DOWNLOAD APK:</b>"), "Contains APK link");
 
@@ -73,6 +90,29 @@ async function runTests() {
 
   const subBoth = formatTelegramAnnouncement({ title: "Test", episodeNumber: 1, subtitle: "both", contentUrl: "#", apkUrl: "#" });
   assert(subBoth.includes("English &amp; Indonesian") || subBoth.includes("English & Indonesian"), "Subtitle 'both' maps to 'English & Indonesian'");
+
+  // 4. Security guards
+  console.log("\n4. Testing Security Guards:");
+  const { TRAP_PATH_REGEX } = await import("../lib/honeypot.js");
+  const traps = ["/.env", "/.env.local", "/.git/config", "/package.json", "/lib/auth.js", "/db.sql", "/backup.zip", "/middleware.js"];
+  const allowed = ["/", "/admin", "/download", "/series/a", "/watch/a/1", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/api/search"];
+  assert(traps.every((p) => TRAP_PATH_REGEX.test(p)), "Sensitive files (env/git/config/backups/logs) are trapped");
+  assert(allowed.every((p) => !TRAP_PATH_REGEX.test(p)), "Legitimate routes are never trapped");
+
+  const { isAdmin } = await import("../lib/auth.js");
+  const forgedJwt = [
+    Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url"),
+    Buffer.from(JSON.stringify({ role: "admin" })).toString("base64url"),
+    "",
+  ].join(".");
+  const forgedReq = {
+    cookies: { get: () => ({ value: forgedJwt }) },
+    headers: { get: () => null },
+  };
+  assert((await isAdmin(forgedReq)) === false, "Algorithm 'none' JWT is rejected");
+
+  const emptyReq = { cookies: { get: () => undefined }, headers: { get: () => null } };
+  assert((await isAdmin(emptyReq)) === false, "Anonymous request is not admin");
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);

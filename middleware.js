@@ -35,12 +35,125 @@ const SCRIPT_CLIENT_UA_REGEX =
 const ALLOWED_BOTS_REGEX =
   /\b(Googlebot|Google-InspectionTool|AdsBot-Google|Storebot-Google|bingbot|msnbot|AdIdxBot|DuckDuckBot|Slurp|Baiduspider|YandexBot|Applebot|TelegramBot|Twitterbot|facebookexternalhit|Facebot|Discordbot|LinkedInBot|WhatsApp|Pinterestbot)\b/i;
 
+/* ------------------------------------------------------------------ */
+/* Edge-safe helpers (no Node built-ins: middleware runs on the edge)  */
+/* ------------------------------------------------------------------ */
+
+/** Methods a document/page route may answer. Anything else is a 405. */
+const PAGE_METHODS = ["GET", "HEAD", "OPTIONS"];
+/** Never allowed, anywhere (TRACE/TRACK enable cross-site tracing tricks). */
+const FORBIDDEN_METHODS = new Set(["TRACE", "TRACK", "CONNECT"]);
+
+/** Max API request body we are willing to read (protects the 512 MB container). */
+const MAX_API_BODY_BYTES = 1024 * 1024; // 1 MB
+
+/**
+ * Small in-memory sliding-window limiter for the edge. One bucket per
+ * `<bucket>:<ip>` so a hot endpoint cannot starve the others.
+ */
+const edgeBuckets = new Map();
+function edgeRateLimit(key, limit, windowMs) {
+  const now = Date.now();
+  let rec = edgeBuckets.get(key);
+  if (!rec || now - rec.start > windowMs) {
+    if (edgeBuckets.size >= 5000) {
+      for (const [k, v] of edgeBuckets) {
+        if (now - v.start > v.windowMs) edgeBuckets.delete(k);
+        if (edgeBuckets.size < 4500) break;
+      }
+      if (edgeBuckets.size >= 5000) {
+        const oldest = edgeBuckets.keys().next().value;
+        if (oldest) edgeBuckets.delete(oldest);
+      }
+    }
+    rec = { start: now, windowMs, count: 0 };
+    edgeBuckets.set(key, rec);
+  }
+  rec.count += 1;
+  if (rec.count > limit) {
+    return { allowed: false, retryAfter: Math.max(1, Math.ceil((rec.start + windowMs - now) / 1000)) };
+  }
+  return { allowed: true, retryAfter: 0 };
+}
+
+function allowHeaderFor(pathname) {
+  return pathname.startsWith("/api/") ? "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" : PAGE_METHODS.join(", ");
+}
+
+/** 405 with an explicit Allow header (RFC 9110). */
+function methodNotAllowed(request, pathname) {
+  const allow = allowHeaderFor(pathname);
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { error: `Method ${request.method} is not allowed on this endpoint.` },
+      { status: 405, headers: { Allow: allow, "Cache-Control": "no-store" } }
+    );
+  }
+  return new NextResponse(
+    `<!doctype html><html><head><meta charset="utf-8"><title>405 Method Not Allowed</title></head>` +
+      `<body style="font-family:system-ui;background:#09090b;color:#e4e4e7;padding:48px">` +
+      `<h1 style="margin:0 0 8px">405 — Method Not Allowed</h1>` +
+      `<p style="color:#a1a1aa"><code>${request.method}</code> is not supported here. Allowed: ${allow}</p>` +
+      `<p><a style="color:#fb923c" href="/">Go to the homepage</a></p></body></html>`,
+    { status: 405, headers: { Allow: allow, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
+  );
+}
+
 export function middleware(request) {
   const { pathname } = request.nextUrl;
   const ua = request.headers.get("user-agent") || "";
   const ip = getClientIpFromHeaders(request.headers);
   const isTrustedBot = ALLOWED_BOTS_REGEX.test(ua);
   const isApi = pathname.startsWith("/api/");
+
+  // ---- HTTP METHOD HYGIENE ------------------------------------------------
+  // 1. TRACE/TRACK/CONNECT are always refused (cross-site tracing / tunnelling).
+  // 2. Document routes only answer GET/HEAD/OPTIONS — a POST/PUT/DELETE to `/`
+  //    must never render the homepage with 200.
+  // 3. OPTIONS on a page answers 204 with an Allow header; API routes keep
+  //    their own OPTIONS implementation (CORS-preflight).
+  // 4. Large API bodies are rejected before they are parsed.
+  const method = request.method.toUpperCase();
+  if (FORBIDDEN_METHODS.has(method)) {
+    return methodNotAllowed(request, pathname);
+  }
+  if (!isApi && method === "OPTIONS") {
+    return new NextResponse(null, {
+      status: 204,
+      headers: { Allow: PAGE_METHODS.join(", "), "Cache-Control": "no-store" },
+    });
+  }
+  if (!isApi && !PAGE_METHODS.includes(method)) {
+    return methodNotAllowed(request, pathname);
+  }
+  if (isApi && ["POST", "PUT", "PATCH"].includes(method)) {
+    const declared = Number(request.headers.get("content-length") || 0);
+    if (Number.isFinite(declared) && declared > MAX_API_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Request body too large." },
+        { status: 413, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+  }
+
+  // ---- API RATE LIMIT (player endpoints keep their own, higher limiter) ---
+  const isAdminApi = pathname.startsWith("/api/admin/");
+  if (isApi && !pathname.startsWith("/api/player/")) {
+    const limited = edgeRateLimit(
+      isAdminApi ? `api-admin:${ip}` : `api:${ip}`,
+      isAdminApi ? 120 : 180,
+      60 * 1000
+    );
+    if (!limited.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limited.retryAfter), "Cache-Control": "no-store" },
+        }
+      );
+    }
+  }
 
   // ---- 0. Owner recovery + the admin area is NEVER decoyed ----------------
   //
@@ -142,7 +255,9 @@ export function middleware(request) {
     !["GET", "HEAD", "OPTIONS"].includes(request.method)
   ) {
     const origin = request.headers.get("origin");
-    const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+    // The real Host header is the authority: X-Forwarded-Host is only a fallback,
+    // so a spoofed proxy header cannot whitelist a foreign Origin.
+    const host = request.headers.get("host") || request.headers.get("x-forwarded-host") || "";
     if (origin && host) {
       try {
         if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) {
@@ -155,6 +270,13 @@ export function middleware(request) {
   }
 
   const response = NextResponse.next();
+
+  // Admin API responses are authenticated: never let a CDN or the browser cache
+  // them (the settings endpoint can contain the publishing key for an admin).
+  if (isAdminApi) {
+    response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
 
   // ---- 6. Mask hosting identity + hardened headers ----
   response.headers.set("Server", "cloudflare-edge");

@@ -7,6 +7,7 @@ import {
   dmResilientUpstreamFetch,
   rewriteM3u8Playlist,
 } from "@/lib/dm-hls";
+import { isSavedPoolProxy } from "@/lib/dm-proxy";
 
 /**
  * Per-IP limiter for player resolver endpoints.
@@ -53,6 +54,13 @@ function pipeAbortOnDisconnect(clientSignal, upstreamRes) {
   return upstreamRes.body;
 }
 
+/** Cookie passthrough for Dailymotion CDN — strip anything that is not a header-safe value. */
+function sanitizeCookieParam(raw) {
+  return String(raw || "")
+    .replace(/[\r\n]/g, "")
+    .slice(0, 512);
+}
+
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -78,8 +86,9 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const videoId = (searchParams.get("video") || "").trim();
     const targetUrl = (searchParams.get("u") || "").trim();
-    const proxyUrl = (searchParams.get("p") || "").trim() || null;
-    const cookieParam = (searchParams.get("c") || "").trim();
+    const requestedProxy = (searchParams.get("p") || "").trim();
+    const proxyUrl = requestedProxy && (await isSavedPoolProxy(requestedProxy)) ? requestedProxy : null;
+    const cookieParam = sanitizeCookieParam(searchParams.get("c"));
     const parentVid = (searchParams.get("vid") || "").trim();
     const proxySegments = searchParams.get("seg") === "1";
     const forceRefresh = searchParams.get("refresh") === "1";

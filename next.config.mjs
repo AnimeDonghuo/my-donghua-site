@@ -32,8 +32,10 @@ const nextConfig = {
             value: "nosniff",
           },
           {
+            // Modern browsers ignore this header; `0` is the recommended value so
+            // the legacy XSS auditor cannot misfire on legitimate pages.
             key: "X-XSS-Protection",
-            value: "1; mode=block",
+            value: "0",
           },
           {
             key: "Referrer-Policy",
@@ -41,8 +43,24 @@ const nextConfig = {
           },
           {
             key: "Permissions-Policy",
-            value:
-              "camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), fullscreen=(self)",
+            value: [
+              "camera=()",
+              "microphone=()",
+              "geolocation=()",
+              "payment=()",
+              "usb=()",
+              "magnetometer=()",
+              "gyroscope=()",
+              "accelerometer=()",
+              "browsing-topics=()",
+              "interest-cohort=()",
+              "publickey-credentials-get=()",
+              "screen-wake-lock=(self)",
+              "autoplay=(self)",
+              "encrypted-media=(self)",
+              "fullscreen=(self)",
+              "picture-in-picture=(self)",
+            ].join(", "),
           },
           {
             key: "Strict-Transport-Security",
@@ -75,15 +93,26 @@ const nextConfig = {
             key: "Content-Security-Policy",
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https: blob:",
-              "style-src 'self' 'unsafe-inline' https:",
+              // Next.js ships inline bootstrap/flight scripts (they cannot be
+              // nonced here) but NOTHING in the app needs eval: verified — no
+              // eval( / new Function( in any built chunk — and no third-party
+              // script is loaded, so the https: wildcard and unsafe-eval are gone.
+              "script-src 'self' 'unsafe-inline' blob:",
+              "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
+              // Streams are proxied through /api/player/* (self) plus the
+              // provider CDNs the player may hit directly.
               "media-src 'self' blob: data: https:",
-              "font-src 'self' data: https:",
-              "connect-src 'self' https: wss: blob:",
-              "frame-src 'self' https: blob:",
+              "font-src 'self' data:",
+              // hls.js fetches playlists/segments over XHR/fetch, and provider
+              // CDNs change often, so the data plane keeps https: (script-src,
+              // frame-src and object-src stay locked down).
+              "connect-src 'self' blob: data: https:",
+              // Only the video hosts that are actually supported can be framed.
+              // MEGA only ever appears through our own /embed/ normaliser.
+              "frame-src 'self' blob: https://geo.dailymotion.com https://www.dailymotion.com https://*.dmcdn.net https://ok.ru https://*.ok.ru https://*.okcdn.ru https://rumble.com https://*.rumble.com https://odysee.com https://*.odysee.com https://mega.nz https://*.mega.nz https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://drive.google.com https://*.jwplayer.com https://*.jwplatform.com https://*.googleusercontent.com https://*.gvideo.com https://*.dood.so https://*.playmogo.com https://d.tube https://*.dtube.video https://*.animixplay.com https://*.animix.com.in https://*.aniwaves.org https://*.vk.com https://*.telegram.org https://*.blogger.com",
               "worker-src 'self' blob:",
-              "child-src 'self' blob: https:",
+              "child-src 'self' blob:",
               "object-src 'none'",
               "base-uri 'self'",
               "form-action 'self'",

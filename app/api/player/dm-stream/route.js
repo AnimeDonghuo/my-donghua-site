@@ -7,6 +7,7 @@ import {
   isAllowedDailymotionHost,
   dmUpstreamFetch,
 } from "@/lib/dm-hls";
+import { isSavedPoolProxy } from "@/lib/dm-proxy";
 
 /**
  * Per-IP limiter for player resolver endpoints.
@@ -51,7 +52,9 @@ export async function GET(request) {
       if (!isAllowedDailymotionHost(vttUrl)) {
         return NextResponse.json({ error: "Disallowed subtitle host" }, { status: 400 });
       }
-      const proxyParam = (searchParams.get("p") || "").trim() || null;
+      const requestedProxy = (searchParams.get("p") || "").trim();
+      // SSRF guard: only a proxy from our own pool is accepted.
+      const proxyParam = requestedProxy && (await isSavedPoolProxy(requestedProxy)) ? requestedProxy : null;
       const vttRes = await dmUpstreamFetch(vttUrl, proxyParam);
       if (!vttRes || !vttRes.ok) {
         return NextResponse.json({ error: "Subtitle fetch failed" }, { status: 502 });
