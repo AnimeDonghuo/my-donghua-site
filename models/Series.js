@@ -36,6 +36,9 @@ const EpisodeSchema = new mongoose.Schema(
     telegramAnnounced: { type: Boolean, default: false },
     telegramMessageId: { type: String, default: "" },
     addedAt: { type: Date, default: Date.now },
+    // Episodes imported in bulk (mass batch / backfill) are old content: they are
+    // kept out of "Latest Releases" so an old show never jumps back to the top.
+    hiddenFromLatest: { type: Boolean, default: false },
   },
   { _id: false }
 );

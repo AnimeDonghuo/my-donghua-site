@@ -153,13 +153,6 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   return null;
 }
 
-/** Only true on a touch device held upright — a desktop must never be rotated. */
-function needsCssRotation() {
-  if (typeof window === "undefined") return false;
-  const touch = window.matchMedia?.("(pointer: coarse)")?.matches;
-  return Boolean(touch && window.innerHeight > window.innerWidth);
-}
-
 /**
  * Native HTML5 + hls.js player for Dailymotion Direct HLS & Rumble Direct MP4/HLS streams.
  * Preserves playback timestamp (`resumeTimeRef`) across automatic proxy/token refreshes!
@@ -678,7 +671,9 @@ export default function VideoPlayer({
   //   official Dailymotion CDN stability for full-length episodes!) OR "direct" (Proxy HLS).
   //   Wait: let's check both! For Rumble, "direct" plays native MP4/HLS (zero ads!) with
   //   instant toggle to official `rumble.com/embed/<embedId>/` iframe.
-  const [dmMode, setDmMode] = useState("embed");
+  // Default to OUR player: native volume, mute and fullscreen that always work,
+  // no ads. The Dailymotion Studio iframe is the fallback (and one button away).
+  const [dmMode, setDmMode] = useState("direct");
   const [dmDirectState, setDmDirectState] = useState({
     loading: false,
     streamInfo: null,
@@ -716,7 +711,6 @@ export default function VideoPlayer({
 
   const rotateBusyRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [cssRotate, setCssRotate] = useState(false);
 
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
@@ -766,11 +760,9 @@ export default function VideoPlayer({
       const el = document.fullscreenElement || document.webkitFullscreenElement || null;
       setIsFullscreen(Boolean(el));
       if (el) {
-        lockLandscape().then((ok) => {
-          if (!ok && (document.fullscreenElement || document.webkitFullscreenElement)) {
-            setCssRotate(needsCssRotation());
-          }
-        });
+        // Landscape lock where the browser supports it; otherwise fullscreen alone
+        // (rotating the shell with CSS made the embedded control bar collapse).
+        lockLandscape();
         return;
       }
       unlockOrientation();
@@ -820,10 +812,10 @@ export default function VideoPlayer({
     } catch {
       // ignore
     }
-    // CSS rotation is a phone fallback only (iOS has no orientation lock) and only
-    // while fullscreen is really active — otherwise the player could cover the page.
-    const inFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    if (!locked && inFullscreen) setCssRotate(needsCssRotation());
+    // No CSS rotation: a rotated cross-origin iframe makes Dailymotion collapse its
+    // own control bar (volume slider unreachable). Fullscreen + the OS rotation is
+    // always safe.
+    void locked;
   };
 
   /** Button: fill the screen with the player (never the whole site) + landscape. */
@@ -848,7 +840,6 @@ export default function VideoPlayer({
       } catch {
         // ignore
       }
-      setCssRotate(false);
       return;
     }
 
@@ -1008,7 +999,7 @@ export default function VideoPlayer({
     resumeTimeRef.current = 0;
     setUseProxySegments(false);
     setAutoRefreshCount(0);
-    setDmMode("embed");
+    setDmMode("direct");
     setRumbleMode("direct");
     setOkruMode("direct");
     setJwMode("direct");
@@ -1513,24 +1504,6 @@ export default function VideoPlayer({
         ref={playerShellRef}
         data-keep-dark="true"
         className="player-shell keep-dark relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl"
-        style={
-          cssRotate
-            ? {
-                position: "fixed",
-                top: "50%",
-                left: "50%",
-                width: "100vh",
-                height: "100vw",
-                maxWidth: "none",
-                maxHeight: "none",
-                margin: 0,
-                transform: "translate(-50%, -50%) rotate(90deg)",
-                transformOrigin: "center center",
-                borderRadius: 0,
-                zIndex: 9999,
-              }
-            : undefined
-        }
       >
 
         {currentServer ? (
@@ -1862,7 +1835,7 @@ export default function VideoPlayer({
               }`}
               title="Switch between Official Studio Player and Proxy Direct HLS"
             >
-              {dmMode === "embed" ? "⚡ Try Proxy HLS" : "🎬 Studio Player"}
+              {dmMode === "direct" ? "🎬 Studio Player" : "⚡ Own Player (Volume + Fullscreen)"}
             </button>
           )}
 

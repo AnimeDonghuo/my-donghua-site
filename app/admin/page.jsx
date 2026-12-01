@@ -159,6 +159,7 @@ export default function AdminPage() {
   const [seriesInfo, setSeriesInfo] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   // Which post these episodes belong to (search an existing show or create one).
+  const [seriesShowInLatest, setSeriesShowInLatest] = useState(false);
   const [seriesTarget, setSeriesTarget] = useState(null); // { slug, title }
   const [seriesTargetQuery, setSeriesTargetQuery] = useState("");
   const [seriesTargetMatches, setSeriesTargetMatches] = useState([]);
@@ -1196,7 +1197,9 @@ export default function AdminPage() {
         setBatchRows(prepared);
         setBatchCursor(0);
         // eslint-disable-next-line no-await-in-loop
-        const report = await handleBatchImport(prepared);
+        const report = await handleBatchImport(prepared, {
+          hideFromLatest: !seriesShowInLatest,
+        });
         created += Number(report?.created || 0);
         failed += Number(report?.failed || 0);
         if (Array.isArray(report?.results)) allResults.push(...report.results);
@@ -1435,7 +1438,7 @@ export default function AdminPage() {
     setBatchRows((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleBatchImport(rowsOverride = null) {
+  async function handleBatchImport(rowsOverride = null, options = {}) {
     const source = Array.isArray(rowsOverride) ? rowsOverride : batchRows;
     const chosen = source.filter((r) => r.include && r.ok !== false && r.action !== "skip");
     const items = chosen.map((r) => ({
@@ -1471,6 +1474,7 @@ export default function AdminPage() {
           items,
           announce: batchAnnounce,
           autoMetadata: batchMeta,
+          hideFromLatest: options.hideFromLatest === true,
         }),
       });
       const data = await res.json();
@@ -4664,7 +4668,21 @@ export default function AdminPage() {
                   />
                   Auto-fill metadata
                 </label>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={seriesShowInLatest}
+                    onChange={(e) => setSeriesShowInLatest(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                  />
+                  Show in Latest Releases
+                </label>
               </div>
+
+              <p className="text-[10px] text-zinc-500">
+                Leave <strong>Show in Latest Releases</strong> unticked for old episodes (mass batch /
+                backfill): they are added to the post but never pushed to the home page as “new”.
+              </p>
 
               {seriesInfo && (
                 <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">

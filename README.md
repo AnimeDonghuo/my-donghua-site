@@ -186,6 +186,17 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **Mass-batch episodes are hidden from Latest Releases by default:** the mass panel has a
+  **Show in Latest Releases** tick-box (off by default). Episodes imported by a batch run are stored
+  with `hiddenFromLatest: true`, so adding ep 1-200 to an old show never pushes it to the home page,
+  even when the show had no higher episodes yet. Untick/keep off for backfills, tick it for a run that
+  really is new. (Normal single-episode publishes stay visible.)
+- **Detail page "Latest" = highest episode numbers,** never "most recently added": 505, 504, 503 …
+  A backfilled old episode can therefore never appear as the newest one. Only the 10-episode batch
+  buttons use plain 1 → 10 order.
+- **Dailymotion = our own player by default:** native volume/mute and fullscreen that always work,
+  and no CSS rotation (a rotated cross-origin iframe made Dailymotion collapse its own control bar and
+  hide the volume slider). **🎬 Studio Player** switches back to the Dailymotion iframe if needed.
 - **Backfilled episodes are not "new":** if a lower-numbered episode is added after a higher one
   already exists (e.g. a mass batch of ep 21-40 on a show already at 505), it is treated as a
   backfill: it is **hidden from Latest Releases** and stamped with the show's existing upload time

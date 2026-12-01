@@ -460,6 +460,9 @@ export async function POST(request) {
       }
 
       const announceAll = body.announce !== false;
+      // Opt-in: mass-batch / backfill runs keep their episodes out of Latest
+      // Releases. A normal single-episode publish stays visible by default.
+      const hideFromLatest = body.hideFromLatest === true;
       const autoMetadata = body.autoMetadata !== false;
       const tgConfig = await getTelegramConfig();
       const results = [];
@@ -685,6 +688,10 @@ export async function POST(request) {
               : cleanDownloads(prev?.downloadServers),
             telegramAnnounced: prev?.telegramAnnounced || false,
             telegramMessageId: prev?.telegramMessageId || "",
+            hiddenFromLatest:
+              prev?.hiddenFromLatest !== undefined && prev?.hiddenFromLatest !== null
+                ? Boolean(prev.hiddenFromLatest)
+                : hideFromLatest,
             addedAt: prev?.addedAt
               ? new Date(prev.addedAt)
               : isBackfill && seriesLatestAddedAt

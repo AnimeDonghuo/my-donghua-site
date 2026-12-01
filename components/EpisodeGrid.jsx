@@ -42,23 +42,13 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
   const useBatches = desc.length > AUTO_BATCH_THRESHOLD;
   const [selection, setSelection] = useState("latest");
 
-  // "Latest" = what was uploaded last (newest upload first, e.g. 505 then 504).
-  // The numbered batches are plain reading order: 1, 2, 3 … 10.
-  const byUploadDesc = useMemo(() => {
-    const timeOf = (ep) => (ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN);
-    return [...episodes]
-      .filter((ep) => Number(ep?.number) > 0)
-      .sort((a, b) => {
-        const ta = timeOf(a);
-        const tb = timeOf(b);
-        if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return tb - ta;
-        return Number(b.number) - Number(a.number);
-      });
-  }, [episodes]);
+  // "Latest" follows the EPISODE NUMBER (highest first): a backfilled old episode
+  // is never shown as the newest just because it was uploaded later.
+  const byNumberDesc = desc;
 
   const visible = useMemo(() => {
     if (!useBatches || selection === "latest") {
-      return byUploadDesc.slice(0, LATEST_COUNT);
+      return byNumberDesc.slice(0, LATEST_COUNT);
     }
     const start = Number(selection);
     return desc
@@ -67,7 +57,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
         return n >= start && n < start + CHUNK_SIZE;
       })
       .sort((a, b) => Number(a.number) - Number(b.number));
-  }, [desc, byUploadDesc, selection, useBatches]);
+  }, [desc, byNumberDesc, selection, useBatches]);
 
   const maxNumber = desc.length ? Number(desc[0].number) || 0 : 0;
 
@@ -161,7 +151,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
       {useBatches ? (
         <p className="text-[11px] text-zinc-500">
           {selection === "latest"
-            ? `Showing the ${visible.length} most recently uploaded episode(s) — newest first. Pick a batch above to browse older ones.`
+            ? `Showing the highest ${visible.length} episode(s) — newest number first. Pick a batch above to browse older ones.`
             : `Showing episode(s) ${visible[0]?.number}-${visible[visible.length - 1]?.number}.`}
         </p>
       ) : null}

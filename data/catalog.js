@@ -530,6 +530,7 @@ export async function getLatestEpisodes(providedCatalog = null) {
     }
 
     eps.forEach((ep) => {
+      if (ep?.hiddenFromLatest === true) return;
       if (backfilled.has(epKey(ep))) return;
       const epOrderOffset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
       const explicitTime = ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN;
