@@ -127,6 +127,11 @@ export default function AdminPage() {
   const [batchAnnounce, setBatchAnnounce] = useState(true);
   const [batchMeta, setBatchMeta] = useState(true);
   const [batchReport, setBatchReport] = useState(null);
+  const [batchCursor, setBatchCursor] = useState(0);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSource, setMergeSource] = useState("");
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [mergeBusy, setMergeBusy] = useState(false);
   const [epShowPasteHtml, setEpShowPasteHtml] = useState(false);
   const [epPasteHtml, setEpPasteHtml] = useState("");
 
@@ -597,6 +602,79 @@ export default function AdminPage() {
     }
   }
 
+  /** Merges a duplicate series into another one (episodes + players de-duplicated). */
+  async function handleMergeSeries() {
+    if (!mergeSource || !mergeTarget) {
+      notify("Pick the series to merge and the series to keep.", "error");
+      return;
+    }
+    if (mergeSource === mergeTarget) {
+      notify("Pick two different series.", "error");
+      return;
+    }
+    setMergeBusy(true);
+    try {
+      const res = await fetch("/api/admin/series/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceSlug: mergeSource, targetSlug: mergeTarget, deleteSource: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Merge failed");
+      notify(
+        `Merged into "${data.targetTitle}" — ${data.moved} moved, ${data.merged} combined, ${data.totalEpisodes} episode(s) now.`,
+        "success"
+      );
+      setMergeSource("");
+      setMergeTarget("");
+      setMergeOpen(false);
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setMergeBusy(false);
+    }
+  }
+
+  /** Clears the poster and/or banner of a series straight from the list. */
+  async function handleClearImage(slug, field, label) {
+    try {
+      const res = await fetch("/api/admin/series", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, [field]: "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not remove the image");
+      notify(`${label} removed`, "success");
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  }
+
+  /** Deletes the Telegram channel post(s) for a series / episode. */
+  async function handleDeleteChannelPost({ slug, episodeNumber, all, label }) {
+    try {
+      const res = await fetch("/api/admin/telegram", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete_post", seriesSlug: slug, episodeNumber, all }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not delete the post");
+      notify(
+        data.deletedCount
+          ? `${label}: deleted ${data.deletedCount} channel post(s)`
+          : `${label}: no channel post was stored`,
+        data.deletedCount ? "success" : "info"
+      );
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    }
+  }
+
   async function handleTogglePatch(slug, field, value) {
     try {
       const res = await fetch("/api/admin/series", {
@@ -855,6 +933,8 @@ export default function AdminPage() {
   }
 
   // ---------------- BATCH ANIMEXIN MULTI-POST ----------------
+  const BATCH_MAX_LINKS = 5;
+
   async function handleBatchScan() {
     const urls = batchUrls
       .split(/[\n,\s]+/)
@@ -863,6 +943,13 @@ export default function AdminPage() {
 
     if (!urls.length) {
       notify("Paste one AnimeXin episode link per line first.", "error");
+      return;
+    }
+    if (urls.length > BATCH_MAX_LINKS) {
+      notify(
+        `A batch takes at most ${BATCH_MAX_LINKS} links — you pasted ${urls.length}. Split the rest into the next batch.`,
+        "error"
+      );
       return;
     }
 
@@ -888,13 +975,30 @@ export default function AdminPage() {
         seriesExists: Boolean(r.seriesExists),
         episodeNumber: r.episodeNumber || 1,
         title: "",
-        servers: r.servers || [],
+        season: 1,
+        quality: "",
+        subtitle: "",
+        servers: (r.servers || []).map((sv) => ({
+          name: String(sv?.name || "").trim(),
+          embedUrl: String(sv?.embedUrl || "").trim(),
+          type: sv?.type || "embed",
+        })),
+        downloadServers: (r.downloadServers || []).map((d) => ({
+          name: String(d?.name || "").trim(),
+          url: String(d?.url || "").trim(),
+          quality: d?.quality || "1080p",
+        })),
         allMirrors: r.allMirrors || [],
         via: r.via || "",
         targetSlug: "",
+        episodeExists: Boolean(r.episodeExists),
+        existingEpisode: r.existingEpisode || null,
+        // Default: never duplicate — merge the new players into the episode that exists.
+        action: r.episodeExists ? "merge" : "create",
         include: Boolean(r.ok),
       }));
       setBatchRows(rows);
+      setBatchCursor(0);
       const okCount = rows.filter((r) => r.ok).length;
       notify(`Scanned ${rows.length} link(s) — ${okCount} ready to post.`, okCount ? "success" : "error");
     } catch (e) {
@@ -908,25 +1012,99 @@ export default function AdminPage() {
     setBatchRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   }
 
+  function updateBatchServer(index, serverIndex, patch) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index
+          ? {
+              ...r,
+              servers: r.servers.map((sv, si) => (si === serverIndex ? { ...sv, ...patch } : sv)),
+            }
+          : r
+      )
+    );
+  }
+
+  function addBatchServer(index) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index
+          ? { ...r, servers: [...r.servers, { name: `Server ${r.servers.length + 1}`, embedUrl: "", type: "embed" }] }
+          : r
+      )
+    );
+  }
+
+  function removeBatchServer(index, serverIndex) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index ? { ...r, servers: r.servers.filter((_, si) => si !== serverIndex) } : r
+      )
+    );
+  }
+
+  function updateBatchDownload(index, dIdx, patch) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index
+          ? {
+              ...r,
+              downloadServers: r.downloadServers.map((d, di) => (di === dIdx ? { ...d, ...patch } : d)),
+            }
+          : r
+      )
+    );
+  }
+
+  function addBatchDownload(index) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index
+          ? {
+              ...r,
+              downloadServers: [
+                ...r.downloadServers,
+                { name: "Telegram", url: "", quality: "1080p" },
+              ],
+            }
+          : r
+      )
+    );
+  }
+
+  function removeBatchDownload(index, dIdx) {
+    setBatchRows((prev) =>
+      prev.map((r, i) =>
+        i === index
+          ? { ...r, downloadServers: r.downloadServers.filter((_, di) => di !== dIdx) }
+          : r
+      )
+    );
+  }
+
   function removeBatchRow(index) {
     setBatchRows((prev) => prev.filter((_, i) => i !== index));
   }
 
   async function handleBatchImport() {
-    const items = batchRows
-      .filter((r) => r.include && r.ok !== false)
-      .map((r) => ({
-        url: r.url,
-        seriesTitle: r.seriesTitle,
-        seriesSlug: r.seriesSlug,
-        episodeNumber: Number(r.episodeNumber) || 1,
-        title: r.title,
-        servers: r.servers,
-        targetSlug: r.targetSlug || "",
-      }));
+    const chosen = batchRows.filter((r) => r.include && r.ok !== false && r.action !== "skip");
+    const items = chosen.map((r) => ({
+      url: r.url,
+      seriesTitle: r.seriesTitle,
+      seriesSlug: r.seriesSlug,
+      episodeNumber: Number(r.episodeNumber) || 1,
+      title: r.title,
+      season: Number(r.season) || 1,
+      quality: r.quality || "",
+      subtitle: r.subtitle || "",
+      servers: (r.servers || []).filter((sv) => String(sv.embedUrl || "").trim()),
+      downloadServers: (r.downloadServers || []).filter((d) => String(d.url || "").trim()),
+      targetSlug: r.targetSlug || "",
+      action: r.action || "auto",
+    }));
 
     if (!items.length) {
-      notify("Nothing selected — tick at least one row.", "error");
+      notify("Nothing to publish — every row is unchecked or set to Skip.", "error");
       return;
     }
 
@@ -2056,6 +2234,66 @@ export default function AdminPage() {
             </div>
           </div>
 
+          {/* Merge duplicate series (batch leftovers, double spellings) */}
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60">
+            <button
+              type="button"
+              onClick={() => setMergeOpen((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-bold text-zinc-300 hover:text-white"
+            >
+              <span>🔀 Merge a duplicate series into another</span>
+              <span className="text-zinc-500">{mergeOpen ? "▲" : "▼"}</span>
+            </button>
+            {mergeOpen && (
+              <div className="space-y-3 border-t border-zinc-800 p-4">
+                <p className="text-[11px] text-zinc-400">
+                  Moved every episode of the first series into the second one, combining players and
+                  downloads without duplicates, then deletes the empty duplicate.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass}>Delete this one (source)</label>
+                    <select
+                      value={mergeSource}
+                      onChange={(e) => setMergeSource(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">— choose series —</option>
+                      {seriesList.map((x) => (
+                        <option key={x.slug} value={x.slug}>
+                          {x.title} ({x.episodes?.length || 0} ep)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Keep this one (target)</label>
+                    <select
+                      value={mergeTarget}
+                      onChange={(e) => setMergeTarget(e.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">— choose series —</option>
+                      {seriesList.map((x) => (
+                        <option key={x.slug} value={x.slug}>
+                          {x.title} ({x.episodes?.length || 0} ep)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleMergeSeries}
+                  disabled={mergeBusy}
+                  className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                >
+                  {mergeBusy ? "Merging…" : "🔀 Merge & delete duplicate"}
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Content Cards Grid */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {filteredList.map((item) => {
@@ -2162,6 +2400,40 @@ export default function AdminPage() {
                         className="rounded bg-zinc-800 px-2 py-1 font-semibold text-zinc-200 hover:bg-zinc-700"
                       >
                         Edit
+                      </button>
+                      {item.cover ? (
+                        <button
+                          type="button"
+                          onClick={() => handleClearImage(item.slug, "cover", "Poster")}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-semibold text-zinc-400 hover:text-red-300"
+                          title="Remove this poster"
+                        >
+                          🖼✕
+                        </button>
+                      ) : null}
+                      {item.banner ? (
+                        <button
+                          type="button"
+                          onClick={() => handleClearImage(item.slug, "banner", "Banner")}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-semibold text-zinc-400 hover:text-red-300"
+                          title="Remove this banner"
+                        >
+                          🖼▭✕
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDeleteChannelPost({
+                            slug: item.slug,
+                            all: true,
+                            label: item.title,
+                          })
+                        }
+                        className="rounded border border-red-900/60 bg-red-950/60 px-2 py-1 font-semibold text-red-300 hover:bg-red-900"
+                        title="Delete this item's Telegram channel post(s)"
+                      >
+                        ✈️🗑
                       </button>
                       {confirmDeleteSlug === item.slug ? (
                         <div className="flex items-center gap-1">
@@ -2450,7 +2722,16 @@ export default function AdminPage() {
                       className="h-24 w-16 rounded object-cover border border-zinc-700 bg-zinc-900"
                       onError={(e) => (e.target.style.display = "none")}
                     />
-                    <span className="text-xs text-zinc-400">Live Poster Preview</span>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-xs text-zinc-400">Live Poster Preview</span>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, cover: "" }))}
+                        className="w-fit rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-900"
+                      >
+                        ✕ Remove poster
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2472,7 +2753,16 @@ export default function AdminPage() {
                       className="h-16 w-32 rounded object-cover border border-zinc-700 bg-zinc-900"
                       onError={(e) => (e.target.style.display = "none")}
                     />
-                    <span className="text-xs text-zinc-400">Live Banner Preview</span>
+                    <div className="flex flex-col gap-1">
+                      <span className="text-xs text-zinc-400">Live Banner Preview</span>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, banner: "" }))}
+                        className="w-fit rounded border border-red-900/60 bg-red-950/50 px-2 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-900"
+                      >
+                        ✕ Remove banner
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3393,6 +3683,22 @@ export default function AdminPage() {
                       >
                         Edit
                       </button>
+                      {ep.telegramMessageId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteChannelPost({
+                              slug: selectedSeriesSlug,
+                              episodeNumber: ep.number,
+                              label: `${selectedSeries?.title || selectedSeriesSlug} Ep ${ep.number}`,
+                            })
+                          }
+                          className="rounded border border-red-900/60 bg-red-950/60 px-2 py-1 text-xs font-semibold text-red-300 hover:bg-red-900"
+                          title="Delete this episode's Telegram channel post"
+                        >
+                          ✈️🗑
+                        </button>
+                      ) : null}
                       {confirmDeleteEp === ep.number ? (
                         <>
                           <button
@@ -3839,132 +4145,224 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* BATCH ANIMEXIN MULTI-POST PANEL (independent from the selected series) */}
+      {/* TAB: BATCH MULTI-POST — one episode at a time, like the Episode Manager */}
       {activeTab === "batch" && (
-        <div className="rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
-          <div className="flex flex-col gap-1 border-b border-zinc-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h3 className="text-sm font-black text-white">⚡ Batch Multi-Post (AnimeXin)</h3>
-              <p className="text-[11px] text-zinc-400">
-                Paste many AnimeXin episode links (one per line). Scan → edit any row → create every
-                episode and post them to Telegram in one go.
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-sky-300">
-                This batch is completely independent of the series selected in the Episode Manager:
-                every row is attached to the series title written in that row (or to an existing show
-                you pick in its dropdown). Untick a row to leave it out — nothing else is affected.
-              </p>
+        <div className="space-y-4">
+          {/* STEP 1 — paste up to 5 links */}
+          <div className="rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
+            <div className="flex flex-col gap-2 border-b border-zinc-800 pb-3 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h3 className="text-sm font-black text-white">⚡ Batch Multi-Post</h3>
+                <p className="text-[11px] text-zinc-400">
+                  Paste up to <strong>{BATCH_MAX_LINKS}</strong> AnimeXin episode links (one per line).
+                  After scanning you edit them <strong>one episode at a time</strong> — exactly like the
+                  Episode Manager — then publish them all at once.
+                </p>
+                <p className="mt-1 text-[11px] font-semibold text-sky-300">
+                  Independent of the series selected in the Episode Manager. Each episode goes to the
+                  series title written on that episode (or an existing show you pick). Not ticked / set
+                  to Skip = untouched.
+                </p>
+              </div>
+              <div className="flex flex-col gap-1.5 sm:items-end">
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+                  <input
+                    type="checkbox"
+                    checked={batchAnnounce}
+                    onChange={(e) => setBatchAnnounce(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                  />
+                  Post to Telegram
+                </label>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-sky-400">
+                  <input
+                    type="checkbox"
+                    checked={batchMeta}
+                    onChange={(e) => setBatchMeta(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-sky-500 focus:ring-0"
+                  />
+                  Auto-fill metadata (Shikimori / AniList)
+                </label>
+              </div>
             </div>
-            <div className="flex flex-col gap-1.5 sm:items-end">
-              <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
-                <input
-                  type="checkbox"
-                  checked={batchAnnounce}
-                  onChange={(e) => setBatchAnnounce(e.target.checked)}
-                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
-                />
-                Post to Telegram
-              </label>
-              <label className="flex items-center gap-2 text-[11px] font-semibold text-sky-400">
-                <input
-                  type="checkbox"
-                  checked={batchMeta}
-                  onChange={(e) => setBatchMeta(e.target.checked)}
-                  className="rounded border-zinc-700 bg-zinc-800 text-sky-500 focus:ring-0"
-                />
-                Auto-fill metadata (Shikimori / AniList)
-              </label>
-            </div>
-          </div>
 
-          <textarea
-            rows={4}
-            value={batchUrls}
-            onChange={(e) => setBatchUrls(e.target.value)}
-            placeholder={"https://animexin.dev/ancient-god-sovereign-episode-39-indonesia-english-sub/\nhttps://animexin.dev/ancient-god-sovereign-episode-40-indonesia-english-sub/"}
-            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-[11px] text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
-          />
+            <textarea
+              rows={4}
+              value={batchUrls}
+              onChange={(e) => setBatchUrls(e.target.value)}
+              placeholder={"https://animexin.dev/ancient-god-sovereign-episode-39/\nhttps://animexin.dev/perfect-world-episode-198/"}
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3 font-mono text-[11px] text-zinc-200 outline-none focus:border-orange-500"
+            />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleBatchScan}
-              disabled={batchBusy}
-              className="rounded-lg bg-zinc-800 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
-            >
-              {batchBusy ? "Working…" : "🔍 Scan Links"}
-            </button>
-            <button
-              type="button"
-              onClick={handleBatchImport}
-              disabled={batchBusy || batchRows.filter((r) => r.include).length === 0}
-              className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-40"
-            >
-              🚀 Create &amp; Post {batchRows.filter((r) => r.include).length || ""}
-            </button>
-            {batchRows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setBatchRows([])}
-                className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-400 hover:text-white"
+                onClick={handleBatchScan}
+                disabled={batchBusy}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {batchBusy ? "Working…" : "🔍 Scan Links"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchUrls("");
+                  setBatchRows([]);
+                  setBatchReport(null);
+                  setBatchCursor(0);
+                }}
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
               >
                 Clear
               </button>
-            )}
+              <span className="text-[11px] text-zinc-500">
+                {batchUrls.split(/[\n,\s]+/).filter((u) => /animexin\./i.test(u) || /^https?:\/\//i.test(u)).length}
+                /{BATCH_MAX_LINKS} links
+              </span>
+            </div>
           </div>
 
+          {/* STEP 2 — episode-by-episode editor */}
           {batchRows.length > 0 && (
-            <p className="text-[11px] text-zinc-400">
-              {batchRows.filter((r) => r.include).length} selected ·{" "}
-              {new Set(batchRows.filter((r) => r.include).map((r) => r.seriesTitle.trim().toLowerCase())).size}{" "}
-              different series · missing series are created automatically with their
-              Shikimori/AniList poster, banner, synopsis, genres, year &amp; studio.
-            </p>
-          )}
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-4">
+              {/* Episode chips */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {batchRows.map((row, idx) => {
+                  const active = idx === batchCursor;
+                  const state = !row.ok
+                    ? "err"
+                    : row.action === "skip"
+                    ? "skip"
+                    : row.episodeExists
+                    ? "exists"
+                    : "new";
+                  const tone =
+                    state === "err"
+                      ? "border-red-800 bg-red-950/60 text-red-300"
+                      : state === "skip"
+                      ? "border-zinc-700 bg-zinc-900 text-zinc-500"
+                      : state === "exists"
+                      ? "border-amber-700 bg-amber-950/40 text-amber-300"
+                      : "border-emerald-800 bg-emerald-950/40 text-emerald-300";
+                  return (
+                    <button
+                      key={`${row.url}-${idx}`}
+                      type="button"
+                      onClick={() => setBatchCursor(idx)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                        active ? "ring-2 ring-orange-500" : ""
+                      } ${tone}`}
+                      title={row.seriesTitle}
+                    >
+                      EP {row.episodeNumber} · {state === "exists" ? "exists" : state === "skip" ? "skip" : state === "err" ? "error" : "new"}
+                    </button>
+                  );
+                })}
+                <span className="ml-1 text-[11px] text-zinc-500">
+                  {batchRows.filter((r) => r.include && r.action !== "skip").length} to publish ·{" "}
+                  {new Set(batchRows.map((r) => (r.seriesTitle || "").trim().toLowerCase())).size} series
+                </span>
+              </div>
 
-          {batchRows.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-zinc-800">
-              <table className="w-full min-w-[720px] text-left text-[11px]">
-                <thead className="bg-zinc-900/80 text-zinc-400">
-                  <tr>
-                    <th className="px-2 py-2">Use</th>
-                    <th className="px-2 py-2">Series title</th>
-                    <th className="px-2 py-2">Ep #</th>
-                    <th className="px-2 py-2">Episode title (optional)</th>
-                    <th className="px-2 py-2">Players</th>
-                    <th className="px-2 py-2">Status</th>
-                    <th className="px-2 py-2"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {batchRows.map((row, idx) => (
-                    <tr key={`${row.url}-${idx}`} className="border-t border-zinc-800/70">
-                      <td className="px-2 py-2">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(row.include)}
-                          onChange={(e) => updateBatchRow(idx, { include: e.target.checked })}
-                          className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
-                        />
-                      </td>
-                      <td className="px-2 py-2">
+              {batchRows[batchCursor] ? (() => {
+                const row = batchRows[batchCursor];
+                const idx = batchCursor;
+                return (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-black text-white">
+                          Episode {row.episodeNumber} of {batchRows.length} —{" "}
+                          <span className="text-orange-400">{row.seriesTitle || "Untitled"}</span>
+                        </p>
+                        <a
+                          href={row.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate text-[10px] text-sky-400 hover:underline"
+                        >
+                          {row.url}
+                        </a>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(row.include)}
+                            onChange={(e) => updateBatchRow(idx, { include: e.target.checked })}
+                            className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                          />
+                          Include
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeBatchRow(idx)}
+                          className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-bold text-red-400 hover:bg-red-950"
+                        >
+                          Remove row
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Duplicate handling */}
+                    {row.episodeExists ? (
+                      <div className="rounded-xl border border-amber-800/60 bg-amber-950/20 p-3 space-y-2">
+                        <p className="text-[11px] font-bold text-amber-300">
+                          ⚠️ Episode {row.episodeNumber} already exists in this series
+                          {row.existingEpisode
+                            ? ` (${row.existingEpisode.servers} player(s), ${row.existingEpisode.downloads} download(s))`
+                            : ""}
+                          . What should happen?
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { id: "merge", label: "➕ Merge new players" },
+                            { id: "overwrite", label: "♻️ Overwrite episode" },
+                            { id: "skip", label: "⏭️ Skip (keep old)" },
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateBatchRow(idx, { action: opt.id })}
+                              className={`rounded-lg px-3 py-1.5 text-[11px] font-bold ${
+                                row.action === opt.id
+                                  ? "bg-amber-500 text-black"
+                                  : "border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-amber-200/70">
+                          Merge keeps the current episode and only adds the players it is missing (no
+                          duplicate). Overwrite replaces its players/title with this row. Skip leaves it
+                          exactly as it is.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] font-semibold text-emerald-400">
+                        ✓ New episode — it will be created.
+                      </p>
+                    )}
+
+                    {/* Fields, like the Episode Manager */}
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className={labelClass}>Series title</label>
                         <input
                           type="text"
                           value={row.seriesTitle}
                           onChange={(e) =>
-                            updateBatchRow(idx, {
-                              seriesTitle: e.target.value,
-                              // typing a new name detaches the row from a picked show
-                              targetSlug: "",
-                            })
+                            updateBatchRow(idx, { seriesTitle: e.target.value, targetSlug: "" })
                           }
-                          className="w-48 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                          className={inputClass}
                         />
                         <select
                           value={row.targetSlug || ""}
                           onChange={(e) => {
                             const picked = e.target.value;
-                            const found = seriesList.find((s) => s.slug === picked);
+                            const found = seriesList.find((x) => x.slug === picked);
                             updateBatchRow(idx, {
                               targetSlug: picked,
                               seriesTitle: found ? found.title : row.seriesTitle,
@@ -3972,67 +4370,219 @@ export default function AdminPage() {
                               seriesSlug: picked || row.seriesSlug,
                             });
                           }}
-                          className="mt-1 w-48 rounded border border-zinc-800 bg-zinc-900 px-1 py-1 text-[10px] text-zinc-300"
+                          className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-[11px] text-zinc-300"
                         >
                           <option value="">➕ Create new / auto title</option>
-                          {seriesList.map((s) => (
-                            <option key={s.slug} value={s.slug}>
-                              {s.title}
+                          {seriesList.map((x) => (
+                            <option key={x.slug} value={x.slug}>
+                              {x.title}
                             </option>
                           ))}
                         </select>
-                        <div className="mt-0.5 text-[10px] text-zinc-500">
+                        <p className="mt-0.5 text-[10px] text-zinc-500">
                           {row.targetSlug
                             ? "→ existing show (picked)"
                             : row.seriesExists
                             ? "existing series"
                             : "will be created"}
-                        </div>
-                      </td>
-                      <td className="px-2 py-2">
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className={labelClass}>Episode number</label>
                         <input
                           type="number"
                           min={1}
                           value={row.episodeNumber}
                           onChange={(e) => updateBatchRow(idx, { episodeNumber: e.target.value })}
-                          className="w-16 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                          className={inputClass}
                         />
-                      </td>
-                      <td className="px-2 py-2">
+                      </div>
+
+                      <div>
+                        <label className={labelClass}>Season</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={row.season}
+                          onChange={(e) => updateBatchRow(idx, { season: e.target.value })}
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className={labelClass}>Episode title (optional)</label>
                         <input
                           type="text"
                           placeholder={`Episode ${row.episodeNumber}`}
                           value={row.title || ""}
                           onChange={(e) => updateBatchRow(idx, { title: e.target.value })}
-                          className="w-44 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                          className={inputClass}
                         />
-                      </td>
-                      <td className="px-2 py-2 text-zinc-300">
-                        {(row.servers || []).length} server(s)
-                      </td>
-                      <td className="px-2 py-2">
-                        {row.ok === false ? (
-                          <span className="text-red-400">{row.error}</span>
-                        ) : (
-                          <span className="text-emerald-400">ready</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2">
+                      </div>
+
+                      <div>
+                        <label className={labelClass}>Quality</label>
+                        <input
+                          type="text"
+                          placeholder="4K"
+                          value={row.quality || ""}
+                          onChange={(e) => updateBatchRow(idx, { quality: e.target.value })}
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div>
+                        <label className={labelClass}>Subtitle</label>
+                        <input
+                          type="text"
+                          placeholder="English"
+                          value={row.subtitle || ""}
+                          onChange={(e) => updateBatchRow(idx, { subtitle: e.target.value })}
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Players */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold text-white">
+                          🎬 Players ({row.servers.length})
+                        </p>
                         <button
                           type="button"
-                          onClick={() => removeBatchRow(idx)}
-                          className="rounded bg-zinc-800 px-2 py-1 text-red-400 hover:bg-red-950"
+                          onClick={() => addBatchServer(idx)}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
                         >
-                          ✕
+                          + Add player
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                      {row.servers.length === 0 ? (
+                        <p className="rounded-lg border border-red-900/50 bg-red-950/20 p-2 text-[11px] text-red-300">
+                          No player found on that page — add one manually or remove the row.
+                        </p>
+                      ) : null}
+                      {row.servers.map((sv, sIdx) => (
+                        <div key={sIdx} className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={sv.name}
+                            placeholder={`Server ${sIdx + 1}`}
+                            onChange={(e) => updateBatchServer(idx, sIdx, { name: e.target.value })}
+                            className="w-36 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            type="text"
+                            value={sv.embedUrl}
+                            placeholder="https://… embed link"
+                            onChange={(e) => updateBatchServer(idx, sIdx, { embedUrl: e.target.value })}
+                            className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeBatchServer(idx, sIdx)}
+                            className="rounded bg-zinc-800 px-2 py-1 text-[11px] text-red-400 hover:bg-red-950"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Downloads */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold text-white">
+                          ⬇️ Downloads ({row.downloadServers.length})
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => addBatchDownload(idx)}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+                        >
+                          + Add download
+                        </button>
+                      </div>
+                      {row.downloadServers.map((d, dIdx) => (
+                        <div key={dIdx} className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={d.name}
+                            placeholder="Telegram"
+                            onChange={(e) => updateBatchDownload(idx, dIdx, { name: e.target.value })}
+                            className="w-28 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            type="text"
+                            value={d.url}
+                            placeholder="https://…"
+                            onChange={(e) => updateBatchDownload(idx, dIdx, { url: e.target.value })}
+                            className="min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-200"
+                          />
+                          <input
+                            type="text"
+                            value={d.quality}
+                            placeholder="1080p"
+                            onChange={(e) => updateBatchDownload(idx, dIdx, { quality: e.target.value })}
+                            className="w-20 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-[11px] text-zinc-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeBatchDownload(idx, dIdx)}
+                            className="rounded bg-zinc-800 px-2 py-1 text-[11px] text-red-400 hover:bg-red-950"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Navigation & publish */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={batchCursor === 0}
+                          onClick={() => setBatchCursor((c) => Math.max(0, c - 1))}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                        >
+                          ← Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={batchCursor >= batchRows.length - 1}
+                          onClick={() => setBatchCursor((c) => Math.min(batchRows.length - 1, c + 1))}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+                        >
+                          Next →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateBatchRow(idx, { action: "skip", include: false })}
+                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-400 hover:bg-zinc-800"
+                        >
+                          ⏭️ Skip this
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleBatchImport}
+                        disabled={batchBusy || batchRows.filter((r) => r.include && r.action !== "skip").length === 0}
+                        className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-50"
+                      >
+                        🚀 Publish{" "}
+                        {batchRows.filter((r) => r.include && r.action !== "skip").length || ""}{" "}
+                        episode(s)
+                      </button>
+                    </div>
+                  </div>
+                );
+              })() : null}
             </div>
           )}
 
+          {/* STEP 3 — report */}
           {batchReport && (
             <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-[11px]">
               <p className="font-bold text-white">
@@ -4041,13 +4591,15 @@ export default function AdminPage() {
               <ul className="mt-1 space-y-0.5 text-zinc-400">
                 {(batchReport.results || []).slice(0, 40).map((r, i) => (
                   <li key={i}>
-                    {r.ok ? "✅" : "❌"}{" "}
+                    {r.ok ? (r.skipped ? "⏭️" : "✅") : "❌"}{" "}
                     {r.seriesTitle ? `${r.seriesTitle} · ` : ""}
                     {r.title || r.url}{" "}
                     {r.ok
-                      ? `— Episode ${r.episodeNumber}${r.metadataSource ? ` · metadata: ${r.metadataSource}` : ""}${
-                          r.telegram?.success ? " · posted" : ""
-                        }`
+                      ? r.skipped
+                        ? `— ${r.reason || "skipped"}`
+                        : `— Episode ${r.episodeNumber}${r.metadataSource ? ` · metadata: ${r.metadataSource}` : ""}${
+                            r.telegram?.success ? " · posted" : ""
+                          }`
                       : `— ${r.error}`}
                   </li>
                 ))}

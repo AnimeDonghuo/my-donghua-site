@@ -9,6 +9,7 @@ import {
   testTelegramConnection,
   sendTelegramAnnouncement,
   hasRealDownloadLinks,
+  deleteTelegramMessage,
 } from "@/lib/telegram";
 
 export const runtime = "nodejs";
@@ -163,6 +164,59 @@ export async function POST(request) {
       });
 
       return NextResponse.json(result);
+    }
+
+    if (action === "delete_post") {
+      // Removes the channel post(s) for a series and/or one episode, and clears
+      // the stored message ids so the next save can create a clean new post.
+      const { seriesSlug, episodeNumber, all } = body;
+      const slug = String(seriesSlug || "").trim().toLowerCase();
+      if (!slug) {
+        return NextResponse.json({ error: "seriesSlug is required" }, { status: 400 });
+      }
+
+      const series = await Series.findOne({ slug });
+      if (!series) return NextResponse.json({ error: "Series not found" }, { status: 404 });
+
+      const deleted = [];
+      const errors = [];
+
+      const removeOne = async (messageId) => {
+        const res = await deleteTelegramMessage({ messageId });
+        if (res.ok) deleted.push(String(messageId));
+        else errors.push(res.error);
+      };
+
+      if (episodeNumber !== undefined && episodeNumber !== null && episodeNumber !== "") {
+        const epNum = Number(episodeNumber);
+        const ep = (series.episodes || []).find((e) => Number(e.number) === epNum);
+        if (!ep) return NextResponse.json({ error: "Episode not found" }, { status: 404 });
+        await removeOne(ep.telegramMessageId);
+        ep.telegramMessageId = "";
+        ep.telegramAnnounced = false;
+      } else {
+        await removeOne(series.telegramMessageId);
+        series.telegramMessageId = "";
+        series.telegramAnnounced = false;
+        if (all) {
+          for (const ep of series.episodes || []) {
+            if (!ep.telegramMessageId) continue;
+            await removeOne(ep.telegramMessageId);
+            ep.telegramMessageId = "";
+            ep.telegramAnnounced = false;
+          }
+        }
+      }
+
+      series.markModified("episodes");
+      await series.save();
+
+      return NextResponse.json({
+        ok: errors.length === 0,
+        deletedCount: deleted.length,
+        deleted,
+        error: errors[0] || "",
+      });
     }
 
     if (action === "retry") {

@@ -96,7 +96,10 @@ export async function POST(request) {
         return NextResponse.json({ error: "Paste at least one AnimeXin URL." }, { status: 400 });
       }
 
-      const existing = await Series.find({}, { slug: 1, title: 1, altTitle: 1 }).lean();
+      const existing = await Series.find(
+        {},
+        { slug: 1, title: 1, altTitle: 1, episodes: 1 }
+      ).lean();
       const bySlug = new Map(existing.map((s) => [s.slug, s]));
 
       const rows = [];
@@ -107,6 +110,11 @@ export async function POST(request) {
           const seriesTitle = deriveSeriesTitle(data.pageTitle, url);
           const slug = slugify(seriesTitle);
           const match = bySlug.get(slug);
+          const detectedEp = Number(data.detectedEpisodeNumber) || null;
+          const existingEp =
+            match && detectedEp
+              ? (match.episodes || []).find((e) => Number(e.number) === Number(detectedEp))
+              : null;
           rows.push({
             ok: true,
             url,
@@ -114,7 +122,19 @@ export async function POST(request) {
             seriesSlug: slug,
             seriesExists: Boolean(match),
             matchedTitle: match?.title || "",
-            episodeNumber: Number(data.detectedEpisodeNumber) || null,
+            episodeNumber: detectedEp,
+            // Duplicate detection — the admin decides what happens to it.
+            episodeExists: Boolean(existingEp),
+            existingEpisode: existingEp
+              ? {
+                  title: existingEp.title || "",
+                  servers: Array.isArray(existingEp.servers) ? existingEp.servers.length : 0,
+                  downloads: Array.isArray(existingEp.downloadServers)
+                    ? existingEp.downloadServers.length
+                    : 0,
+                  telegramMessageId: existingEp.telegramMessageId || "",
+                }
+              : null,
             pageTitle: data.pageTitle || "",
             servers: Array.isArray(data.selectedServers) ? data.selectedServers : [],
             allMirrors: Array.isArray(data.allMirrors) ? data.allMirrors : [],
@@ -273,6 +293,45 @@ export async function POST(request) {
           );
           const prev = existingIdx >= 0 ? series.episodes[existingIdx] : null;
 
+          // The admin decides what happens to an episode that already exists:
+          //   create    -> never touch an existing episode (skipped if present)
+          //   merge     -> keep it, add the scraped players/downloads that are missing
+          //   overwrite -> replace players/downloads/title with what is in the row
+          //   skip      -> leave the row out entirely
+          const action = String(item.action || "auto").toLowerCase();
+          const existingAction = prev
+            ? action === "auto" || action === "merge"
+              ? "merge"
+              : action
+            : "create";
+
+          if (existingAction === "skip") {
+            results.push({
+              ok: true,
+              skipped: true,
+              title: prev?.title || seriesTitle,
+              seriesTitle: series.title || seriesTitle,
+              seriesSlug: series.slug || slug,
+              episodeNumber,
+              reason: "Skipped — episode already exists.",
+              telegram: { action: "skipped", success: false, reason: "Row skipped" },
+            });
+            continue;
+          }
+          if (existingAction === "create" && prev) {
+            results.push({
+              ok: true,
+              skipped: true,
+              title: prev?.title || seriesTitle,
+              seriesTitle: series.title || seriesTitle,
+              seriesSlug: series.slug || slug,
+              episodeNumber,
+              reason: "Already exists — kept the existing episode (no duplicate created).",
+              telegram: { action: "skipped", success: false, reason: "Already exists" },
+            });
+            continue;
+          }
+
           // Merge scraped servers with any already stored ones (dedupe by URL).
           const mergedServers = [];
           const seen = new Set();
@@ -283,18 +342,28 @@ export async function POST(request) {
             mergedServers.push(s);
           }
 
+          const overwriting = existingAction === "overwrite";
+          const rowDownloads = Array.isArray(item.downloadServers)
+            ? item.downloadServers.filter((d) => String(d?.url || "").trim())
+            : [];
+
           const episodeData = {
             number: episodeNumber,
             season,
-            title: String(item.title || "").trim() || `Episode ${episodeNumber}`,
+            title:
+              String(item.title || "").trim() ||
+              (overwriting ? "" : prev?.title) ||
+              `Episode ${episodeNumber}`,
             releasedAt: String(item.releasedAt || "").trim(),
             subtitle: String(item.subtitle || series.subtitle || "English"),
             quality: String(item.quality || series.quality || "4K"),
             synopsis: String(item.synopsis || prev?.synopsis || ""),
             views: Number(prev?.views || 0),
-            servers: mergedServers,
-            downloadServers: Array.isArray(item.downloadServers)
-              ? item.downloadServers.filter((d) => String(d?.url || "").trim())
+            servers: overwriting ? servers : mergedServers,
+            downloadServers: overwriting
+              ? rowDownloads
+              : rowDownloads.length
+              ? rowDownloads
               : prev?.downloadServers || [],
             telegramAnnounced: prev?.telegramAnnounced || false,
             telegramMessageId: prev?.telegramMessageId || "",
@@ -309,7 +378,11 @@ export async function POST(request) {
           await series.save();
 
           let telegram = null;
-          if (announceAll && tgConfig.isConfigured) {
+          const nothingNew =
+            existingAction === "merge" &&
+            Boolean(prev) &&
+            mergedServers.length <= (prev?.servers?.length || 0);
+          if (announceAll && tgConfig.isConfigured && !nothingNew) {
             try {
               telegram = await sendTelegramAnnouncement({
                 title: series.title,

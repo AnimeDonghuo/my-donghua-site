@@ -114,7 +114,26 @@ detected series title / episode number / title in the table, then **Create & Pos
 - players are merged and de-duplicated, existing episodes are never duplicated,
 - one Telegram announcement per episode is posted sequentially with a 1.2 s gap (Bot API safe).
 
-Everything is editable later from the normal Content/Episode tabs.
+After scanning, the batch opens an **episode-by-episode editor** (max 5 links per batch) that works
+exactly like the Episode Manager: one episode on screen with series (or an existing-show picker),
+episode number, season, title, quality, subtitle, an editable player list and download list, plus
+Previous / Next / Skip. Duplicates are detected during the scan: an episode that already exists is
+marked **⚠️ exists** and you decide per episode — **Merge new players** (default, never duplicates),
+**Overwrite episode**, or **Skip**. Series are merged by name (no more "Ancient  God" vs "Ancient God"
+duplicates) and the report lists exactly where each episode landed.
+
+### 🔀 Merging duplicates afterwards
+Admin → **🎬 Content → 🔀 Merge a duplicate series into another**: pick the duplicate (source) and the
+one to keep (target); episodes are moved, players/downloads combined without duplicates, missing
+poster/banner/genres copied over, and the empty duplicate deleted (`POST /api/admin/series/merge`).
+
+### 🖼 Removing a poster / ✈️ deleting a channel post
+- Content list: **🖼✕** removes the poster, **🖼▭✕** removes the banner (`PATCH /api/admin/series`
+  now accepts empty `cover`/`banner`), **✈️🗑** deletes that item's Telegram channel post(s).
+- Edit form: **✕ Remove poster / ✕ Remove banner** buttons clear the image before saving.
+- Episode Manager: **✈️🗑** on an episode deletes that episode's channel post and resets its message
+  id so the next save creates a clean new post (`POST /api/admin/telegram` `action: "delete_post"`).
+
 Metadata is used as **content only** — provider names (Shikimori/AniList/…) and credit lines are
 stripped (`stripMetadataCredits()`) and never written to the database or shown to visitors.
 

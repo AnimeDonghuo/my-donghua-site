@@ -315,13 +315,44 @@ export async function PATCH(request) {
   }
   try {
     await connectDB();
-    const { slug, featured, published, status, contentType, type } = await request.json();
+    const body = await request.json();
+    const { slug, featured, published, status, contentType, type } = body;
     if (!slug) return NextResponse.json({ error: "slug is required" }, { status: 400 });
 
     const updates = {};
     if (featured !== undefined) updates.featured = Boolean(featured);
     if (published !== undefined) updates.published = Boolean(published);
     if (status !== undefined) updates.status = status;
+
+    // Small, explicit whitelist so the admin can also CLEAR a poster / banner /
+    // text field straight from the content list without a full form save.
+    const SCALAR_FIELDS = [
+      "cover",
+      "banner",
+      "altTitle",
+      "synopsis",
+      "studio",
+      "rating",
+      "quality",
+      "subtitle",
+      "type",
+      "releaseYear",
+      "totalSeasons",
+    ];
+    for (const field of SCALAR_FIELDS) {
+      if (body[field] !== undefined) {
+        if (field === "releaseYear" || field === "totalSeasons") {
+          const num = Number(body[field]);
+          updates[field] = Number.isFinite(num) ? num : 1;
+        } else {
+          // Empty string is a valid value here — that is how an image is removed.
+          updates[field] = String(body[field] ?? "").trim();
+        }
+      }
+    }
+    if (Array.isArray(body.genres)) {
+      updates.genres = body.genres.map((g) => String(g || "").trim()).filter(Boolean);
+    }
     if (contentType === "movie" || type === "Movie") {
       updates.contentType = "movie";
       updates.type = "Movie";
