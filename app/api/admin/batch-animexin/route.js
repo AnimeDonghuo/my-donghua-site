@@ -151,7 +151,7 @@ export async function POST(request) {
       const inputs = (Array.isArray(body.urls) ? body.urls : [])
         .map((u) => (typeof u === "string" ? { url: u.trim() } : u && typeof u === "object" ? u : null))
         .filter((u) => u && String(u.url || "").trim())
-        .slice(0, 40);
+        .slice(0, 100);
 
       if (!inputs.length) {
         return NextResponse.json({ error: "Paste at least one AnimeXin URL." }, { status: 400 });
@@ -174,7 +174,8 @@ export async function POST(request) {
             ok: false,
             url: String(input.url || ""),
             episodeNumber: Number(input.number) || null,
-            error: "Skipped — this run reached its time budget. Publish the remaining episodes in the next batch.",
+            error:
+            "Skipped — this run reached its time budget. Publish the remaining episodes in the next chunk.",
           });
           continue;
         }
@@ -259,7 +260,7 @@ export async function POST(request) {
       const fromNum = Math.max(1, Number(body.from) || 1);
       const toNum = Number(body.to) || 0;
       // Hard cap keeps one run light enough for the free-tier container.
-      const limit = Math.min(Math.max(Number(body.limit) || 12, 1), 20);
+      const limit = Math.min(Math.max(Number(body.limit) || 12, 1), 100);
       // Optional explicit list: "1, 20, 500-505" -> only those episodes.
       const onlySet = parseEpisodeSelector(body.only);
 
@@ -453,7 +454,7 @@ export async function POST(request) {
     }
 
     if (mode === "import") {
-      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 40);
+      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 100);
       if (!items.length) {
         return NextResponse.json({ error: "Nothing to import." }, { status: 400 });
       }

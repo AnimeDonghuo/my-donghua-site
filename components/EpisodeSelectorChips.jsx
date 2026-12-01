@@ -31,15 +31,17 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
     return [...starts].sort((a, b) => a - b);
   }, [asc]);
 
+  const maxNumber = asc.length ? Number(asc[asc.length - 1].number) || 0 : 0;
   const useBatches = asc.length > AUTO_BATCH_THRESHOLD;
   const [selection, setSelection] = useState("latest");
 
   const visible = useMemo(() => {
-    if (!useBatches || selection === "latest") return asc.slice(-LATEST_COUNT).reverse();
+    // Reading order: lowest episode number first.
+    if (!useBatches || selection === "latest") return asc.slice(-LATEST_COUNT);
     const start = Number(selection);
-    return asc
-      .filter((ep) => Number(ep.number) >= start && Number(ep.number) < start + CHUNK_SIZE)
-      .reverse();
+    return asc.filter(
+      (ep) => Number(ep.number) >= start && Number(ep.number) < start + CHUNK_SIZE
+    );
   }, [asc, selection, useBatches]);
 
   const currentInView = visible.some((item) => Number(item.number) === Number(current));
@@ -71,7 +73,7 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
                   : "border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
               }`}
             >
-              {start}-{start + CHUNK_SIZE - 1}
+              {start}-{Math.min(start + CHUNK_SIZE - 1, maxNumber)}
             </button>
           ))}
         </div>

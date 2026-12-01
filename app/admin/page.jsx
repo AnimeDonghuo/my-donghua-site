@@ -154,7 +154,7 @@ export default function AdminPage() {
   const [seriesUrl, setSeriesUrl] = useState("");
   const [seriesFrom, setSeriesFrom] = useState("1");
   const [seriesTo, setSeriesTo] = useState("");
-  const [seriesLimit, setSeriesLimit] = useState("12");
+  const [seriesLimit, setSeriesLimit] = useState("30");
   const [seriesOnly, setSeriesOnly] = useState("");
   const [seriesInfo, setSeriesInfo] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
@@ -1113,7 +1113,7 @@ export default function AdminPage() {
           url: seriesUrl.trim(),
           from: Number(seriesFrom) || 1,
           to: Number(seriesTo) || 0,
-          limit: Number(seriesLimit) || 12,
+          limit: Number(seriesLimit) || 30,
           only: seriesOnly.trim(),
         }),
       });
@@ -1164,26 +1164,49 @@ export default function AdminPage() {
     setBatchReport(null);
     notify(`Extracting players from ${chosen.length} episode(s)…`, "info");
 
+    // Publish in small chunks: a 100-episode run would otherwise hold one HTTP
+    // request open for several minutes and could hit the platform limit. Each
+    // chunk is independent, so a slow episode can never stall the whole run.
+    const CHUNK = 10;
+    const picked = seriesTarget;
+    const title = picked?.title || seriesInfo?.seriesTitle || "";
+    let created = 0;
+    let failed = 0;
+    const allResults = [];
+
     try {
-      const rows = await fetchScanRows(
-        chosen.map((ep) => ({ url: ep.url, altUrls: ep.altUrls || [], number: ep.number }))
+      for (let start = 0; start < chosen.length; start += CHUNK) {
+        const slice = chosen.slice(start, start + CHUNK);
+        notify(
+          `Extracting players… ${Math.min(start + slice.length, chosen.length)}/${chosen.length}`,
+          "info"
+        );
+        // eslint-disable-next-line no-await-in-loop
+        const rows = await fetchScanRows(
+          slice.map((ep) => ({ url: ep.url, altUrls: ep.altUrls || [], number: ep.number }))
+        );
+        const prepared = rows.map((row) => ({
+          ...row,
+          seriesTitle: title || row.seriesTitle,
+          seriesSlug: picked?.slug || seriesInfo?.seriesSlug || row.seriesSlug,
+          targetSlug: picked?.slug || "",
+          quality: row.quality || "1080p",
+          subtitle: row.subtitle || "English",
+        }));
+        setBatchRows(prepared);
+        setBatchCursor(0);
+        // eslint-disable-next-line no-await-in-loop
+        const report = await handleBatchImport(prepared);
+        created += Number(report?.created || 0);
+        failed += Number(report?.failed || 0);
+        if (Array.isArray(report?.results)) allResults.push(...report.results);
+      }
+      // One combined report for the whole run (not just the last chunk).
+      setBatchReport({ created, failed, results: allResults });
+      notify(
+        `Done — ${created} episode(s) created${failed ? `, ${failed} failed` : ""}.`,
+        failed ? "info" : "success"
       );
-      // The picked / created post always wins; otherwise fall back to the title
-      // found on the details page so every row still lands correctly.
-      const picked = seriesTarget;
-      const title = picked?.title || seriesInfo?.seriesTitle || "";
-      const prepared = rows.map((row) => ({
-        ...row,
-        seriesTitle: title || row.seriesTitle,
-        seriesSlug: picked?.slug || seriesInfo?.seriesSlug || row.seriesSlug,
-        targetSlug: picked?.slug || "",
-        quality: row.quality || "1080p",
-        subtitle: row.subtitle || "English",
-      }));
-      setBatchRows(prepared);
-      setBatchCursor(0);
-      notify("Publishing…", "info");
-      await handleBatchImport(prepared);
     } catch (e) {
       notify(e.message, "error");
     } finally {
@@ -1456,13 +1479,15 @@ export default function AdminPage() {
       setBatchReport(data);
       setSeriesInfo((prev) => prev); // keep the mass-batch summary visible
       notify(
-        `Done — ${data.created} created, ${data.failed} failed.`,
+        `Chunk done — ${data.created} created, ${data.failed} failed.`,
         data.failed ? "info" : "success"
       );
       setBatchRows((prev) => prev.filter((r) => !r.include));
       await loadData();
+      return data;
     } catch (e) {
       notify(e.message, "error");
+      return null;
     } finally {
       setBatchBusy(false);
     }
@@ -4587,11 +4612,11 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Max episodes this run (max 20)</label>
+                  <label className={labelClass}>Max episodes this run (max 100)</label>
                   <input
                     type="number"
                     min={1}
-                    max={20}
+                    max={100}
                     value={seriesLimit}
                     onChange={(e) => setSeriesLimit(e.target.value)}
                     className={inputClass}

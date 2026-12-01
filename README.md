@@ -217,8 +217,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   show `URL built`; numbers that cannot be verified are listed as "Could not verify … — left out".
 - **One details page per run**, with a **range** (`from` … `to`, blank `to` = latest) so you never
   overload the free-tier container.
-- **Max 20 episodes per run** (`limit`, default 12); when the range has more, it publishes the first
+- **Max 100 episodes per run** (`limit`, default 30); when the range has more, it publishes the first
   batch and tells you to run the next range.
+- Publishing runs in **chunks of 10 episodes** (scan + import per chunk), so a 100-episode run never
+  keeps one request open for minutes and a single slow episode can't stall the rest; the report at
+  the end covers the whole run.
 - Episodes already in the database are **locked and skipped**: shown with 🔒 `already added — skipped`,
   never sent to the importer, so their players, title and downloads are not touched and nothing is
   re-posted. Only genuinely new episodes are created/posted.

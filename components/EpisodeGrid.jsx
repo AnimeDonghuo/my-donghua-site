@@ -42,14 +42,25 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
   const useBatches = desc.length > AUTO_BATCH_THRESHOLD;
   const [selection, setSelection] = useState("latest");
 
+  // Everything is shown in normal reading order: lowest episode first (1, 2, 3 …),
+  // never reversed.
   const visible = useMemo(() => {
-    if (!useBatches || selection === "latest") return desc.slice(0, LATEST_COUNT);
+    if (!useBatches || selection === "latest") {
+      return desc.slice(0, LATEST_COUNT).sort((a, b) => Number(a.number) - Number(b.number));
+    }
     const start = Number(selection);
-    return desc.filter((ep) => {
-      const n = Number(ep.number);
-      return n >= start && n < start + CHUNK_SIZE;
-    });
+    return desc
+      .filter((ep) => {
+        const n = Number(ep.number);
+        return n >= start && n < start + CHUNK_SIZE;
+      })
+      .sort((a, b) => Number(a.number) - Number(b.number));
   }, [desc, selection, useBatches]);
+
+  const maxNumber = desc.length ? Number(desc[0].number) || 0 : 0;
+  const newestInView = visible.length
+    ? Math.max(...visible.map((ep) => Number(ep.number) || 0))
+    : 0;
 
   if (!desc.length) {
     return (
@@ -76,7 +87,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
             ⚡ Latest ({Math.min(LATEST_COUNT, desc.length)})
           </button>
           {batches.map(({ start, end }) => {
-            const last = desc[desc.length - 1]?.number ?? end;
+            const shownEnd = Math.min(end, maxNumber);
             return (
               <button
                 key={start}
@@ -88,7 +99,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
                     : "border border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
                 }`}
               >
-                {start}-{Math.min(end, Number(last))}
+                {start}-{shownEnd}
               </button>
             );
           })}
@@ -107,7 +118,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
                 <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400 group-hover:bg-orange-600 group-hover:text-white transition">
                   EP {ep.number}
                 </span>
-                {selection === "latest" && idx === 0 ? (
+                {selection === "latest" && Number(ep.number) === newestInView ? (
                   <span className="rounded bg-emerald-600/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-400">
                     NEW
                   </span>
@@ -140,8 +151,8 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
       {useBatches ? (
         <p className="text-[11px] text-zinc-500">
           {selection === "latest"
-            ? `Showing the newest ${visible.length} episode(s). Pick a batch above to browse older ones.`
-            : `Showing episode(s) ${visible[visible.length - 1]?.number}-${visible[0]?.number}.`}
+            ? `Showing the newest ${visible.length} episode(s) (${visible[0]?.number}-${visible[visible.length - 1]?.number}). Pick a batch above to browse older ones.`
+            : `Showing episode(s) ${visible[0]?.number}-${visible[visible.length - 1]?.number}.`}
         </p>
       ) : null}
     </div>
