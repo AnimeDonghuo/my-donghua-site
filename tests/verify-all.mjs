@@ -150,6 +150,115 @@ async function runTests() {
   assert(looksInternalUrl("socks5://proxy.example.com") === true, "Non-http proxy scheme flagged");
   assert(looksInternalUrl("http://proxy.example.com:8080") === false, "Public http proxy URL allowed");
 
+  // 7. Redirect handling / DNS / connection behaviour of safeFollowFetch
+  console.log("\n7. Testing safeFollowFetch (redirects, loops, DNS, errors):");
+  const { safeFollowFetch, isPrivateAddress, parseLegacyIpv4 } = await import("../lib/url-safety.js");
+
+  const realFetch = globalThis.fetch;
+  const mockFetch = (handler) => {
+    globalThis.fetch = async (input, init) => handler(String(input), init);
+  };
+  const res = (status, location) => ({
+    status,
+    headers: { get: (k) => (k.toLowerCase() === "location" ? location || null : null) },
+    body: { cancel: async () => {} },
+    url: "",
+  });
+
+  try {
+    // a) multi-hop redirect chain to a public host is followed
+    let calls = 0;
+    mockFetch((url) => {
+      calls += 1;
+      if (calls === 1) return res(302, "/step2");
+      if (calls === 2) return res(301, "http://8.8.8.8/final.m3u8");
+      return res(200, null);
+    });
+    const chained = await safeFollowFetch("http://93.184.216.34/a.m3u8");
+    assert(chained?.status === 200 && calls === 3, "Public redirect chain is followed hop by hop");
+
+    // b) redirect to a private / metadata address is refused
+    mockFetch(() => res(302, "http://169.254.169.254/latest/meta-data/"));
+    assert((await safeFollowFetch("http://93.184.216.34/b.m3u8")) === null, "Redirect to cloud-metadata address refused");
+    mockFetch(() => res(302, "http://127.0.0.1:8080/internal"));
+    assert((await safeFollowFetch("http://93.184.216.34/c.m3u8")) === null, "Redirect to loopback refused");
+
+    // c) redirect loop terminates instead of hanging
+    let loopCalls = 0;
+    mockFetch(() => {
+      loopCalls += 1;
+      return res(302, "/again");
+    });
+    assert((await safeFollowFetch("http://93.184.216.34/loop.m3u8")) === null && loopCalls <= 4, "Redirect loop stops after max hops");
+
+    // d) unparsable Location / relative escape
+    mockFetch(() => res(302, "http://[::1]/"));
+    assert((await safeFollowFetch("http://93.184.216.34/d.m3u8")) === null, "IPv6 loopback redirect refused");
+
+    // e) connection error propagates (callers handle it) instead of returning junk
+    mockFetch(() => {
+      throw new Error("ECONNREFUSED");
+    });
+    let threw = false;
+    try {
+      await safeFollowFetch("http://93.184.216.34/e.m3u8");
+    } catch {
+      threw = true;
+    }
+    assert(threw, "Connection error is surfaced, not swallowed into a fake success");
+
+    // f) DNS failure for an unresolvable host
+    mockFetch(() => res(200, null));
+    assert((await safeFollowFetch("http://definitely-not-a-real-host.invalid/x")) === null, "Unresolvable host refused");
+
+    // g) initial literal private target refused before any request
+    let touched = false;
+    mockFetch(() => {
+      touched = true;
+      return res(200, null);
+    });
+    assert((await safeFollowFetch("http://192.168.0.10/x")) === null && touched === false, "Private initial URL refused without a request");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // 8. Address classification (legacy IPv4 + IPv4-mapped IPv6)
+  console.log("\n8. Testing address classification:");
+  const privateAddresses = [
+    "127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254",
+    "100.64.0.1", "224.0.0.1", "239.255.255.250", "255.255.255.255",
+    "198.51.100.7", "203.0.113.9", "192.0.2.5",
+    "::1", "::", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:a00:1",
+    "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1", "2001:db8::1",
+    "64:ff9b::7f00:1", "2002:7f00:0001::", "::ffff:127.0.0.1%eth0",
+    "2130706433", "0x7f000001", "0177.0.0.1", "127.1", "not-an-ip",
+  ];
+  const publicAddresses = ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:4700:4700::1111", "104.16.0.1"];
+  assert(privateAddresses.every((ip) => isPrivateAddress(ip)), "Private/loopback/link-local/multicast/reserved are all detected");
+  assert(publicAddresses.every((ip) => !isPrivateAddress(ip)), "Public addresses are not misclassified");
+  assert(
+    parseLegacyIpv4("2130706433") === "127.0.0.1" &&
+      parseLegacyIpv4("0x7f000001") === "127.0.0.1" &&
+      parseLegacyIpv4("0177.0.0.1") === "127.0.0.1" &&
+      parseLegacyIpv4("127.1") === "127.0.0.1",
+    "Legacy IPv4 spellings resolve to 127.0.0.1 and are blocked"
+  );
+
+  // 9. Edge-hop identity (secondary rate-limit bucket on the login route)
+  console.log("\n9. Testing edge-hop identity:");
+  const { getEdgeHopIp } = await import("../lib/client-ip.js");
+  const hdrs = (obj) => ({ get: (k) => obj[Object.keys(obj).find((x) => x.toLowerCase() === k.toLowerCase())] ?? "" });
+  assert(
+    getEdgeHopIp(hdrs({ "X-Forwarded-For": "203.0.113.9, 162.158.1.1" })) === "162.158.1.1",
+    "Edge hop is the right-most forwarded entry (not the client-controlled one)"
+  );
+  assert(
+    getEdgeHopIp(hdrs({ "X-Forwarded-For": "9.9.9.9, 1.1.1.1" })) === "1.1.1.1" &&
+      getEdgeHopIp(hdrs({ "X-Forwarded-For": "junk, <script>" })) === "" &&
+      getEdgeHopIp(hdrs({})) === "",
+    "Junk / missing forwarded entries never become a limiter key"
+  );
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

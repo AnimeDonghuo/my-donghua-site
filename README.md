@@ -202,10 +202,17 @@ each episode's players, creates/merges the episodes and posts them to Telegram â
   locked out per IP and globally, and the CSP has no `unsafe-eval`, no `https:` in script/style/font
   and an explicit `frame-src` allowlist. Player endpoints only accept proxy URLs that already exist
   in our own proxy pool, and every outbound streaming fetch re-validates redirect hops so a 302 to
-  localhost/RFC1918/metadata is refused (SSRF guard, `lib/url-safety.js`). The client address comes
-  from `lib/client-ip.js`: `CF-Connecting-IP` is honoured only when `CF-Ray` proves Cloudflare,
-  otherwise the right-most `X-Forwarded-For` hop (the one the edge appended) is used, so a spoofed
-  header cannot reset a rate limit or ban somebody else's IP.
+  localhost/RFC1918/metadata is refused (SSRF guard, `lib/url-safety.js`). Outbound fetches go through
+  a **pinned resolver**: the public address that passes validation is the address that is dialled, and
+  the resolver itself refuses private answers, so a DNS rebinding flip between check and connect cannot
+  reach an internal service. Legacy IPv4 spellings (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`),
+  IPv4-mapped IPv6 (`::ffff:127.0.0.1`, `::ffff:7f00:1`), NAT64/6to4 embedders, ULA, link-local,
+  multicast and reserved ranges are all classified as internal. Proxy fetches are redirect-checked too,
+  so an allowed proxy cannot be aimed (directly or via a 3xx) at an internal destination. The client
+  address comes from `lib/client-ip.js`: `CF-Connecting-IP` is honoured only when `CF-Ray` proves
+  Cloudflare, otherwise the right-most `X-Forwarded-For` hop (the one the edge appended) is used, so a
+  spoofed header cannot reset a rate limit or ban somebody else's IP. Login additionally has a bucket
+  keyed on that edge-appended hop, which a client cannot forge by rotating `CF-Connecting-IP`.
 - **Honeypot false positives & owner recovery:** `/admin`, `/api/admin/*` and `/api/publish` are never
   decoyed, a player-API hit only bans the player APIs (not the whole site), a missing client IP is
   never banned (so one bad request can't decoy the site for everyone), and `?shield=off` clears the

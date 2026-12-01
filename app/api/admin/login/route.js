@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createToken } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { getEdgeHopIp } from "@/lib/client-ip";
 
 export const runtime = "nodejs";
 
@@ -24,6 +25,21 @@ export async function POST(request) {
       { error: `Too many login attempts right now. Try again in ${globalRate.resetInSeconds} seconds.` },
       { status: 429, headers: { "Cache-Control": "no-store" } }
     );
+  }
+
+  // Third bucket keyed on the edge-appended hop: rotating `CF-Connecting-IP`
+  // (only possible when the origin is reached without Cloudflare) cannot mint a
+  // fresh allowance here, because the client cannot append a hop after Koyeb's.
+  const edgeIp = getEdgeHopIp(request.headers);
+  if (edgeIp) {
+    const edgeRate = checkRateLimit(`login_attempt:edge:${edgeIp}`, 15, 15 * 60 * 1000);
+    if (!edgeRate.allowed) {
+      console.warn("[SECURITY] Login edge-hop rate limit exceeded");
+      return NextResponse.json(
+        { error: `Too many login attempts right now. Try again in ${edgeRate.resetInSeconds} seconds.` },
+        { status: 429, headers: { "Cache-Control": "no-store" } }
+      );
+    }
   }
 
   try {
