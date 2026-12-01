@@ -652,6 +652,9 @@ export default function VideoPlayer({
   const [shareToast, setShareToast] = useState("");
   const [reportModal, setReportModal] = useState(false);
   const [reportSuccess, setReportSuccess] = useState(false);
+  const [reportNote, setReportNote] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // Playback mode for Dailymotion & Rumble:
@@ -778,6 +781,47 @@ export default function VideoPlayer({
       }
     }
   }
+
+  /**
+   * Sends the visitor's report to /api/reports, where it is stored and shown in
+   * Admin -> 🚩 Reports (so it can actually be fixed, instead of a fake toast).
+   */
+  const submitReport = async (reason) => {
+    if (reportBusy) return;
+    setReportBusy(true);
+    setReportError("");
+    try {
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          seriesSlug: slug,
+          title,
+          episodeNumber: episodeNumber || null,
+          reason,
+          message: reportNote.trim(),
+          serverName: currentServer?.name || "",
+          pageUrl: typeof window !== "undefined" ? window.location.pathname : "",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setReportError(data.error || "Could not send the report. Please try again.");
+        return;
+      }
+      setReportSuccess(true);
+      setReportNote("");
+      setTimeout(() => {
+        setReportModal(false);
+        setReportSuccess(false);
+      }, 2600);
+    } catch {
+      setReportError("Network error — please check your connection and retry.");
+    } finally {
+      setReportBusy(false);
+    }
+  };
 
   const currentServer = servers?.[activeIndex];
   const currentSrc = unwrapIframeSrc(currentServer?.embedUrl || "");
@@ -1668,36 +1712,63 @@ export default function VideoPlayer({
 
             {reportSuccess ? (
               <div className="rounded-lg bg-emerald-950/80 border border-emerald-800 p-4 text-center text-xs text-emerald-300 font-semibold">
-                ✓ Report submitted! Our team will verify and replace the stream immediately.
+                ✓ Report sent to the team! It will be checked and the stream replaced.
               </div>
             ) : (
               <div className="space-y-3">
                 <p className="text-xs text-zinc-300">
                   Target: <strong>{title}</strong> {episodeNumber ? `(Ep ${episodeNumber})` : ""}
+                  {currentServer?.name ? <span className="text-zinc-500"> · {currentServer.name}</span> : null}
                 </p>
                 <div className="space-y-1.5">
-                  {["Video not loading / Black screen", "Wrong episode or audio out of sync", "Low quality or stuttering"].map((reason) => (
+                  {["Video not loading / Black screen", "Wrong episode or audio out of sync", "Low quality or stuttering", "Subtitles missing or wrong"].map((reason) => (
                     <button
                       key={reason}
-                      onClick={() => {
-                        setReportSuccess(true);
-                        setTimeout(() => {
-                          setReportModal(false);
-                          setReportSuccess(false);
-                        }, 2000);
-                      }}
-                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-left text-xs font-semibold text-zinc-200 hover:border-orange-500 hover:bg-zinc-800 transition"
+                      type="button"
+                      disabled={reportBusy}
+                      onClick={() => submitReport(reason)}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-left text-xs font-semibold text-zinc-200 hover:border-orange-500 hover:bg-zinc-800 transition disabled:opacity-50"
                     >
                       {reason}
                     </button>
                   ))}
                 </div>
+
+                <div className="space-y-1.5">
+                  <textarea
+                    value={reportNote}
+                    onChange={(e) => setReportNote(e.target.value)}
+                    maxLength={600}
+                    rows={2}
+                    placeholder={`Something else? Describe it here (optional) — this goes straight to the admin.`}
+                    className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 p-2.5 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-orange-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={reportBusy || !reportNote.trim()}
+                    onClick={() => submitReport("Other issue")}
+                    className="w-full rounded-lg bg-orange-600 p-2.5 text-xs font-bold text-white transition hover:bg-orange-500 disabled:opacity-40"
+                  >
+                    {reportBusy ? "Sending…" : "Send description"}
+                  </button>
+                </div>
+
+                {reportError ? (
+                  <p className="rounded-lg border border-red-900/60 bg-red-950/40 p-2 text-[11px] font-semibold text-red-300">
+                    {reportError}
+                  </p>
+                ) : null}
               </div>
             )}
 
             <div className="mt-5 flex justify-end">
               <button
-                onClick={() => setReportModal(false)}
+                onClick={() => {
+                  setReportModal(false);
+                  setReportNote("");
+                  setReportError("");
+                  setReportSuccess(false);
+                }}
                 className="rounded-lg bg-zinc-800 px-4 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-700"
               >
                 Close

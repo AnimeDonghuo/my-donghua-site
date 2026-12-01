@@ -109,6 +109,10 @@ export default function AdminPage() {
   const [dmResults, setDmResults] = useState([]);
   const [adminComments, setAdminComments] = useState([]);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState(null);
+  const [reports, setReports] = useState([]);
+  const [reportCounts, setReportCounts] = useState({ open: 0, fixed: 0, dismissed: 0, total: 0 });
+  const [reportFilter, setReportFilter] = useState("open");
+  const [reportBusyId, setReportBusyId] = useState(null);
 
   // AnimeXin Scraper states (Episode Manager + Movie Add/Edit)
   const [epAnimexinUrl, setEpAnimexinUrl] = useState("");
@@ -194,13 +198,14 @@ export default function AdminPage() {
   // Load all initial admin data
   async function loadData() {
     try {
-      const [rStats, rSeries, rTg, rSite, rDm, rComments] = await Promise.all([
+      const [rStats, rSeries, rTg, rSite, rDm, rComments, rReports] = await Promise.all([
         fetch("/api/admin/stats"),
         fetch("/api/admin/series"),
         fetch("/api/admin/telegram"),
         fetch("/api/admin/settings"),
         fetch("/api/admin/proxies"),
         fetch("/api/comments?all=1"),
+        fetch("/api/admin/reports?status=" + (reportFilter || "open")),
       ]);
 
       if (rSite.ok) {
@@ -236,6 +241,11 @@ export default function AdminPage() {
         const cData = await rComments.json();
         setAdminComments(Array.isArray(cData?.comments) ? cData.comments : []);
       }
+      if (rReports && rReports.ok) {
+        const repData = await rReports.json();
+        setReports(Array.isArray(repData?.reports) ? repData.reports : []);
+        if (repData?.counts) setReportCounts(repData.counts);
+      }
     } catch (e) {
       console.error("Data load error:", e);
     }
@@ -244,6 +254,60 @@ export default function AdminPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Visitor stream reports (from the ⚠️ Report button in the player)
+  async function loadReports(status = reportFilter) {
+    try {
+      const res = await fetch(`/api/admin/reports?status=${status}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setReports(Array.isArray(data?.reports) ? data.reports : []);
+      if (data?.counts) setReportCounts(data.counts);
+    } catch (e) {
+      console.error("Reports load error:", e);
+    }
+  }
+
+  async function handleReportStatus(id, status) {
+    setReportBusyId(id);
+    try {
+      const res = await fetch("/api/admin/reports", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Could not update the report", "error");
+        return;
+      }
+      notify(status === "fixed" ? "Marked as fixed ✅" : status === "dismissed" ? "Report dismissed" : "Report re-opened", "success");
+      await loadReports();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setReportBusyId(null);
+    }
+  }
+
+  async function handleDeleteReport(id) {
+    setReportBusyId(id);
+    try {
+      const res = await fetch(`/api/admin/reports?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        notify(data.error || "Could not delete the report", "error");
+        return;
+      }
+      setReports((prev) => prev.filter((r) => r._id !== id));
+      notify("Report deleted", "success");
+      await loadReports();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setReportBusyId(null);
+    }
+  }
 
   // Auth functions
   async function handleLogin(e) {
@@ -1775,6 +1839,7 @@ export default function AdminPage() {
           { id: "add", label: isEditing ? "✏️ Edit Content" : "➕ Add Content" },
           { id: "episodes", label: "🎞️ Episode Manager" },
           { id: "comments", label: `💬 Comments (${adminComments.length})` },
+          { id: "reports", label: `🚩 Reports${reportCounts.open ? ` (${reportCounts.open})` : ""}` },
           { id: "telegram", label: "✈️ Telegram Bot" },
           { id: "settings", label: "⚙️ Site & API" },
         ].map((tab) => (
@@ -5130,6 +5195,149 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 7: VISITOR STREAM REPORTS */}
+      {activeTab === "reports" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4">
+            <div>
+              <h2 className="text-sm font-bold text-white">🚩 Stream Reports</h2>
+              <p className="text-[11px] text-zinc-400">
+                Sent by viewers from the ⚠️ Report button inside the player. Fix the episode, then mark it fixed.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: "open", label: `Open (${reportCounts.open})` },
+                { id: "fixed", label: `Fixed (${reportCounts.fixed})` },
+                { id: "dismissed", label: `Dismissed (${reportCounts.dismissed})` },
+                { id: "all", label: `All (${reportCounts.total})` },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={async () => {
+                    setReportFilter(f.id);
+                    await loadReports(f.id);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                    reportFilter === f.id
+                      ? "bg-orange-600 text-white"
+                      : "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => loadReports()}
+                className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+              >
+                ↻ Refresh
+              </button>
+            </div>
+          </div>
+
+          {reports.length === 0 ? (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-10 text-center text-xs text-zinc-500">
+              No {reportFilter === "all" ? "" : reportFilter} reports right now. 🎉
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {reports.map((r) => {
+                const watchUrl = `/watch/${r.seriesSlug}/${r.episodeNumber || 1}`;
+                return (
+                  <div
+                    key={r._id}
+                    className={`rounded-xl border p-4 ${
+                      r.status === "open"
+                        ? "border-red-900/50 bg-red-950/20"
+                        : "border-zinc-800 bg-zinc-950/60"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-bold text-white">
+                          {r.seriesTitle || r.seriesSlug}
+                          {r.episodeNumber ? <span className="text-orange-400"> · Episode {r.episodeNumber}</span> : null}
+                        </p>
+                        <p className="text-[11px] font-semibold text-red-300">
+                          ⚠️ {r.reason}
+                          {r.serverName ? <span className="text-zinc-400"> · player: {r.serverName}</span> : null}
+                        </p>
+                        {r.message ? (
+                          <p className="rounded-lg border border-zinc-800 bg-zinc-900/80 p-2 text-[11px] text-zinc-300">
+                            “{r.message}”
+                          </p>
+                        ) : null}
+                        <p className="text-[10px] text-zinc-500">
+                          {new Date(r.createdAt).toLocaleString()} ·{" "}
+                          <a href={watchUrl} target="_blank" rel="noopener noreferrer" className="text-sky-400 hover:underline">
+                            open episode ↗
+                          </a>
+                          {r.handledAt ? ` · handled ${new Date(r.handledAt).toLocaleString()}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSeriesSlug(r.seriesSlug);
+                            setActiveTab("episodes");
+                          }}
+                          className="rounded-lg border border-sky-900/60 bg-sky-950/50 px-3 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-900"
+                        >
+                          🛠 Fix episode
+                        </button>
+                        {r.status !== "fixed" && (
+                          <button
+                            type="button"
+                            disabled={reportBusyId === r._id}
+                            onClick={() => handleReportStatus(r._id, "fixed")}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            ✓ Mark fixed
+                          </button>
+                        )}
+                        {r.status !== "dismissed" && (
+                          <button
+                            type="button"
+                            disabled={reportBusyId === r._id}
+                            onClick={() => handleReportStatus(r._id, "dismissed")}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                        {r.status !== "open" && (
+                          <button
+                            type="button"
+                            disabled={reportBusyId === r._id}
+                            onClick={() => handleReportStatus(r._id, "open")}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                          >
+                            ↺ Re-open
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={reportBusyId === r._id}
+                          onClick={() => handleDeleteReport(r._id)}
+                          className="rounded-lg border border-red-900/60 bg-red-950/70 px-3 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-900 disabled:opacity-50"
+                        >
+                          🗑
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

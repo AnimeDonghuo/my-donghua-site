@@ -112,6 +112,16 @@ detected series title / episode number / title in the table, then **Create & Pos
 - one Telegram announcement per episode is posted sequentially with a 1.2 s gap (Bot API safe).
 
 Everything is editable later from the normal Content/Episode tabs.
+Metadata is used as **content only** — provider names (Shikimori/AniList/…) and credit lines are
+stripped (`stripMetadataCredits()`) and never written to the database or shown to visitors.
+
+### 🚩 Visitor stream reports
+The **⚠️ Report** button inside the player now posts to `POST /api/reports` (rate limited, 6 per
+10 min per IP, duplicate submissions collapsed, IP stored only as a SHA-256 hash). Push
+
+Admin → **🚩 Reports** shows every report with the series, episode, player name, the reason the
+viewer picked, their free-text description, plus one-click **🛠 Fix episode**, **✓ Mark fixed**,
+**Dismiss**, **↺ Re-open** and delete. The open count is always shown on the tab.
 `POST /api/admin/batch-animexin` (`mode: "scan"` is a dry run, `mode: "import"` writes + posts).
 
 ### ⚡ Koyeb Free Tier (0.1 vCPU / 512 MB) optimisations
