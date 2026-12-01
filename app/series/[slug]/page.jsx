@@ -7,6 +7,7 @@ import { absoluteUrl, breadcrumbJsonLd, buildPageMetadata, getSiteOrigin } from 
 import DownloadPanel from "@/components/DownloadPanel";
 import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 import { EpisodeStatsBar } from "@/components/EpisodeEngagement";
+import EpisodeGrid from "@/components/EpisodeGrid";
 
 export const dynamic = "force-dynamic";
 
@@ -451,51 +452,22 @@ export default async function SeriesDetailsPage({ params }) {
             )}
           </div>
 
-          {/* Episode Cards Grid (Newest -> Oldest) */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-            {episodesDesc.map((ep, idx) => (
-              <Link
-                key={`${ep.season || 1}-${ep.number}`}
-                href={`/watch/${series.slug}/${ep.number}`}
-                className="group flex flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/90 p-3.5 transition hover:border-orange-500 hover:bg-zinc-800/80 shadow-md"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400 group-hover:bg-orange-600 group-hover:text-white transition">
-                      EP {ep.number}
-                    </span>
-                    {idx === 0 ? (
-                      <span className="rounded bg-emerald-600/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-400">
-                        NEW
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-zinc-500 font-bold">
-                        {ep.quality || "4K"}
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="mt-2 line-clamp-1 text-xs font-bold text-white group-hover:text-orange-400 transition" title={ep.title}>
-                    {ep.title || `Episode ${ep.number}`}
-                  </h3>
-                </div>
+          {/* Episode Cards Grid — rendered in 10-episode batches so a 500-episode
+              series never builds 500 cards at once (fast + no lag). */}
+          <EpisodeGrid
+            slug={series.slug}
+            seriesDate={series.updatedAt || series.createdAt}
+            episodes={episodesDesc.map((ep) => ({
+              number: Number(ep.number) || 0,
+              season: Number(ep.season) || 1,
+              title: ep.title || "",
+              quality: ep.quality || "",
+              subtitle: ep.subtitle || "",
+              releasedAt: ep.releasedAt || "",
+              addedAt: ep.addedAt || null,
+            }))}
+          />
 
-                <div className="mt-3 flex items-center justify-between border-t border-zinc-800/80 pt-2 text-[10px] text-zinc-400">
-                  <LiveReleaseBadge
-                    ep={{ releasedAt: ep.releasedAt, addedAt: ep.addedAt }}
-                    seriesDate={series.updatedAt || series.createdAt}
-                    fallback="Available"
-                  />
-                  <span className="font-bold text-orange-400">▶ Stream</span>
-                </div>
-              </Link>
-            ))}
-          </div>
-
-          {episodesDesc.length === 0 && (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-xs text-zinc-400">
-              No episodes have been uploaded for this series yet. Check back soon or join our Telegram channel.
-            </div>
-          )}
         </section>
       )}
 

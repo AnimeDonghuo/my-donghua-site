@@ -169,6 +169,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   synopsis) with **🔍 Search free APIs** (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi) filling
   the fields before **💾 Save post**, which publishes it immediately. Every episode in the run is then
   attached to that post; episodes that already exist are still skipped untouched.
+- **Long shows stay fast:** the series page and the watch page no longer render one card/chip per
+  episode. Both show the **newest few** (5 cards / 12 chips) plus **10-episode batches**
+  (`1-10`, `11-20`, …); picking a batch renders only those ten. A 500-episode series therefore
+  builds at most ~10 cards instead of 500, on the server and in the browser. The series page also
+  ships a trimmed episode list (no player/download arrays) to the client.
 - **No pop-ups, redirects or "verify you are human":** every third-party player iframe runs in a
   sandbox that grants playback but **not** `allow-popups`, `allow-top-navigation` or `allow-modals`,
   so an embed can no longer open ad tabs, redirect the page or fire dialogs. JW Player mirrors

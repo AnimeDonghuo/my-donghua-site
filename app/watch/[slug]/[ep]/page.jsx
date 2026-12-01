@@ -1,4 +1,5 @@
 import Link from "next/link";
+import EpisodeSelectorChips from "@/components/EpisodeSelectorChips";
 import { notFound } from "next/navigation";
 import { getSeriesBySlug, getSeriesCatalog } from "@/data/catalog";
 import { resolveServerList } from "@/lib/player-resolver";
@@ -523,24 +524,14 @@ export default async function WatchPage({ params }) {
             <span className="text-xs text-zinc-500">Currently Watching: Ep {episode.number}</span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {[...sortedEpisodes].reverse().map((item) => {
-              const isCurrent = item.number === epNumber;
-              return (
-                <Link
-                  key={item.number}
-                  href={`/watch/${series.slug}/${item.number}`}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-black transition ${
-                    isCurrent
-                      ? "bg-gradient-to-r from-orange-600 to-red-600 text-white shadow-lg shadow-orange-600/30"
-                      : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
-                  }`}
-                >
-                  {item.number}
-                </Link>
-              );
-            })}
-          </div>
+          <EpisodeSelectorChips
+            slug={series.slug}
+            current={episode.number}
+            episodes={sortedEpisodes.map((item) => ({
+              number: Number(item.number) || 0,
+              season: Number(item.season) || 1,
+            }))}
+          />
         </section>
       )}
 
