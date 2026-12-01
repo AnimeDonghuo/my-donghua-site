@@ -208,7 +208,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   reach an internal service. Legacy IPv4 spellings (`2130706433`, `0x7f000001`, `0177.0.0.1`, `127.1`),
   IPv4-mapped IPv6 (`::ffff:127.0.0.1`, `::ffff:7f00:1`), NAT64/6to4 embedders, ULA, link-local,
   multicast and reserved ranges are all classified as internal. Proxy fetches are redirect-checked too,
-  so an allowed proxy cannot be aimed (directly or via a 3xx) at an internal destination. The client
+  so an allowed proxy cannot be aimed (directly or via a 3xx) at an internal destination.
+  Pool proxies are guarded on their own leg as well: the proxy URL must be public, its
+  hostname is resolved through the pinned resolver, and the peer address of every new
+  socket (including reconnects) is checked, so an admin-entered proxy cannot point at
+  loopback, RFC1918, link-local, metadata or reserved space. The client
   address comes from `lib/client-ip.js`: `CF-Connecting-IP` is honoured only when `CF-Ray` proves
   Cloudflare, otherwise the right-most `X-Forwarded-For` hop (the one the edge appended) is used, so a
   spoofed header cannot reset a rate limit or ban somebody else's IP. Login additionally has a bucket
@@ -337,6 +341,47 @@ code can remove that. To mask it completely:
 3. Result: Network tab shows `server: cloudflare`, zero `koyeb` / `envoy` traces.
 
 This also gives free DDoS protection, bot-fight and edge caching in front of the app.
+
+### 🔐 Locking the origin so only Cloudflare can reach it (recommended)
+Every Koyeb service keeps a public `*.koyeb.app` hostname. Anyone who learns it can
+skip Cloudflare entirely — which means `CF-Ray` and `CF-Connecting-IP` become ordinary
+client-written headers and the edge rate limiter / honeypot bans can be spoofed.
+The app ships an **opt-in** gate for exactly that case:
+
+- Environment: `ORIGIN_AUTH_SECRET` (runtime variable, **no rebuild needed** — verified
+  on the standalone build). When it is empty the gate is completely off and nothing
+  changes; when it is set, any request without the matching header gets `403`.
+- Header: `X-Origin-Auth` (constant-time comparison, value never logged, never echoed).
+- Exempt: `GET/HEAD /api/health` only — the liveness probe a platform health check hits
+  directly. Point the Koyeb health check at `/api/health`.
+
+Setup (secrets are stored only in Cloudflare's rule and in the Koyeb env, never in git):
+
+1. Generate a value locally, e.g. `openssl rand -hex 32` (do not commit it).
+2. Cloudflare → **Rules → Transform Rules → Modify Request Header → Create rule**
+   - Rule name: `origin-auth`
+   - Expression: `true` (all incoming requests), or `http.host eq "your-domain.tld"`
+   - Action: **Set static** · Header name `X-Origin-Auth` · Value `<the generated value>`
+   - `Set static` *overwrites* any value the client sent, so a forged header is replaced
+     at the edge and only Cloudflare-originated requests carry the real one.
+3. Koyeb → service → **Environment** → add `ORIGIN_AUTH_SECRET` = the same value →
+   save/redeploy the service (no code change, no image rebuild required for the gate to
+   activate; the variable is read at request time).
+4. Koyeb → service → **Health checks** → path `/api/health`.
+5. Verify:
+   - `curl -I https://<service>.koyeb.app/` → `403` (direct origin access is dead)
+   - `curl -I https://your-domain.tld/` → `200` (through Cloudflare, header present)
+   - `curl -I https://<service>.koyeb.app/api/health` → `200` (health probe still works)
+
+Notes and limits:
+- Rotate by updating the Cloudflare rule and the Koyeb variable together; the app picks
+  the new value up on the next request (no restart needed), the old value stops working
+  immediately.
+- If your Cloudflare plan/account or Koyeb service can additionally restrict the origin
+  (IP allowlist, private networking, mTLS "Authenticated Origin Pulls"), enable it as a
+  second layer — the header gate keeps working regardless and needs no code change.
+- The gate is deliberately not enabled by default: a missing/mistyped variable would make
+  the site unreachable, so it is an explicit deployment decision.
 
 ---
 

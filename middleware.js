@@ -7,6 +7,11 @@ import {
   isBanned,
   TRAP_PATH_REGEX,
 } from "@/lib/honeypot";
+import {
+  getOriginAuthSecret,
+  hasValidOriginAuth,
+  isOriginAuthExempt,
+} from "@/lib/origin-auth";
 
 /**
  * Global Edge security + honeypot + caching middleware.
@@ -101,6 +106,29 @@ function methodNotAllowed(request, pathname) {
 
 export function middleware(request) {
   const { pathname } = request.nextUrl;
+
+  // ---- CLOUDFLARE -> ORIGIN AUTHENTICATION (opt-in) ------------------------
+  // The public `*.koyeb.app` hostname can be hit directly, where `CF-Ray` and
+  // `CF-Connecting-IP` are just client-writable headers. When ORIGIN_AUTH_SECRET
+  // is configured, a Cloudflare Request Header Transform Rule stamps
+  // `X-Origin-Auth` on every edge request (overwriting any client value), so
+  // requests that bypass Cloudflare are refused outright.
+  const originSecret = getOriginAuthSecret();
+  if (
+    originSecret &&
+    !isOriginAuthExempt(pathname) &&
+    !hasValidOriginAuth(request.headers, originSecret)
+  ) {
+    return new NextResponse("Forbidden", {
+      status: 403,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex",
+      },
+    });
+  }
+
   const ua = request.headers.get("user-agent") || "";
   const ip = getClientIpFromHeaders(request.headers);
   const isTrustedBot = ALLOWED_BOTS_REGEX.test(ua);

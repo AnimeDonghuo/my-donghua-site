@@ -1,3 +1,5 @@
+import http from "node:http";
+import { ProxyAgent, Pool, fetch as undiciFetch } from "undici";
 import { formatTelegramAnnouncement } from "../lib/telegram.js";
 import { checkRateLimit } from "../lib/rate-limit.js";
 import { createToken } from "../lib/auth.js";
@@ -257,6 +259,87 @@ async function runTests() {
       getEdgeHopIp(hdrs({ "X-Forwarded-For": "junk, <script>" })) === "" &&
       getEdgeHopIp(hdrs({})) === "",
     "Junk / missing forwarded entries never become a limiter key"
+  );
+
+  // 10. Pool proxy connection pinning (DNS + peer address, including reconnects)
+  console.log("\n10. Testing pool proxy connection guards:");
+  const { pinnedLookup, pinnedProxyConnect } = await import("../lib/url-safety.js");
+  const cb = (fn, ...args) => new Promise((resolve) => fn(...args, (err, out) => resolve({ err, out })));
+
+  const lookupLoopback = await cb(pinnedLookup, "localhost", { all: true });
+  assert(
+    Boolean(lookupLoopback.err) && /public address/i.test(lookupLoopback.err.message),
+    "Proxy hostname resolving to loopback is refused by the pinned resolver"
+  );
+  const lookupLoopbackAll = await cb(pinnedLookup, "localhost", {});
+  assert(Boolean(lookupLoopbackAll.err), "Pinned resolver refuses loopback without the { all } flag too");
+
+  const proxyServer = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end("proxied");
+  });
+  await new Promise((resolve) => proxyServer.listen(0, "127.0.0.1", resolve));
+  const proxyPort = proxyServer.address().port;
+
+  const literal = await cb(pinnedProxyConnect, { hostname: "127.0.0.1", port: proxyPort, protocol: "http:" });
+  assert(
+    Boolean(literal.err) && /non-public address/i.test(literal.err.message) && !literal.out,
+    "Connection-level check refuses a literal private proxy address (lookup is never called for IPs)"
+  );
+  const byName = await cb(pinnedProxyConnect, { hostname: "localhost", port: proxyPort, protocol: "http:" });
+  assert(Boolean(byName.err), "Connection-level check refuses a hostname that resolves to loopback");
+  const reconnect = await cb(pinnedProxyConnect, { hostname: "127.0.0.1", port: proxyPort, protocol: "http:" });
+  assert(
+    Boolean(reconnect.err) && /non-public address/i.test(reconnect.err.message),
+    "Reconnect is re-validated (guard runs per socket, not once per agent)"
+  );
+  proxyServer.close();
+
+  const proxyAgent = new ProxyAgent({
+    uri: `http://127.0.0.1:${proxyPort}`,
+    connections: 4,
+    clientFactory: (origin) => new Pool(origin, { connections: 4, connect: pinnedProxyConnect }),
+  });
+  let tunneled = false;
+  try {
+    const res = await undiciFetch("http://93.184.216.34/x", { dispatcher: proxyAgent });
+    tunneled = true;
+    await res.body?.cancel?.().catch(() => {});
+  } catch {}
+  await proxyAgent.close().catch(() => {});
+  assert(!tunneled, "ProxyAgent cannot open a CONNECT tunnel through an internal proxy URL");
+
+  const { fetchViaProxy } = await import("../lib/dm-proxy.js");
+  assert(
+    (await fetchViaProxy(`http://127.0.0.1:${proxyPort}`, "http://93.184.216.34/x")) === null,
+    "fetchViaProxy refuses an internal proxy URL before dialling"
+  );
+
+  // 11. Cloudflare -> origin authentication (opt-in gate)
+  console.log("\n11. Testing origin authentication:");
+  const {
+    hasValidOriginAuth,
+    isOriginAuthExempt,
+    isOriginAuthEnabled,
+    constantTimeEqual,
+    ORIGIN_AUTH_HEADER,
+  } = await import("../lib/origin-auth.js");
+  const ohdrs = (obj) => ({ get: (k) => obj[Object.keys(obj).find((x) => x.toLowerCase() === k.toLowerCase())] ?? "" });
+
+  assert(!isOriginAuthEnabled("") && hasValidOriginAuth(ohdrs({}), ""), "Gate is disabled (no behaviour change) when no secret is configured");
+  assert(!hasValidOriginAuth(ohdrs({}), "s3cret"), "Missing origin header is rejected when a secret is configured");
+  assert(!hasValidOriginAuth(ohdrs({ [ORIGIN_AUTH_HEADER]: "wrong" }), "s3cret"), "Wrong origin header is rejected");
+  assert(!hasValidOriginAuth(ohdrs({ [ORIGIN_AUTH_HEADER]: "s3cret-but-longer" }), "s3cret"), "Longer guess is rejected");
+  assert(hasValidOriginAuth(ohdrs({ "X-Origin-Auth": "s3cret" }), "s3cret"), "Matching origin header (any casing) is accepted");
+  assert(
+    isOriginAuthExempt("/api/health") && isOriginAuthExempt("/api/health/") && !isOriginAuthExempt("/") &&
+      !isOriginAuthExempt("/api/healthz") && !isOriginAuthExempt("/api/admin/stats"),
+    "Only the liveness probe is exempt from the origin gate"
+  );
+  assert(
+    constantTimeEqual("abc", "abc") && !constantTimeEqual("abc", "abd") && !constantTimeEqual("", "") &&
+      !constantTimeEqual("abc", "abcd"),
+    "Secret comparison is strict (empty never matches)"
   );
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
