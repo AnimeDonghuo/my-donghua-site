@@ -99,12 +99,15 @@ Legitimate crawlers and social previews (`Googlebot`, `bingbot`, `DuckDuckBot`, 
 `TelegramBot`, `Twitterbot`, `facebookexternalhit`, `Discordbot`) are never decoyed.
 
 ### ⚡ Batch AnimeXin multi-post
-Admin → **Episode Manager → ⚡ Batch Multi-Post**: paste any number of AnimeXin episode links
+Admin → **⚡ Batch Multi-Post** (its own tab, completely separate from the Episode Manager): paste any number of AnimeXin episode links
 (one per line) — they can belong to **many different donghua at once**. Press **Scan Links**, edit the
 detected series title / episode number / title in the table, then **Create & Post**:
 
 - every distinct series is created automatically (grouped by series title, so 10 episodes of one
   show and 5 of another produce exactly 2 series + 15 episodes),
+- each row targets **its own** series title: the slug is always recomputed from the text in that row
+  (or from an existing show you pick in the row's dropdown), so renaming / clearing a row can never
+  attach the episode to whichever series happened to be selected elsewhere,
 - new series get their **metadata auto-filled from Shikimori → AniList → Bangumi** (poster, banner,
   alt title, synopsis, genres, year, studio, rating, status) via `fetchBestMetadata()` — one lookup
   per series, cached 10 min; existing series only get *empty* fields filled, nothing is overwritten,

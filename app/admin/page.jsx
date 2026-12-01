@@ -891,6 +891,7 @@ export default function AdminPage() {
         servers: r.servers || [],
         allMirrors: r.allMirrors || [],
         via: r.via || "",
+        targetSlug: "",
         include: Boolean(r.ok),
       }));
       setBatchRows(rows);
@@ -921,6 +922,7 @@ export default function AdminPage() {
         episodeNumber: Number(r.episodeNumber) || 1,
         title: r.title,
         servers: r.servers,
+        targetSlug: r.targetSlug || "",
       }));
 
     if (!items.length) {
@@ -1838,6 +1840,7 @@ export default function AdminPage() {
           { id: "content", label: `🎬 Content (${seriesList.length})` },
           { id: "add", label: isEditing ? "✏️ Edit Content" : "➕ Add Content" },
           { id: "episodes", label: "🎞️ Episode Manager" },
+          { id: "batch", label: "⚡ Batch Multi-Post" },
           { id: "comments", label: `💬 Comments (${adminComments.length})` },
           { id: "reports", label: `🚩 Reports${reportCounts.open ? ` (${reportCounts.open})` : ""}` },
           { id: "telegram", label: "✈️ Telegram Bot" },
@@ -3836,15 +3839,20 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* BATCH ANIMEXIN MULTI-POST PANEL */}
-      {activeTab === "episodes" && (
-        <div className="mt-6 rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
+      {/* BATCH ANIMEXIN MULTI-POST PANEL (independent from the selected series) */}
+      {activeTab === "batch" && (
+        <div className="rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
           <div className="flex flex-col gap-1 border-b border-zinc-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-sm font-black text-white">⚡ Batch Multi-Post (AnimeXin)</h3>
               <p className="text-[11px] text-zinc-400">
                 Paste many AnimeXin episode links (one per line). Scan → edit any row → create every
                 episode and post them to Telegram in one go.
+              </p>
+              <p className="mt-1 text-[11px] font-semibold text-sky-300">
+                This batch is completely independent of the series selected in the Episode Manager:
+                every row is attached to the series title written in that row (or to an existing show
+                you pick in its dropdown). Untick a row to leave it out — nothing else is affected.
               </p>
             </div>
             <div className="flex flex-col gap-1.5 sm:items-end">
@@ -3943,11 +3951,42 @@ export default function AdminPage() {
                         <input
                           type="text"
                           value={row.seriesTitle}
-                          onChange={(e) => updateBatchRow(idx, { seriesTitle: e.target.value })}
+                          onChange={(e) =>
+                            updateBatchRow(idx, {
+                              seriesTitle: e.target.value,
+                              // typing a new name detaches the row from a picked show
+                              targetSlug: "",
+                            })
+                          }
                           className="w-48 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
                         />
+                        <select
+                          value={row.targetSlug || ""}
+                          onChange={(e) => {
+                            const picked = e.target.value;
+                            const found = seriesList.find((s) => s.slug === picked);
+                            updateBatchRow(idx, {
+                              targetSlug: picked,
+                              seriesTitle: found ? found.title : row.seriesTitle,
+                              seriesExists: Boolean(found),
+                              seriesSlug: picked || row.seriesSlug,
+                            });
+                          }}
+                          className="mt-1 w-48 rounded border border-zinc-800 bg-zinc-900 px-1 py-1 text-[10px] text-zinc-300"
+                        >
+                          <option value="">➕ Create new / auto title</option>
+                          {seriesList.map((s) => (
+                            <option key={s.slug} value={s.slug}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
                         <div className="mt-0.5 text-[10px] text-zinc-500">
-                          {row.seriesExists ? "existing series" : "will be created"}
+                          {row.targetSlug
+                            ? "→ existing show (picked)"
+                            : row.seriesExists
+                            ? "existing series"
+                            : "will be created"}
                         </div>
                       </td>
                       <td className="px-2 py-2">
@@ -4002,7 +4041,9 @@ export default function AdminPage() {
               <ul className="mt-1 space-y-0.5 text-zinc-400">
                 {(batchReport.results || []).slice(0, 40).map((r, i) => (
                   <li key={i}>
-                    {r.ok ? "✅" : "❌"} {r.title || r.url}{" "}
+                    {r.ok ? "✅" : "❌"}{" "}
+                    {r.seriesTitle ? `${r.seriesTitle} · ` : ""}
+                    {r.title || r.url}{" "}
                     {r.ok
                       ? `— Episode ${r.episodeNumber}${r.metadataSource ? ` · metadata: ${r.metadataSource}` : ""}${
                           r.telegram?.success ? " · posted" : ""

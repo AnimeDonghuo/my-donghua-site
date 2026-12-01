@@ -145,11 +145,44 @@ export async function POST(request) {
       const results = [];
       // One metadata lookup per DISTINCT series per batch (not per episode).
       const metaByTitle = new Map();
+      // Cached catalog so renamed rows can be re-attached without extra queries.
+      const knownBySlug = new Map();
+      (await Series.find({}, { cover: 1, banner: 1, slug: 1, title: 1, altTitle: 1 }).lean()).forEach(
+        (row) => knownBySlug.set(row.slug, row)
+      );
+      const normTitle = (value) =>
+        String(value || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      const findByTitle = (value) => {
+        const norm = normTitle(value);
+        if (!norm) return null;
+        for (const row of knownBySlug.values()) {
+          if (normTitle(row.title) === norm || normTitle(row.altTitle) === norm) return row;
+        }
+        return null;
+      };
 
       for (const item of items) {
-        const seriesTitle = String(item.seriesTitle || "").trim();
+        // The target series is ALWAYS derived from the (possibly edited) series
+        // title — never from whatever series happened to be selected in the
+        // Episode Manager — so renaming or clearing a row can never silently
+        // attach an episode to a different donghua.
+        const typedTitle = String(item.seriesTitle || "").trim();
+        const targetSlug = String(item.targetSlug || "").trim();
+        const seriesTitle = typedTitle || deriveSeriesTitle("", item.url);
         const episodeNumber = Number(item.episodeNumber || 0);
-        const slug = slugify(item.seriesSlug || seriesTitle);
+        let slug = slugify(seriesTitle);
+
+        if (targetSlug && knownBySlug.has(targetSlug)) {
+          // Admin explicitly picked an existing show for this row.
+          slug = targetSlug;
+        } else if (!knownBySlug.has(slug)) {
+          const byTitle = findByTitle(seriesTitle);
+          if (byTitle) slug = byTitle.slug;
+        }
 
         if (!slug || !episodeNumber) {
           results.push({
@@ -212,6 +245,11 @@ export async function POST(request) {
               studio: String(item.studio || "").trim() || meta?.studio || "",
               totalSeasons: Number(item.totalSeasons) || 1,
               episodes: [],
+            });
+            knownBySlug.set(series.slug, {
+              slug: series.slug,
+              title: series.title,
+              altTitle: series.altTitle,
             });
           } else if (meta) {
             // Existing series: only fill genuinely empty fields, never overwrite.
