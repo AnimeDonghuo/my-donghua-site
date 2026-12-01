@@ -160,6 +160,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
 - **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
   the range, so it scrapes exactly what you typed and nothing else.
+- **Lazy-loaded episode lists** (AnimeXin only renders older episodes after you scroll): the page is
+  read plus up to 3 paginated pages, and any episode number still missing is resolved by building the
+  URL from the series slug (`{slug}-episode-{n}/`, then `-subtitle-indonesia/`) and verifying it really
+  is that episode (`resolveEpisodeUrlsByNumber`, capped at 24 probes per run). Rows resolved that way
+  show `URL built`; numbers that cannot be verified are listed as "Could not verify … — left out".
 - **One details page per run**, with a **range** (`from` … `to`, blank `to` = latest) so you never
   overload the free-tier container.
 - **Max 20 episodes per run** (`limit`, default 12); when the range has more, it publishes the first

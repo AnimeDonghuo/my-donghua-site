@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
-import { scrapeAnimexinPage, scrapeAnimexinSeriesPage } from "@/lib/animexin-scraper";
+import {
+  scrapeAnimexinPage,
+  scrapeAnimexinSeriesPage,
+  resolveEpisodeUrlsByNumber,
+} from "@/lib/animexin-scraper";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import {
@@ -214,19 +218,6 @@ export async function POST(request) {
         return NextResponse.json({ error: "Paste the AnimeXin series (details) page URL." }, { status: 400 });
       }
 
-      const page = await scrapeAnimexinSeriesPage(url);
-      if (!page.episodes.length) {
-        return NextResponse.json(
-          {
-            error:
-              "No episode links found on that page. Make sure you pasted the series/details page (the one listing every episode), not a single episode.",
-          },
-          { status: 422 }
-        );
-      }
-      const seriesTitle = deriveSeriesTitle(page.pageTitle, page.url || url);
-      const slug = slugify(seriesTitle);
-
       const fromNum = Math.max(1, Number(body.from) || 1);
       const toNum = Number(body.to) || 0;
       // Hard cap keeps one run light enough for the free-tier container.
@@ -234,13 +225,65 @@ export async function POST(request) {
       // Optional explicit list: "1, 20, 500-505" -> only those episodes.
       const onlySet = parseEpisodeSelector(body.only);
 
-      let selected = page.episodes.filter((ep) => ep.number >= fromNum);
-      if (toNum > 0) selected = selected.filter((ep) => ep.number <= toNum);
+      // Read the series page (plus a few paginated pages: AnimeXin lazy-loads
+      // older episodes, so the first HTML only holds the newest ones).
+      const page = await scrapeAnimexinSeriesPage(url, { extraPages: 3 });
+      const parsedByNumber = new Map((page.episodes || []).map((ep) => [Number(ep.number), ep]));
+      const latestKnown = page.episodes?.length
+        ? Math.max(...page.episodes.map((ep) => Number(ep.number)))
+        : null;
+
+      // Which episode numbers does the admin want?
+      let wanted = [];
       if (onlySet.size > 0) {
-        selected = page.episodes.filter((ep) => onlySet.has(Number(ep.number)));
+        wanted = [...onlySet].sort((a, b) => a - b).slice(0, limit);
+      } else {
+        const upper = toNum > 0 ? toNum : latestKnown;
+        if (!upper) {
+          return NextResponse.json(
+            {
+              error:
+                "Could not find any episode on that page. Put the episodes you want in “Only these episodes” (e.g. 1, 20) or set a “To episode” number.",
+            },
+            { status: 422 }
+          );
+        }
+        for (let n = fromNum; n <= upper && wanted.length < limit; n += 1) wanted.push(n);
       }
-      const inRange = selected.length;
-      const episodes = selected.slice(0, limit);
+
+      // Use the page's own links where available…
+      const episodes = [];
+      const missingNumbers = [];
+      for (const n of wanted) {
+        const hit = parsedByNumber.get(Number(n));
+        if (hit) episodes.push({ ...hit, constructed: false });
+        else missingNumbers.push(Number(n));
+      }
+
+      // …and build the URLs directly for the rest (works with lazy-loaded lists).
+      let unresolved = [];
+      if (missingNumbers.length > 0) {
+        const resolved = await resolveEpisodeUrlsByNumber(url, missingNumbers);
+        episodes.push(...resolved.found);
+        unresolved = resolved.missing;
+      }
+
+      episodes.sort((a, b) => a.number - b.number);
+
+      if (episodes.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "No episode could be found for that selection. Check the series URL, or write the episode numbers in “Only these episodes”.",
+            missing: unresolved,
+            totalOnPage: page.episodes?.length || 0,
+          },
+          { status: 422 }
+        );
+      }
+
+      const seriesTitle = deriveSeriesTitle(page.pageTitle, page.url || url);
+      const slug = slugify(seriesTitle);
 
       const existingDocs = await Series.find(
         {},
@@ -258,20 +301,7 @@ export async function POST(request) {
           (doc) => norm(doc.title) === norm(seriesTitle) || norm(doc.altTitle) === norm(seriesTitle)
         ) ||
         null;
-      if (episodes.length === 0) {
-        return NextResponse.json(
-          {
-            error: `The page has ${page.episodes.length} episode(s), but none match ${
-              onlySet.size ? `the episodes you listed (${[...onlySet].join(", ")})` : "that range"
-            }.`,
-          },
-          { status: 422 }
-        );
-      }
-
-      const existingNumbers = new Set(
-        (match?.episodes || []).map((e) => Number(e.number))
-      );
+      const existingNumbers = new Set((match?.episodes || []).map((e) => Number(e.number)));
 
       return NextResponse.json({
         ok: true,
@@ -280,18 +310,18 @@ export async function POST(request) {
         seriesSlug: match?.slug || slug,
         seriesExists: Boolean(match),
         via: page.via || "",
-        totalOnPage: page.episodes.length,
-        latestEpisode: page.episodes.length
-          ? page.episodes[page.episodes.length - 1].number
-          : null,
-        inRange,
-        truncated: inRange > episodes.length,
+        totalOnPage: page.episodes?.length || 0,
+        latestEpisode: latestKnown,
+        inRange: wanted.length,
+        truncated: false,
         limit,
         only: [...onlySet],
+        missing: unresolved,
         episodes: episodes.map((ep) => ({
           number: ep.number,
           url: ep.url,
           label: ep.title || `Episode ${ep.number}`,
+          fromPage: !ep.constructed,
           episodeExists: existingNumbers.has(Number(ep.number)),
         })),
       });

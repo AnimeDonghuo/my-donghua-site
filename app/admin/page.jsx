@@ -4349,8 +4349,9 @@ export default function AdminPage() {
                   className={inputClass}
                 />
                 <p className="mt-1 text-[10px] text-zinc-500">
-                  Anything written here wins over the range and is scraped exactly as typed — nothing
-                  else on the series page is touched.
+                  Anything written here wins over the range and is scraped exactly as typed. This also
+                  works when the episode list only loads after scrolling — the episode URLs are built from
+                  the series address and verified.
                 </p>
               </div>
 
@@ -4445,6 +4446,12 @@ export default function AdminPage() {
                       Using your exact list: {seriesInfo.only.join(", ")}
                     </p>
                   ) : null}
+                  {Array.isArray(seriesInfo.missing) && seriesInfo.missing.length > 0 ? (
+                    <p className="text-[11px] font-semibold text-amber-300">
+                      Could not verify these episodes on AnimeXin: {seriesInfo.missing.join(", ")} — they
+                      were left out.
+                    </p>
+                  ) : null}
                   {seriesInfo.truncated ? (
                     <p className="text-[11px] font-semibold text-amber-300">
                       Showing the first {seriesInfo.episodes?.length} of {seriesInfo.inRange} episodes in
@@ -4495,6 +4502,9 @@ export default function AdminPage() {
                               ) : (
                                 <span className="text-emerald-400">new</span>
                               )}
+                              {ep.fromPage === false ? (
+                                <span className="ml-2 text-[10px] text-zinc-500">URL built</span>
+                              ) : null}
                             </td>
                           </tr>
                         ))}
