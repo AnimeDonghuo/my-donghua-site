@@ -146,12 +146,14 @@ export async function POST(request) {
 
     /* ---------------- SCAN (dry run, no DB writes) ---------------- */
     if (mode === "scan") {
-      const urls = (Array.isArray(body.urls) ? body.urls : [])
-        .map((u) => String(u || "").trim())
-        .filter(Boolean)
+      // Each entry is either a plain URL or { url, altUrls, number } so a built
+      // URL can fall back to its alternative spellings before being reported.
+      const inputs = (Array.isArray(body.urls) ? body.urls : [])
+        .map((u) => (typeof u === "string" ? { url: u.trim() } : u && typeof u === "object" ? u : null))
+        .filter((u) => u && String(u.url || "").trim())
         .slice(0, 40);
 
-      if (!urls.length) {
+      if (!inputs.length) {
         return NextResponse.json({ error: "Paste at least one AnimeXin URL." }, { status: 400 });
       }
 
@@ -162,21 +164,56 @@ export async function POST(request) {
       const bySlug = new Map(existing.map((s) => [s.slug, s]));
 
       const rows = [];
+      // Time budget: never let one request run past the platform limit. Whatever
+      // is left is reported so the admin can simply run the next batch.
+      const deadline = Date.now() + 200 * 1000;
       // Sequential + small concurrency keeps the free-tier container alive.
-      for (const url of urls) {
+      for (const input of inputs) {
+        if (Date.now() > deadline) {
+          rows.push({
+            ok: false,
+            url: String(input.url || ""),
+            episodeNumber: Number(input.number) || null,
+            error: "Skipped — this run reached its time budget. Publish the remaining episodes in the next batch.",
+          });
+          continue;
+        }
+        const url = String(input.url || "").trim();
+        const candidates = [url, ...(Array.isArray(input.altUrls) ? input.altUrls : [])]
+          .map((c) => String(c || "").trim())
+          .filter(Boolean);
         try {
-          const data = await scrapeAnimexinPage(url);
-          const seriesTitle = deriveSeriesTitle(data.pageTitle, url);
+          let data = null;
+          let usedUrl = url;
+          let lastError = null;
+          for (const candidate of candidates) {
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              const attempt = await scrapeAnimexinPage(candidate);
+              if (Array.isArray(attempt.selectedServers) && attempt.selectedServers.length > 0) {
+                data = attempt;
+                usedUrl = candidate;
+                break;
+              }
+              lastError = new Error("No player found on that page.");
+            } catch (err) {
+              lastError = err;
+            }
+          }
+          if (!data) throw lastError || new Error("Could not read that episode page.");
+          const seriesTitle = deriveSeriesTitle(data.pageTitle, usedUrl);
           const slug = slugify(seriesTitle);
           const match = bySlug.get(slug);
-          const detectedEp = Number(data.detectedEpisodeNumber) || null;
+          const detectedEp =
+            Number(data.detectedEpisodeNumber) || Number(input.number) || null;
           const existingEp =
             match && detectedEp
               ? (match.episodes || []).find((e) => Number(e.number) === Number(detectedEp))
               : null;
           rows.push({
             ok: true,
-            url,
+            url: usedUrl,
+            requestedUrl: url,
             seriesTitle,
             seriesSlug: slug,
             seriesExists: Boolean(match),
@@ -203,6 +240,7 @@ export async function POST(request) {
           rows.push({
             ok: false,
             url,
+            episodeNumber: Number(input.number) || null,
             error: publicError(e, "Could not read that AnimeXin link"),
           });
         }
@@ -263,7 +301,7 @@ export async function POST(request) {
       // …and build the URLs directly for the rest (works with lazy-loaded lists).
       let unresolved = [];
       if (missingNumbers.length > 0) {
-        const resolved = await resolveEpisodeUrlsByNumber(url, missingNumbers);
+        const resolved = resolveEpisodeUrlsByNumber(url, missingNumbers);
         episodes.push(...resolved.found);
         unresolved = resolved.missing;
       }
@@ -277,6 +315,12 @@ export async function POST(request) {
               "No episode could be found for that selection. Check the series URL, or write the episode numbers in “Only these episodes”.",
             missing: unresolved,
             totalOnPage: page.episodes?.length || 0,
+            debug: {
+              pageOpened: page.via !== "none",
+              pageVia: page.via,
+              pageTitle: page.pageTitle || "",
+              wanted,
+            },
           },
           { status: 422 }
         );
@@ -320,6 +364,7 @@ export async function POST(request) {
         episodes: episodes.map((ep) => ({
           number: ep.number,
           url: ep.url,
+          altUrls: Array.isArray(ep.altUrls) ? ep.altUrls : [],
           label: ep.title || `Episode ${ep.number}`,
           fromPage: !ep.constructed,
           episodeExists: existingNumbers.has(Number(ep.number)),

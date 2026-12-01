@@ -160,6 +160,12 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
 - **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
   the range, so it scrapes exactly what you typed and nothing else.
+- **How to use it:** paste the series URL → type the episodes (`501-503`) → *Scan series page* → untick
+  anything unwanted → *Extract & publish*. The series page is only used for the title/cover and any
+  links it happens to expose; the episode URLs are built from the slug (`{slug}-episode-{n}/`, then
+  `-subtitle-indonesia/`) and the **real episode scan** (which races the site, mirrors and relays)
+  verifies and extracts them. A 200 s budget per request means a huge range is simply split across
+  runs instead of timing out.
 - **Lazy-loaded episode lists** (AnimeXin only renders older episodes after you scroll): the page is
   read plus up to 3 paginated pages, and any episode number still missing is resolved by building the
   URL from the series slug (`{slug}-episode-{n}/`, then `-subtitle-indonesia/`) and verifying it really

@@ -1083,7 +1083,11 @@ export default function AdminPage() {
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not read that series page");
+      if (!res.ok) {
+        const dbg = data?.debug;
+        const extra = dbg && !dbg.pageOpened ? " (the series page could not be opened)" : "";
+        throw new Error(`${data.error || "Could not read that series page"}${extra}`);
+      }
 
       setSeriesInfo(data);
       setSeriesEpisodes(
@@ -1123,7 +1127,9 @@ export default function AdminPage() {
     notify(`Extracting players from ${chosen.length} episode(s)…`, "info");
 
     try {
-      const rows = await fetchScanRows(chosen.map((ep) => ep.url));
+      const rows = await fetchScanRows(
+        chosen.map((ep) => ({ url: ep.url, altUrls: ep.altUrls || [], number: ep.number }))
+      );
       // Attach the series title from the details page so every row lands correctly.
       const title = seriesInfo?.seriesTitle || "";
       const prepared = rows.map((row) => ({
@@ -4326,6 +4332,19 @@ export default function AdminPage() {
                   episode). It reads that page, finds each episode link, extracts the players and posts
                   them — one series at a time, limited by the range below so nothing gets overloaded.
                 </p>
+                <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[11px] text-zinc-400">
+                  <li>
+                    1. <strong>Series URL</strong> — e.g.{" "}
+                    <code className="text-sky-300">https://animexin.dev/wan-jie-du-zun-ten-thousand-worlds</code>
+                  </li>
+                  <li>
+                    2. <strong>Only these episodes</strong> — type the numbers you want, e.g.{" "}
+                    <code className="text-sky-300">501-503</code> or <code className="text-sky-300">1, 20</code>{" "}
+                    (leave blank to use From/To below)
+                  </li>
+                  <li>3. Press <strong>🔍 Scan series page</strong> — the episodes appear below with new / skipped state</li>
+                  <li>4. Untick anything you do not want, then press <strong>🚀 Extract &amp; publish</strong></li>
+                </ol>
               </div>
 
               <div>
