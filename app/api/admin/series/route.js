@@ -281,9 +281,10 @@ export async function PUT(request) {
       } catch (tgErr) {
         console.error("Auto Telegram announcement on update failed:", tgErr.message);
       }
-    } else {
-      // Automatically sync any previously announced Telegram message in-place when
-      // download links, parts, subtitle, or quality are added/removed later!
+    } else if (body.syncTelegram === true) {
+      // Only touch the channel post when the admin explicitly asked for a sync.
+      // (A silent auto-sync here used to rewrite the latest channel post with
+      // series-level data — making it look like an old episode was re-posted.)
       try {
         await syncExistingTelegramAnnouncement({
           messageId: doc.telegramMessageId,

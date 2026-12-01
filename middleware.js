@@ -144,7 +144,12 @@ export function middleware(request) {
     !request.nextUrl.searchParams.has("_rsc") &&
     (request.headers.get("accept") || "").includes("text/html");
 
-  if (isDocumentNav && !isTrustedBot) {
+  const isAdminVisit = Boolean(request.cookies.get("admin_token")?.value);
+
+  if (isAdminVisit) {
+    // A logged-in admin must always see post-save changes instantly.
+    response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
+  } else if (isDocumentNav && !isTrustedBot) {
     response.headers.set(
       "Cache-Control",
       "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400"

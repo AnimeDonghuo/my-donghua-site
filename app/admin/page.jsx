@@ -116,6 +116,12 @@ export default function AdminPage() {
   const [epAnimexinMirrors, setEpAnimexinMirrors] = useState([]);
   const [epShowAllMirrors, setEpShowAllMirrors] = useState(false);
   const [epAnimexinStatus, setEpAnimexinStatus] = useState(null);
+  // Batch multi-post importer: paste many AnimeXin URLs -> scan -> edit -> post all
+  const [batchUrls, setBatchUrls] = useState("");
+  const [batchRows, setBatchRows] = useState([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchAnnounce, setBatchAnnounce] = useState(true);
+  const [batchReport, setBatchReport] = useState(null);
   const [epShowPasteHtml, setEpShowPasteHtml] = useState(false);
   const [epPasteHtml, setEpPasteHtml] = useState("");
 
@@ -783,6 +789,107 @@ export default function AdminPage() {
     });
   }
 
+  // ---------------- BATCH ANIMEXIN MULTI-POST ----------------
+  async function handleBatchScan() {
+    const urls = batchUrls
+      .split(/[\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u) || /animexin\./i.test(u));
+
+    if (!urls.length) {
+      notify("Paste one AnimeXin episode link per line first.", "error");
+      return;
+    }
+
+    setBatchBusy(true);
+    setBatchReport(null);
+    notify(`Scanning ${urls.length} AnimeXin link(s)…`, "info");
+
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "scan", urls }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Scan failed");
+
+      const rows = (data.rows || []).map((r) => ({
+        url: r.url,
+        ok: r.ok,
+        error: r.error || "",
+        seriesTitle: r.seriesTitle || "",
+        seriesSlug: r.seriesSlug || "",
+        seriesExists: Boolean(r.seriesExists),
+        episodeNumber: r.episodeNumber || 1,
+        title: "",
+        servers: r.servers || [],
+        allMirrors: r.allMirrors || [],
+        via: r.via || "",
+        include: Boolean(r.ok),
+      }));
+      setBatchRows(rows);
+      const okCount = rows.filter((r) => r.ok).length;
+      notify(`Scanned ${rows.length} link(s) — ${okCount} ready to post.`, okCount ? "success" : "error");
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  function updateBatchRow(index, patch) {
+    setBatchRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  }
+
+  function removeBatchRow(index) {
+    setBatchRows((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function handleBatchImport() {
+    const items = batchRows
+      .filter((r) => r.include && r.ok !== false)
+      .map((r) => ({
+        url: r.url,
+        seriesTitle: r.seriesTitle,
+        seriesSlug: r.seriesSlug,
+        episodeNumber: Number(r.episodeNumber) || 1,
+        title: r.title,
+        servers: r.servers,
+      }));
+
+    if (!items.length) {
+      notify("Nothing selected — tick at least one row.", "error");
+      return;
+    }
+
+    setBatchBusy(true);
+    setBatchReport(null);
+    notify(`Creating ${items.length} episode(s) and posting… please wait.`, "info");
+
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "import", items, announce: batchAnnounce }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Import failed");
+
+      setBatchReport(data);
+      notify(
+        `Done — ${data.created} created, ${data.failed} failed.`,
+        data.failed ? "info" : "success"
+      );
+      setBatchRows((prev) => prev.filter((r) => !r.include));
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   async function handleSaveEpisode(e) {
     e.preventDefault();
     if (!selectedSeriesSlug) return notify("Please select a series first", "error");
@@ -814,7 +921,19 @@ export default function AdminPage() {
 
       if (!res.ok) throw new Error(data.error || "Failed to save episode");
 
-      notify(`Episode ${currentEpisodeForm.number} saved successfully!`, "success");
+      const tg = data.telegram || null;
+      let tgNote = "";
+      if (tg) {
+        if (tg.action === "new-post" && tg.success) tgNote = " · Telegram post created 🚀";
+        else if (tg.action === "new-post" && !tg.success) tgNote = ` · Telegram failed: ${tg.error || "unknown"}`;
+        else if (tg.action === "edit-post" && tg.updated) tgNote = " · Telegram post updated ✏️";
+        else if (tg.action === "edit-post" && !tg.updated) tgNote = ` · Telegram edit failed: ${tg.error || "unknown"}`;
+        else if (tg.action === "skipped" && tg.reason) tgNote = ` · ${tg.reason}`;
+      }
+      notify(
+        `Episode ${currentEpisodeForm.number} saved successfully!${tgNote} (${(data.episode?.servers || []).length} player(s) stored)`,
+        tg && tg.action === "error" ? "info" : "success"
+      );
       await loadData();
       startAddEpisode();
     } catch (e) {
@@ -3643,6 +3762,162 @@ export default function AdminPage() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* BATCH ANIMEXIN MULTI-POST PANEL */}
+      {activeTab === "episodes" && (
+        <div className="mt-6 rounded-2xl border border-orange-900/50 bg-gradient-to-br from-zinc-950 via-orange-950/10 to-zinc-950 p-6 space-y-4">
+          <div className="flex flex-col gap-1 border-b border-zinc-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-sm font-black text-white">⚡ Batch Multi-Post (AnimeXin)</h3>
+              <p className="text-[11px] text-zinc-400">
+                Paste many AnimeXin episode links (one per line). Scan → edit any row → create every
+                episode and post them to Telegram in one go.
+              </p>
+            </div>
+            <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+              <input
+                type="checkbox"
+                checked={batchAnnounce}
+                onChange={(e) => setBatchAnnounce(e.target.checked)}
+                className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+              />
+              Post to Telegram
+            </label>
+          </div>
+
+          <textarea
+            rows={4}
+            value={batchUrls}
+            onChange={(e) => setBatchUrls(e.target.value)}
+            placeholder={"https://animexin.dev/ancient-god-sovereign-episode-39-indonesia-english-sub/\nhttps://animexin.dev/ancient-god-sovereign-episode-40-indonesia-english-sub/"}
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 font-mono text-[11px] text-white placeholder-zinc-600 focus:border-orange-500 focus:outline-none"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleBatchScan}
+              disabled={batchBusy}
+              className="rounded-lg bg-zinc-800 px-4 py-2 text-xs font-bold text-white hover:bg-zinc-700 disabled:opacity-50"
+            >
+              {batchBusy ? "Working…" : "🔍 Scan Links"}
+            </button>
+            <button
+              type="button"
+              onClick={handleBatchImport}
+              disabled={batchBusy || batchRows.filter((r) => r.include).length === 0}
+              className="rounded-lg bg-gradient-to-r from-orange-600 to-red-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:from-orange-500 hover:to-red-500 disabled:opacity-40"
+            >
+              🚀 Create &amp; Post {batchRows.filter((r) => r.include).length || ""}
+            </button>
+            {batchRows.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBatchRows([])}
+                className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-400 hover:text-white"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {batchRows.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-zinc-800">
+              <table className="w-full min-w-[720px] text-left text-[11px]">
+                <thead className="bg-zinc-900/80 text-zinc-400">
+                  <tr>
+                    <th className="px-2 py-2">Use</th>
+                    <th className="px-2 py-2">Series title</th>
+                    <th className="px-2 py-2">Ep #</th>
+                    <th className="px-2 py-2">Episode title (optional)</th>
+                    <th className="px-2 py-2">Players</th>
+                    <th className="px-2 py-2">Status</th>
+                    <th className="px-2 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batchRows.map((row, idx) => (
+                    <tr key={`${row.url}-${idx}`} className="border-t border-zinc-800/70">
+                      <td className="px-2 py-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(row.include)}
+                          onChange={(e) => updateBatchRow(idx, { include: e.target.checked })}
+                          className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          type="text"
+                          value={row.seriesTitle}
+                          onChange={(e) => updateBatchRow(idx, { seriesTitle: e.target.value })}
+                          className="w-48 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                        />
+                        <div className="mt-0.5 text-[10px] text-zinc-500">
+                          {row.seriesExists ? "existing series" : "will be created"}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={row.episodeNumber}
+                          onChange={(e) => updateBatchRow(idx, { episodeNumber: e.target.value })}
+                          className="w-16 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          type="text"
+                          placeholder={`Episode ${row.episodeNumber}`}
+                          value={row.title || ""}
+                          onChange={(e) => updateBatchRow(idx, { title: e.target.value })}
+                          className="w-44 rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-white"
+                        />
+                      </td>
+                      <td className="px-2 py-2 text-zinc-300">
+                        {(row.servers || []).length} server(s)
+                      </td>
+                      <td className="px-2 py-2">
+                        {row.ok === false ? (
+                          <span className="text-red-400">{row.error}</span>
+                        ) : (
+                          <span className="text-emerald-400">ready</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2">
+                        <button
+                          type="button"
+                          onClick={() => removeBatchRow(idx)}
+                          className="rounded bg-zinc-800 px-2 py-1 text-red-400 hover:bg-red-950"
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {batchReport && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-[11px]">
+              <p className="font-bold text-white">
+                Created {batchReport.created} · Failed {batchReport.failed}
+              </p>
+              <ul className="mt-1 space-y-0.5 text-zinc-400">
+                {(batchReport.results || []).slice(0, 40).map((r, i) => (
+                  <li key={i}>
+                    {r.ok ? "✅" : "❌"} {r.title || r.url}{" "}
+                    {r.ok ? `— Episode ${r.episodeNumber}${r.telegram?.success ? " · posted" : ""}` : `— ${r.error}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

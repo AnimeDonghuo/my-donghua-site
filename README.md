@@ -98,6 +98,14 @@ The included `Dockerfile` uses a multi-stage Alpine Node.js image with Next.js s
 Legitimate crawlers and social previews (`Googlebot`, `bingbot`, `DuckDuckBot`, `YandexBot`, `Applebot`,
 `TelegramBot`, `Twitterbot`, `facebookexternalhit`, `Discordbot`) are never decoyed.
 
+### ⚡ Batch AnimeXin multi-post
+Admin → **Episode Manager → ⚡ Batch Multi-Post**: paste any number of AnimeXin episode links
+(one per line), press **Scan Links**, edit the detected series title / episode number / title in the
+table, then **Create & Post** — every episode is created (missing series are created automatically,
+existing episodes are merged, never duplicated) and one Telegram announcement per episode is sent
+sequentially with a 1.2 s gap so the Bot API rate limit is respected.
+`POST /api/admin/batch-animexin` (`mode: "scan"` is a dry run, `mode: "import"` writes + posts).
+
 ### ⚡ Koyeb Free Tier (0.1 vCPU / 512 MB) optimisations
 - `next/image` optimisation disabled (covers are already CDN URLs) — no sharp/squoosh CPU burn.
 - Catalogue, slug, site-config and sitemap caches (stale-while-revalidate) → a page render costs ~0 DB queries.

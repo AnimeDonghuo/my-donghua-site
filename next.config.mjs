@@ -104,7 +104,10 @@ const nextConfig = {
         headers: [
           {
             key: "Cache-Control",
-            value: "public, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400",
+            // `max-age=0` => the visitor's browser always revalidates (fresh after a save),
+            // while the shared CDN still caches and absorbs the traffic.
+            value:
+              "public, max-age=0, s-maxage=90, stale-while-revalidate=600, stale-if-error=86400",
           },
         ],
       },

@@ -11,6 +11,7 @@ import {
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import { parseAdminReleaseInput } from "@/lib/release-time";
+import { publicError } from "@/lib/public-data";
 
 export const runtime = "nodejs";
 
@@ -23,10 +24,16 @@ async function cleanServers(list) {
   if (!Array.isArray(list)) return [];
   const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
-    .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+    // Keep every row that actually has a URL — an empty label must never cause a
+    // valid player to be silently dropped (that used to leave the old player live).
+    .filter((s) => s && String(s.embedUrl || "").trim())
+    .map((s, idx) => ({ ...s, name: String(s.name || "").trim() || `Server ${idx + 1}` }));
+
   await Promise.all(
     cleaned.map(async (s) => {
-      s.embedUrl = await resolvePlayerUrl(s.embedUrl);
+      const resolved = await resolvePlayerUrl(s.embedUrl);
+      // Never lose the URL if the resolver returns nothing.
+      if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
   return cleaned;
@@ -131,74 +138,95 @@ export async function POST(request) {
       if (isMovieTarget && epNum === 1 && episodeData.servers.length > 0) {
         series.streamingServers = episodeData.servers;
       }
+      // Replacing an element inside a Mongoose subdocument array is not always
+      // detected as a change — force it so the save can never be a no-op.
+      series.markModified("episodes");
       await series.save();
       invalidateCatalogCache();
 
+      // Re-read from MongoDB so everything below (and the response) uses the data
+      // that is REALLY stored, never a stale in-memory copy.
+      const savedDoc = await Series.findOne({ slug: seriesSlug }).lean();
+      const savedEp = (savedDoc?.episodes || []).find((e) => Number(e.number) === epNum) || null;
+
+      // ---- Telegram: always built from the FRESH saved episode ----
       let telegramResult = null;
-      // For episodes: ONLY check THIS episode's real download links (never let an older/series-level
-      // field falsely mark a brand-new episode as having downloads when no download link was added to it!)
-      const epHasDownload = isMovieTarget
-        ? hasRealDownloadLinks(episodeData.downloadServers, series.downloadServers)
-        : hasRealDownloadLinks(episodeData.downloadServers);
+      const telegramPayload = {
+        title: series.title,
+        season: Number(savedEp?.season || episodeData.season || 1),
+        episodeNumber: epNum,
+        totalEpisodes: isMovieTarget ? (savedDoc?.episodes || []).length : null,
+        subtitle: savedEp?.subtitle || episodeData.subtitle,
+        quality: savedEp?.quality || episodeData.quality,
+        posterUrl: series.cover,
+        contentType: isMovieTarget ? "movie" : "series",
+        seriesSlug: series.slug,
+        hasDownload: isMovieTarget
+          ? hasRealDownloadLinks(savedEp?.downloadServers, savedDoc?.downloadServers)
+          : hasRealDownloadLinks(savedEp?.downloadServers),
+      };
 
-      if (announce) {
-        try {
-          const config = await getTelegramConfig();
-          if (config.isConfigured) {
-            telegramResult = await sendTelegramAnnouncement({
-              title: series.title,
-              season: episodeData.season,
-              episodeNumber: episodeData.number,
-              totalEpisodes: isMovieTarget ? series.episodes.length : null,
-              subtitle: episodeData.subtitle,
-              quality: episodeData.quality,
-              posterUrl: series.cover,
-              contentType: isMovieTarget ? "movie" : "series",
-              seriesSlug: series.slug,
-              hasDownload: epHasDownload,
-            });
-
-            if (telegramResult.success) {
-              const ep = series.episodes.find((e) => e.number === epNum);
-              if (ep) {
-                ep.telegramAnnounced = true;
-                ep.telegramMessageId = telegramResult.messageId;
-                await series.save();
-              }
+      try {
+        const config = await getTelegramConfig();
+        if (config.isConfigured) {
+          if (announce) {
+            // Explicit "Broadcast" -> brand-new channel post for this episode.
+            telegramResult = {
+              action: "new-post",
+              ...(await sendTelegramAnnouncement(telegramPayload)),
+            };
+            if (telegramResult.success && telegramResult.messageId) {
+              await Series.updateOne(
+                { slug: seriesSlug, "episodes.number": epNum },
+                {
+                  $set: {
+                    "episodes.$.telegramAnnounced": true,
+                    "episodes.$.telegramMessageId": telegramResult.messageId,
+                  },
+                }
+              );
+            }
+          } else {
+            // No broadcast requested -> only ever EDIT this exact episode's post.
+            const ownMessageId = String(savedEp?.telegramMessageId || "").trim();
+            if (ownMessageId) {
+              telegramResult = {
+                action: "edit-post",
+                ...(await syncExistingTelegramAnnouncement({
+                  ...telegramPayload,
+                  messageId: ownMessageId,
+                })),
+              };
+            } else {
+              telegramResult = {
+                action: "skipped",
+                reason: "This episode has no channel post yet — tick “Broadcast Telegram Announcement” to create one.",
+              };
             }
           }
-        } catch (tgErr) {
-          console.error("Auto Telegram announcement failed:", tgErr.message);
+        } else {
+          telegramResult = { action: "skipped", reason: "Telegram is not configured." };
         }
-      } else if (episodeData.telegramMessageId || existingIndex >= 0) {
-        // Automatically edit the existing Telegram post in-place whenever the admin
-        // later adds/removes download links (or updates subtitle/quality) without reposting!
-        try {
-          telegramResult = await syncExistingTelegramAnnouncement({
-            messageId: episodeData.telegramMessageId,
-            title: series.title,
-            season: episodeData.season,
-            episodeNumber: episodeData.number,
-            totalEpisodes: isMovieTarget ? series.episodes.length : null,
-            subtitle: episodeData.subtitle,
-            quality: episodeData.quality,
-            contentType: isMovieTarget ? "movie" : "series",
-            seriesSlug: series.slug,
-            hasDownload: epHasDownload,
-          });
-        } catch (syncErr) {
-          console.error("Auto Telegram in-place sync failed:", syncErr.message);
-        }
+      } catch (tgErr) {
+        console.error("Telegram step failed:", tgErr.message);
+        telegramResult = { action: "error", error: tgErr.message };
       }
+
+    // Final re-read so the admin UI shows exactly what is stored (including the
+    // Telegram message id we may have just attached).
+    const finalDoc = await Series.findOne({ slug: seriesSlug }).lean();
+    const finalEp = (finalDoc?.episodes || []).find((e) => Number(e.number) === epNum) || savedEp;
 
     return NextResponse.json({
       ok: true,
       message: `Episode ${epNum} saved successfully.`,
-      episodes: series.episodes,
+      episode: finalEp,
+      episodes: finalDoc?.episodes || savedDoc?.episodes || series.episodes,
       telegram: telegramResult,
     });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error("Episode save error:", e?.message || e);
+    return NextResponse.json({ error: publicError(e, "Could not save episode") }, { status: 500 });
   }
 }
 
