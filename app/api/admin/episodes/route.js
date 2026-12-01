@@ -143,7 +143,7 @@ export async function POST(request) {
         title: episode.title || (isMovieTarget ? `Part ${epNum}` : `Episode ${epNum}`),
         releasedAt: customLabel,
         subtitle: episode.subtitle || "English",
-        quality: episode.quality || "4K",
+        quality: episode.quality || "1080p",
         synopsis: episode.synopsis || "",
         views: Number(existingEp?.views || 0),
         servers: await cleanServers(episode.servers),

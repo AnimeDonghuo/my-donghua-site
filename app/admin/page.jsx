@@ -24,7 +24,7 @@ const BLANK_FORM = {
   featured: false,
   published: true,
   subtitle: "English",
-  quality: "4K",
+  quality: "1080p",
   totalSeasons: 1,
   synopsis: "",
   streamingServers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
@@ -39,11 +39,33 @@ const BLANK_EPISODE = {
   releasedAt: "",
   releaseDate: "",
   subtitle: "English",
-  quality: "4K",
+  quality: "1080p",
   servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
   downloadServers: [],
   announce: false,
 };
+
+/** [1,2,3,4,15] -> "1-4, 15" (compact episode range used for broadcast summaries). */
+function formatEpisodeRange(numbers = []) {
+  const nums = [...new Set((numbers || []).map((n) => Number(n)).filter((n) => n > 0))].sort(
+    (a, b) => a - b
+  );
+  if (!nums.length) return "";
+  const parts = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (let i = 1; i <= nums.length; i += 1) {
+    const current = nums[i];
+    if (current === prev + 1) {
+      prev = current;
+      continue;
+    }
+    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = current;
+    prev = current;
+  }
+  return parts.join(", ");
+}
 
 function slugify(text) {
   return String(text || "")
@@ -136,6 +158,16 @@ export default function AdminPage() {
   const [seriesOnly, setSeriesOnly] = useState("");
   const [seriesInfo, setSeriesInfo] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
+  // Which post these episodes belong to (search an existing show or create one).
+  const [seriesTarget, setSeriesTarget] = useState(null); // { slug, title }
+  const [seriesTargetQuery, setSeriesTargetQuery] = useState("");
+  const [seriesTargetMatches, setSeriesTargetMatches] = useState([]);
+  const [seriesTargetBusy, setSeriesTargetBusy] = useState(false);
+  const [postMakerOpen, setPostMakerOpen] = useState(false);
+  const [postForm, setPostForm] = useState(null);
+  const [postFormBusy, setPostFormBusy] = useState(false);
+  const [postMetaResults, setPostMetaResults] = useState([]);
+  const [postMetaBusy, setPostMetaBusy] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeSource, setMergeSource] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
@@ -952,7 +984,7 @@ export default function AdminPage() {
       season: selectedSeries?.totalSeasons || 1,
       title: `Episode ${nextEpNum}`,
       subtitle: selectedSeries?.subtitle || "English",
-      quality: selectedSeries?.quality || "4K",
+      quality: selectedSeries?.quality || "1080p",
       servers: [{ name: "Dailymotion (Fast HD)", embedUrl: "", type: "embed" }],
       downloadServers: [],
       announce: tgAutoAnnounce,
@@ -1067,6 +1099,9 @@ export default function AdminPage() {
     setBatchReport(null);
     setSeriesInfo(null);
     setSeriesEpisodes([]);
+    setSeriesTarget(null);
+    setSeriesTargetMatches([]);
+    setPostMakerOpen(false);
     notify("Reading the series page…", "info");
 
     try {
@@ -1097,10 +1132,13 @@ export default function AdminPage() {
           include: !ep.episodeExists,
         }))
       );
+      setSeriesTargetQuery(data.seriesTitle || "");
       notify(
         `Found ${data.episodes?.length || 0} episode(s) in range${data.seriesExists ? " · series exists" : " · series will be created"}`,
         "success"
       );
+      // Show the matching posts straight away so the admin only has to click one.
+      if (data.seriesTitle) findSeriesPosts(data.seriesTitle);
     } catch (e) {
       notify(e.message, "error");
     } finally {
@@ -1130,12 +1168,17 @@ export default function AdminPage() {
       const rows = await fetchScanRows(
         chosen.map((ep) => ({ url: ep.url, altUrls: ep.altUrls || [], number: ep.number }))
       );
-      // Attach the series title from the details page so every row lands correctly.
-      const title = seriesInfo?.seriesTitle || "";
+      // The picked / created post always wins; otherwise fall back to the title
+      // found on the details page so every row still lands correctly.
+      const picked = seriesTarget;
+      const title = picked?.title || seriesInfo?.seriesTitle || "";
       const prepared = rows.map((row) => ({
         ...row,
         seriesTitle: title || row.seriesTitle,
-        seriesSlug: seriesInfo?.seriesSlug || row.seriesSlug,
+        seriesSlug: picked?.slug || seriesInfo?.seriesSlug || row.seriesSlug,
+        targetSlug: picked?.slug || "",
+        quality: row.quality || "1080p",
+        subtitle: row.subtitle || "English",
       }));
       setBatchRows(prepared);
       setBatchCursor(0);
@@ -1145,6 +1188,149 @@ export default function AdminPage() {
       notify(e.message, "error");
     } finally {
       setBatchBusy(false);
+    }
+  }
+
+  /** Searches the existing posts by name (title / alt title / slug). */
+  async function findSeriesPosts(query) {
+    setSeriesTargetBusy(true);
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "series-find", query: query || "", limit: 25 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      setSeriesTargetMatches(data.series || []);
+      if (!(data.series || []).length) {
+        notify("No post found with that name — create it with “➕ Create post”.", "info");
+      }
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setSeriesTargetBusy(false);
+    }
+  }
+
+  function pickSeriesTarget(row) {
+    setSeriesTarget({ slug: row.slug, title: row.title, episodeCount: row.episodeCount || 0 });
+    setSeriesTargetQuery(row.title || "");
+    setSeriesTargetMatches([]);
+    setPostMakerOpen(false);
+    notify(`Episodes will be published to “${row.title}”.`, "success");
+  }
+
+  function openPostMaker() {
+    const baseTitle = seriesInfo?.seriesTitle || seriesTargetQuery || "";
+    setPostForm({
+      title: baseTitle,
+      altTitle: "",
+      cover: "",
+      banner: "",
+      synopsis: "",
+      type: "3D Donghua",
+      status: "Ongoing",
+      releaseYear: String(new Date().getFullYear()),
+      rating: "",
+      quality: "1080p",
+      subtitle: "English",
+      genres: "",
+    });
+    setPostMetaResults([]);
+    setPostMakerOpen(true);
+  }
+
+  /** Free APIs (AniList / MAL / Kitsu / Shikimori / Bangumi) — poster, synopsis, genres… */
+  async function searchPostMetadata() {
+    const query = String(postForm?.title || seriesTargetQuery || seriesInfo?.seriesTitle || "").trim();
+    if (!query) {
+      notify("Type the name first, then search.", "error");
+      return;
+    }
+    setPostMetaBusy(true);
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "metadata-search", query }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Search failed");
+      setPostMetaResults(data.results || []);
+      if (!(data.results || []).length) notify("Nothing found — fill the fields yourself.", "info");
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setPostMetaBusy(false);
+    }
+  }
+
+  function applyPostMetadata(row) {
+    setPostForm((prev) => ({
+      ...prev,
+      title: prev.title || row.title || "",
+      altTitle: prev.altTitle || row.altTitle || "",
+      cover: prev.cover || row.cover || "",
+      banner: prev.banner || row.banner || row.cover || "",
+      synopsis: prev.synopsis || row.synopsis || "",
+      type: prev.type || row.type || "3D Donghua",
+      status: row.status || prev.status,
+      releaseYear: prev.releaseYear || (row.releaseYear ? String(row.releaseYear) : ""),
+      rating: prev.rating || (row.rating ? String(row.rating) : ""),
+      genres: prev.genres || (Array.isArray(row.genres) ? row.genres.join(", ") : ""),
+      quality: prev.quality || "1080p",
+    }));
+    setPostMetaResults([]);
+    notify(`Filled from ${row.source || "free API"} — check the fields, then save.`, "success");
+  }
+
+  async function saveNewPost() {
+    if (!postForm?.title?.trim()) {
+      notify("The post needs a name.", "error");
+      return;
+    }
+    setPostFormBusy(true);
+    try {
+      const res = await fetch("/api/admin/series", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: postForm.title.trim(),
+          slug: slugify(postForm.title),
+          altTitle: postForm.altTitle || "",
+          cover: postForm.cover || "",
+          banner: postForm.banner || postForm.cover || "",
+          synopsis: postForm.synopsis || "",
+          type: postForm.type || "3D Donghua",
+          contentType: postForm.type === "Movie" ? "movie" : "series",
+          status: postForm.status || "Ongoing",
+          releaseYear: Number(postForm.releaseYear) || new Date().getFullYear(),
+          rating: postForm.rating || "9.0",
+          genres: String(postForm.genres || "")
+            .split(",")
+            .map((g) => g.trim())
+            .filter(Boolean),
+          quality: postForm.quality || "1080p",
+          subtitle: postForm.subtitle || "English",
+          published: true,
+          totalSeasons: 1,
+          streamingServers: [],
+          downloadServers: [],
+          episodes: [],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not create the post");
+      setSeriesTarget({ slug: data.slug, title: data.title, episodeCount: 0 });
+      setSeriesTargetQuery(data.title || "");
+      setPostMakerOpen(false);
+      notify(`“${data.title}” is live — episodes will be added to it.`, "success");
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setPostFormBusy(false);
     }
   }
 
@@ -1236,8 +1422,8 @@ export default function AdminPage() {
       episodeNumber: Number(r.episodeNumber) || 1,
       title: r.title,
       season: Number(r.season) || 1,
-      quality: r.quality || "",
-      subtitle: r.subtitle || "",
+      quality: r.quality || "1080p",
+      subtitle: r.subtitle || "English",
       servers: (r.servers || []).filter((sv) => String(sv.embedUrl || "").trim()),
       downloadServers: (r.downloadServers || []).filter((d) => String(d.url || "").trim()),
       targetSlug: r.targetSlug || "",
@@ -4535,6 +4721,244 @@ export default function AdminPage() {
                     </table>
                   </div>
 
+                  {/* Which post do these episodes belong to? */}
+                  <div className="rounded-lg border border-emerald-800/60 bg-emerald-950/20 p-3">
+                    <p className="text-[11px] font-bold text-emerald-300">
+                      📚 These episodes belong to
+                    </p>
+
+                    {seriesTarget ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded bg-emerald-600/20 px-2 py-0.5 font-semibold text-emerald-200">
+                          {seriesTarget.title}
+                        </span>
+                        <span className="text-zinc-500">/{seriesTarget.slug}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSeriesTarget(null);
+                            setSeriesTargetQuery("");
+                            setSeriesTargetMatches([]);
+                          }}
+                          className="text-[10px] text-zinc-400 underline hover:text-white"
+                        >
+                          change
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="mt-1 text-[10px] text-zinc-400">
+                          Pick the post you already have, or create it here if it is not on the site yet.
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          <input
+                            value={seriesTargetQuery}
+                            onChange={(e) => setSeriesTargetQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                findSeriesPosts(seriesTargetQuery);
+                              }
+                            }}
+                            placeholder="Search your posts by name…"
+                            className="min-w-[200px] flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => findSeriesPosts(seriesTargetQuery)}
+                            disabled={seriesTargetBusy}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {seriesTargetBusy ? "Searching…" : "🔍 Find post"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openPostMaker}
+                            className="rounded-lg border border-emerald-700 px-3 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-900/40"
+                          >
+                            ➕ Create post
+                          </button>
+                        </div>
+
+                        {seriesTargetMatches.length > 0 ? (
+                          <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                            {seriesTargetMatches.map((row) => (
+                              <button
+                                key={row.slug}
+                                type="button"
+                                onClick={() => pickSeriesTarget(row)}
+                                className="flex w-full items-center gap-2 rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1 text-left text-[11px] text-zinc-300 hover:border-emerald-600 hover:text-white"
+                              >
+                                {row.cover ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={row.cover}
+                                    alt=""
+                                    className="h-8 w-6 rounded object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <span className="h-8 w-6 rounded bg-zinc-800" />
+                                )}
+                                <span className="flex-1 truncate font-semibold">{row.title}</span>
+                                <span className="text-[10px] text-zinc-500">
+                                  {row.episodeCount} ep
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+
+                    {postMakerOpen && postForm ? (
+                      <div className="mt-3 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3">
+                        <p className="text-[11px] font-bold text-white">➕ New post</p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <input
+                            value={postForm.title}
+                            onChange={(e) => setPostForm({ ...postForm, title: e.target.value })}
+                            placeholder="Show name *"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.altTitle}
+                            onChange={(e) => setPostForm({ ...postForm, altTitle: e.target.value })}
+                            placeholder="Alternative title"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.cover}
+                            onChange={(e) => setPostForm({ ...postForm, cover: e.target.value })}
+                            placeholder="Poster URL"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.banner}
+                            onChange={(e) => setPostForm({ ...postForm, banner: e.target.value })}
+                            placeholder="Banner URL"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <select
+                            value={postForm.type}
+                            onChange={(e) => setPostForm({ ...postForm, type: e.target.value })}
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          >
+                            {["3D Donghua", "2D Donghua", "Anime", "Movie"].map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={postForm.status}
+                            onChange={(e) => setPostForm({ ...postForm, status: e.target.value })}
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          >
+                            {["Ongoing", "Completed", "Upcoming"].map((t) => (
+                              <option key={t} value={t}>
+                                {t}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            value={postForm.quality}
+                            onChange={(e) => setPostForm({ ...postForm, quality: e.target.value })}
+                            placeholder="Quality"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.genres}
+                            onChange={(e) => setPostForm({ ...postForm, genres: e.target.value })}
+                            placeholder="Genres (comma separated)"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.releaseYear}
+                            onChange={(e) => setPostForm({ ...postForm, releaseYear: e.target.value })}
+                            placeholder="Year"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                          <input
+                            value={postForm.rating}
+                            onChange={(e) => setPostForm({ ...postForm, rating: e.target.value })}
+                            placeholder="Rating"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
+                        </div>
+                        <textarea
+                          value={postForm.synopsis}
+                          onChange={(e) => setPostForm({ ...postForm, synopsis: e.target.value })}
+                          placeholder="Description / synopsis"
+                          rows={3}
+                          className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                        />
+
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={searchPostMetadata}
+                            disabled={postMetaBusy}
+                            className="rounded bg-sky-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            {postMetaBusy ? "Searching…" : "🔍 Search free APIs"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={saveNewPost}
+                            disabled={postFormBusy}
+                            className="rounded bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {postFormBusy ? "Saving…" : "💾 Save post (goes live)"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPostMakerOpen(false);
+                              setPostMetaResults([]);
+                            }}
+                            className="rounded border border-zinc-700 px-3 py-1.5 text-[11px] text-zinc-400 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+
+                        {postMetaResults.length > 0 ? (
+                          <div className="max-h-44 space-y-1 overflow-y-auto">
+                            {postMetaResults.map((row, idx) => (
+                              <button
+                                key={`${row.title}-${idx}`}
+                                type="button"
+                                onClick={() => applyPostMetadata(row)}
+                                className="flex w-full items-center gap-2 rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1 text-left text-[11px] text-zinc-300 hover:border-sky-600 hover:text-white"
+                              >
+                                {row.cover ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={row.cover}
+                                    alt=""
+                                    className="h-10 w-7 rounded object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <span className="h-10 w-7 rounded bg-zinc-800" />
+                                )}
+                                <span className="flex-1">
+                                  <span className="block truncate font-semibold">{row.title}</span>
+                                  <span className="block text-[10px] text-zinc-500">
+                                    {row.source}
+                                    {row.releaseYear ? ` · ${row.releaseYear}` : ""}
+                                    {row.rating ? ` · ${row.rating}` : ""}
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[11px] text-zinc-500">
                       {seriesEpisodes.filter((e) => e.include).length} new episode(s) to publish
@@ -5018,6 +5442,19 @@ export default function AdminPage() {
               <p className="font-bold text-white">
                 Created {batchReport.created} · Failed {batchReport.failed}
               </p>
+              {(() => {
+                const done = (batchReport.results || []).filter((r) => r.ok).map((r) => r.episodeNumber);
+                const range = formatEpisodeRange(done);
+                if (!range) return null;
+                return (
+                  <p className="mt-0.5 text-emerald-300">
+                    ✅ Live: Episode {range} · 1080p
+                    {(batchReport.results || []).some((r) => r.telegram?.success)
+                      ? " · announced on Telegram"
+                      : ""}
+                  </p>
+                );
+              })()}
               <ul className="mt-1 space-y-0.5 text-zinc-400">
                 {(batchReport.results || []).slice(0, 40).map((r, i) => (
                   <li key={i}>

@@ -16,7 +16,7 @@ import {
 } from "@/lib/telegram";
 import { publicError } from "@/lib/public-data";
 import { canonicalServerName } from "@/lib/server-names";
-import { fetchBestMetadata } from "@/lib/metadata-importer";
+import { fetchBestMetadata, searchMetadata } from "@/lib/metadata-importer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -373,6 +373,85 @@ export async function POST(request) {
     }
 
     /* ---------------- IMPORT (writes + announcements) ---------------- */
+    /**
+     * Finds the post a batch belongs to. Returns a small, fast list the admin can
+     * click instead of typing a slug.
+     */
+    if (mode === "series-find") {
+      const query = String(body.query || "").trim();
+      await connectDB();
+      const filter = query
+        ? {
+            $or: [
+              { title: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+              { altTitle: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+              { slug: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+            ],
+          }
+        : {};
+      const rows = await Series.find(filter, {
+        slug: 1,
+        title: 1,
+        altTitle: 1,
+        cover: 1,
+        episodes: 1,
+        quality: 1,
+      })
+        .sort({ updatedAt: -1 })
+        .limit(Math.min(Number(body.limit) || 25, 50))
+        .lean();
+      return NextResponse.json({
+        ok: true,
+        total: rows.length,
+        series: rows.map((row) => ({
+          slug: row.slug,
+          title: row.title || "",
+          altTitle: row.altTitle || "",
+          cover: row.cover || "",
+          quality: row.quality || "",
+          episodeCount: Array.isArray(row.episodes) ? row.episodes.length : 0,
+        })),
+      });
+    }
+
+    /** Free metadata lookup (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi). */
+    if (mode === "metadata-search") {
+      const query = String(body.query || "").trim();
+      if (!query) return NextResponse.json({ ok: true, results: [] });
+      let list = [];
+      try {
+        list = await searchMetadata(String(body.provider || "all"), query);
+      } catch {
+        list = [];
+      }
+      const seen = new Set();
+      const results = (Array.isArray(list) ? list : [])
+        .filter((row) => row && row.title)
+        .filter((row) => {
+          const key = String(row.title).toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        })
+        .slice(0, 12)
+        .map((row) => ({
+          source: row.source || "",
+          title: row.title || "",
+          altTitle: row.altTitle || "",
+          synopsis: row.synopsis || "",
+          cover: row.cover || "",
+          banner: row.banner || row.cover || "",
+          genres: Array.isArray(row.genres) ? row.genres : [],
+          releaseYear: Number(row.releaseYear) || null,
+          rating: row.rating || "",
+          studio: row.studio || "",
+          type: row.type || "",
+          status: row.status || "",
+          contentType: row.contentType === "movie" ? "movie" : "series",
+        }));
+      return NextResponse.json({ ok: true, results });
+    }
+
     if (mode === "import") {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, 40);
       if (!items.length) {
@@ -474,7 +553,7 @@ export async function POST(request) {
               cover,
               banner,
               subtitle: String(item.subtitle || "English"),
-              quality: String(item.quality || "4K"),
+              quality: String(item.quality || body.quality || "1080p"),
               genres:
                 Array.isArray(item.genres) && item.genres.length
                   ? item.genres
@@ -577,7 +656,7 @@ export async function POST(request) {
               `Episode ${episodeNumber}`,
             releasedAt: String(item.releasedAt || "").trim(),
             subtitle: String(item.subtitle || series.subtitle || "English"),
-            quality: String(item.quality || series.quality || "4K"),
+            quality: String(item.quality || series.quality || "1080p"),
             synopsis: String(item.synopsis || prev?.synopsis || ""),
             views: Number(prev?.views || 0),
             servers: overwriting ? servers : mergedServers,

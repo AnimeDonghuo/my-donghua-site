@@ -160,6 +160,17 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
 - **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
   the range, so it scrapes exactly what you typed and nothing else.
+- **English server only:** when a page labels its mirrors by language, only the entry literally
+  named **English** is used (whatever host it sits on — Dailymotion, Rumble, Ok.ru, Odysee…).
+  `All Sub Player`, `Indonesia`, `Portuguese`, `Turkish`, `Spanish`, `Italian` are never selected.
+  Only when an episode has no English-labelled mirror at all does it fall back to a recognised host.
+- **Pick the post after the scan:** the mass panel asks *"These episodes belong to"* — search your
+  existing posts by name and click one, or **➕ Create post** (name, poster, banner, genres, year,
+  synopsis) with **🔍 Search free APIs** (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi) filling
+  the fields before **💾 Save post**, which publishes it immediately. Every episode in the run is then
+  attached to that post; episodes that already exist are still skipped untouched.
+- **Defaults:** new posts and new episodes are created at **1080p**, subtitle **English**. The run
+  summary shows the episodes as a compact range (`Episode 1-15`) and whether Telegram posted them.
 - **Language-labelled mirrors:** on some episodes the site names its servers only by language
   (`All Sub Player`, `All Sub Player 2`, `Indonesia`, `English`, `Portuguese`, `Turkish`, `Spanish`,
   `Italian`). There the **English / All Sub Player** entries are taken whatever host they use
