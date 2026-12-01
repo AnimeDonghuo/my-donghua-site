@@ -153,6 +153,13 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   return null;
 }
 
+/** Phones/tablets only — a touchscreen laptop must not fullscreen on click. */
+function isMobileTouch() {
+  if (typeof window === "undefined") return false;
+  const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+  return Boolean(coarse && window.innerWidth <= 1024);
+}
+
 /**
  * Native HTML5 + hls.js player for Dailymotion Direct HLS & Rumble Direct MP4/HLS streams.
  * Preserves playback timestamp (`resumeTimeRef`) across automatic proxy/token refreshes!
@@ -707,21 +714,31 @@ export default function VideoPlayer({
     error: "",
   });
 
+  const rotateBusyRef = useRef(false);
+  const [rotateArmed, setRotateArmed] = useState(false);
+  const [cssRotate, setCssRotate] = useState(false);
+
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
   const resumeTimeRef = useRef(0);
   const playerShellRef = useRef(null);
 
   /**
-   * Orientation handling.
+   * Tap-to-rotate (landscape fullscreen) — no buttons, no extra UI.
    *
-   * Dailymotion's own "rotate"/fullscreen control lives inside their cross-origin
-   * iframe, so we do NOT add our own buttons: we simply react to the browser's
-   * fullscreen event (which fires in this document even when the iframe itself
-   * goes fullscreen) and lock the screen to landscape. That is what makes the
-   * phone turn horizontal on tap, and it also spreads Dailymotion's controls out
-   * so their rotate and volume buttons no longer overlap each other.
+   * Cross-origin players swallow taps inside their own iframe, so the parent
+   * never learns about them. A transparent layer over the video captures the
+   * FIRST tap on touch devices, puts our own player shell into fullscreen and
+   * locks the screen to landscape. It then removes itself so the player's real
+   * controls work normally; it comes back when fullscreen is left.
+   *
+   * If the browser has no orientation lock (iOS Safari), the shell is rotated
+   * with CSS instead, which still gives a full landscape video.
    */
+  useEffect(() => {
+    if (isMobileTouch()) setRotateArmed(true);
+  }, []);
+
   useEffect(() => {
     let locked = false;
 
@@ -731,10 +748,12 @@ export default function VideoPlayer({
         if (orientation?.lock) {
           await orientation.lock("landscape");
           locked = true;
+          return true;
         }
       } catch {
         // Desktop browsers, iOS Safari and un-permitted contexts simply ignore it.
       }
+      return false;
     };
 
     const unlockOrientation = () => {
@@ -749,8 +768,18 @@ export default function VideoPlayer({
 
     const handleFullscreenChange = () => {
       const el = document.fullscreenElement || document.webkitFullscreenElement || null;
-      if (el) lockLandscape();
-      else unlockOrientation();
+      if (el) {
+        lockLandscape().then((ok) => {
+          if (!ok && (document.fullscreenElement || document.webkitFullscreenElement)) {
+            setCssRotate(true);
+          }
+        });
+        return;
+      }
+      unlockOrientation();
+      setCssRotate(false);
+      // Re-arm the tap layer so the next tap rotates again.
+      if (isMobileTouch()) setTimeout(() => setRotateArmed(true), 500);
     };
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -762,6 +791,45 @@ export default function VideoPlayer({
       unlockOrientation();
     };
   }, []);
+
+  /** First tap anywhere on the video -> fullscreen + landscape. */
+  const enterLandscapeFullscreen = async () => {
+    if (rotateBusyRef.current) return;
+    rotateBusyRef.current = true;
+    setTimeout(() => {
+      rotateBusyRef.current = false;
+    }, 1200);
+
+    const shell = playerShellRef.current;
+    setRotateArmed(false);
+    if (!shell) return;
+
+    const alreadyFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!alreadyFullscreen) {
+      const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
+      if (request) {
+        try {
+          await request.call(shell, { navigationUI: "hide" });
+        } catch {
+          // fullscreen can be refused (embedded preview, desktop policy)
+        }
+      }
+    }
+
+    let locked = false;
+    try {
+      if (window.screen?.orientation?.lock) {
+        await window.screen.orientation.lock("landscape");
+        locked = true;
+      }
+    } catch {
+      // ignore
+    }
+    // Rotate with CSS only when we are actually fullscreen (otherwise the player
+    // would cover the whole page with no way back).
+    const inFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    if (!locked && inFullscreen) setCssRotate(true);
+  };
 
   useEffect(() => {
     if (activeIndex >= servers.length && servers.length > 0) {
@@ -1381,6 +1449,17 @@ export default function VideoPlayer({
     };
   }
 
+  // True while a real player surface (iframe/video) is on screen — the tap layer
+  // must never sit on top of the "switch server" / reload buttons.
+  const playerReady = Boolean(
+    currentServer &&
+      !okruState.loading &&
+      !rumbleState.loading &&
+      !odyseeState.loading &&
+      !jwState.loading &&
+      !dmDirectState.loading
+  );
+
   function handleMidStreamRefresh() {
     if (autoRefreshCount < 4) {
       setAutoRefreshCount((c) => c + 1);
@@ -1421,7 +1500,41 @@ export default function VideoPlayer({
         ref={playerShellRef}
         data-keep-dark="true"
         className="player-shell keep-dark relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl"
+        style={
+          cssRotate
+            ? {
+                position: "fixed",
+                top: "50%",
+                left: "50%",
+                width: "100vh",
+                height: "100vw",
+                maxWidth: "none",
+                maxHeight: "none",
+                margin: 0,
+                transform: "translate(-50%, -50%) rotate(90deg)",
+                transformOrigin: "center center",
+                borderRadius: 0,
+                zIndex: 9999,
+              }
+            : undefined
+        }
       >
+        {rotateArmed && currentServer && playerReady ? (
+          <div
+            role="presentation"
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              enterLandscapeFullscreen();
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              enterLandscapeFullscreen();
+            }}
+            className="absolute inset-0 z-40 cursor-pointer"
+            title="Tap to watch in landscape"
+          />
+        ) : null}
         {currentServer ? (
           isDirectVideoFile(currentSrc) ? (
             <video
