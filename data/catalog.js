@@ -587,7 +587,31 @@ export async function getLatestEpisodes(providedCatalog = null) {
     return Number(b.number || 0) - Number(a.number || 0);
   });
 
-  return list.map(({ _sortTime, _ageRank, ...rest }) => rest);
+  // ---- ONE CARD PER SERIES -------------------------------------------------
+  // "Latest Episode Releases" must not be flooded by a single show: before this,
+  // a mass/individual run put EP 7, EP 6, EP 5 … of the same donghua side by side
+  // and pushed every other series off the page. Keep the HIGHEST episode number of
+  // each series, ordered by that series' newest upload.
+  const bestBySeries = new Map();
+  const newestTimeBySeries = new Map();
+  const epRank = (ep) => Number(ep.season || 1) * 100000 + Number(ep.number || 0);
+  for (const item of list) {
+    const key = item.seriesSlug;
+    const previous = bestBySeries.get(key);
+    if (!previous || epRank(item) > epRank(previous)) bestBySeries.set(key, item);
+    const previousTime = newestTimeBySeries.get(key);
+    if (previousTime === undefined || item._sortTime > previousTime) {
+      newestTimeBySeries.set(key, item._sortTime);
+    }
+  }
+
+  const perSeries = Array.from(bestBySeries.values()).sort((a, b) => {
+    const timeDiff = newestTimeBySeries.get(b.seriesSlug) - newestTimeBySeries.get(a.seriesSlug);
+    if (timeDiff !== 0) return timeDiff;
+    return epRank(b) - epRank(a);
+  });
+
+  return perSeries.map(({ _sortTime, _ageRank, ...rest }) => rest);
 }
 
 export async function getAllMovies(providedCatalog = null) {

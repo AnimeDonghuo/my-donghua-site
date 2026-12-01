@@ -215,6 +215,9 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   with `hiddenFromLatest: true`, so adding ep 1-200 to an old show never pushes it to the home page,
   even when the show had no higher episodes yet. Untick/keep off for backfills, tick it for a run that
   really is new. (Normal single-episode publishes stay visible.)
+- **Home "Latest Episode Releases" = one card per series:** each show appears once with its
+  **highest episode number**, ordered by that show's newest upload. A run that adds EP 1-7 can no
+  longer fill the whole row with the same donghua.
 - **Detail page "Latest" = highest episode numbers,** never "most recently added": 505, 504, 503 …
   A backfilled old episode can therefore never appear as the newest one. Only the 10-episode batch
   buttons use plain 1 → 10 order.
