@@ -160,6 +160,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
 - **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
   the range, so it scrapes exactly what you typed and nothing else.
+- **Bypassing IP blocks:** every series-page and episode request goes through the admin **Proxy Pool**
+  (`⚙️ Site & API → Proxy Pool`, online proxies first), then the AnimeXin mirror hosts, then public
+  CORS relays (allorigins, codetabs, corsproxy, cors.lol, thingproxy) and finally a text reader
+  (`r.jina.ai`, whose markdown links are converted back to anchors). So the mass batch works even when
+  the datacenter IP is blocked.
 - **How to use it:** paste the series URL → type the episodes (`501-503`) → *Scan series page* → untick
   anything unwanted → *Extract & publish*. The series page is only used for the title/cover and any
   links it happens to expose; the episode URLs are built from the slug (`{slug}-episode-{n}/`, then

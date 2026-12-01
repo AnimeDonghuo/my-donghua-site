@@ -4372,6 +4372,10 @@ export default function AdminPage() {
                   works when the episode list only loads after scrolling — the episode URLs are built from
                   the series address and verified.
                 </p>
+                <p className="mt-1 text-[10px] text-emerald-400/80">
+                  🛡️ Blocked by AnimeXin? Requests automatically go through your proxy pool (⚙️ Site &amp;
+                  API → Proxy Pool) first, then mirror domains, public CORS relays and a text reader.
+                </p>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
