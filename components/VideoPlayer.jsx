@@ -698,6 +698,58 @@ export default function VideoPlayer({
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
   const resumeTimeRef = useRef(0);
+  const playerShellRef = useRef(null);
+
+  /**
+   * Orientation handling.
+   *
+   * Dailymotion's own "rotate"/fullscreen control lives inside their cross-origin
+   * iframe, so we do NOT add our own buttons: we simply react to the browser's
+   * fullscreen event (which fires in this document even when the iframe itself
+   * goes fullscreen) and lock the screen to landscape. That is what makes the
+   * phone turn horizontal on tap, and it also spreads Dailymotion's controls out
+   * so their rotate and volume buttons no longer overlap each other.
+   */
+  useEffect(() => {
+    let locked = false;
+
+    const lockLandscape = async () => {
+      try {
+        const orientation = window.screen?.orientation;
+        if (orientation?.lock) {
+          await orientation.lock("landscape");
+          locked = true;
+        }
+      } catch {
+        // Desktop browsers, iOS Safari and un-permitted contexts simply ignore it.
+      }
+    };
+
+    const unlockOrientation = () => {
+      if (!locked) return;
+      try {
+        window.screen?.orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
+      locked = false;
+    };
+
+    const handleFullscreenChange = () => {
+      const el = document.fullscreenElement || document.webkitFullscreenElement || null;
+      if (el) lockLandscape();
+      else unlockOrientation();
+    };
+
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+      unlockOrientation();
+    };
+  }, []);
 
   useEffect(() => {
     if (activeIndex >= servers.length && servers.length > 0) {
@@ -1284,8 +1336,9 @@ export default function VideoPlayer({
 
       {/* Main Video Screen */}
       <div
+        ref={playerShellRef}
         data-keep-dark="true"
-        className="keep-dark relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl"
+        className="player-shell keep-dark relative aspect-video w-full overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl"
       >
         {currentServer ? (
           isDirectVideoFile(currentSrc) ? (

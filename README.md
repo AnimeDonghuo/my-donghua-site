@@ -122,6 +122,15 @@ marked **⚠️ exists** and you decide per episode — **Merge new players** (d
 **Overwrite episode**, or **Skip**. Series are merged by name (no more "Ancient  God" vs "Ancient God"
 duplicates) and the report lists exactly where each episode landed.
 
+### 📱 Player rotation / landscape
+The PWA manifest no longer forces `portrait-primary` (that lock is why the player could never turn
+horizontal and Dailymotion's rotate + volume buttons overlapped). It is now `orientation: "any"`, and
+`VideoPlayer` reacts to the browser's `fullscreenchange` event — including when Dailymotion's own
+fullscreen/rotate control inside the iframe is used — by calling `screen.orientation.lock("landscape")`
+and unlocking when fullscreen exits. No extra buttons were added: tapping the existing player control
+now turns the phone horizontal, and `.player-shell` styles fill the viewport in landscape so the
+embedded control bar is never clipped.
+
 ### ⬇️ Download links: never invented, never duplicated
 - The batch editor shows **no download section** until you press “+ Add a download link”; an episode
   created without downloads stores `downloadServers: []`, so the public **Download panel stays hidden**

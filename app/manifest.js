@@ -14,7 +14,10 @@ export default async function manifest() {
     display: "standalone",
     background_color: "#09090b",
     theme_color: "#ea580c",
-    orientation: "portrait-primary",
+    // "portrait-primary" used to lock the installed app to portrait, so the video
+    // player could never turn horizontal and Dailymotion's controls collided.
+    // "any" lets the browser rotate the player to landscape and back.
+    orientation: "any",
     description:
       site.description ||
       `Stream and download original Chinese 3D & 2D Donghua anime series in Ultra HD 4K on ${name}.`,
