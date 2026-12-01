@@ -160,6 +160,12 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
 - **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
   the range, so it scrapes exactly what you typed and nothing else.
+- **Language-labelled mirrors:** on some episodes the site names its servers only by language
+  (`All Sub Player`, `All Sub Player 2`, `Indonesia`, `English`, `Portuguese`, `Turkish`, `Spanish`,
+  `Italian`). There the **English / All Sub Player** entries are taken whatever host they use
+  (Dailymotion, Rumble, Ok.ru, Odysee …) and each is named after the detected host; `Indonesia` and
+  the other languages are ignored. If a mirror points at an internal gateway page instead of a player,
+  that page is fetched (max 3, in parallel) and the real player URL is swapped in before saving.
 - **Bypassing IP blocks:** every series-page and episode request goes through the admin **Proxy Pool**
   (`⚙️ Site & API → Proxy Pool`, online proxies first), then the AnimeXin mirror hosts, then public
   CORS relays (allorigins, codetabs, corsproxy, cors.lol, thingproxy) and finally a text reader
