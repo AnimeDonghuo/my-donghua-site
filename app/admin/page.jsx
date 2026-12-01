@@ -1003,9 +1003,9 @@ export default function AdminPage() {
       targetSlug: "",
       episodeExists: Boolean(r.episodeExists),
       existingEpisode: r.existingEpisode || null,
-      // Default: never duplicate — merge the new players into the episode that exists.
-      action: r.episodeExists ? "merge" : "create",
-      include: Boolean(r.ok),
+      // Already in the site? Left completely alone: not ticked, nothing changed.
+      action: r.episodeExists ? "skip" : "create",
+      include: Boolean(r.ok) && !r.episodeExists,
     }));
   }
 
@@ -1109,7 +1109,8 @@ export default function AdminPage() {
   }
 
   async function handleSeriesPublish() {
-    const chosen = seriesEpisodes.filter((ep) => ep.include);
+    // Episodes that already exist are never sent to the importer at all.
+    const chosen = seriesEpisodes.filter((ep) => ep.include && !ep.episodeExists);
     if (!chosen.length) {
       notify("Tick at least one episode to publish.", "error");
       return;
@@ -4441,12 +4442,18 @@ export default function AdminPage() {
                         {seriesEpisodes.map((ep, idx) => (
                           <tr key={ep.number} className="border-t border-zinc-800/70">
                             <td className="px-2 py-1.5">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(ep.include)}
-                                onChange={() => toggleSeriesEpisode(idx)}
-                                className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
-                              />
+                              {ep.episodeExists ? (
+                                <span title="Already added — never touched" className="text-zinc-600">
+                                  🔒
+                                </span>
+                              ) : (
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(ep.include)}
+                                  onChange={() => toggleSeriesEpisode(idx)}
+                                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                                />
+                              )}
                             </td>
                             <td className="px-2 py-1.5 font-semibold text-zinc-200">
                               EP {ep.number}
@@ -4461,7 +4468,7 @@ export default function AdminPage() {
                             </td>
                             <td className="px-2 py-1.5">
                               {ep.episodeExists ? (
-                                <span className="text-amber-300">exists — will merge players</span>
+                                <span className="text-amber-300">already added — skipped</span>
                               ) : (
                                 <span className="text-emerald-400">new</span>
                               )}
@@ -4474,8 +4481,11 @@ export default function AdminPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-[11px] text-zinc-500">
-                      {seriesEpisodes.filter((e) => e.include).length} selected · players are extracted
-                      automatically, then each episode is created/merged and posted.
+                      {seriesEpisodes.filter((e) => e.include).length} new episode(s) to publish
+                      {seriesEpisodes.some((e) => e.episodeExists)
+                        ? ` · ${seriesEpisodes.filter((e) => e.episodeExists).length} already added — skipped, untouched`
+                        : ""}
+                      . Players are extracted automatically, then each new episode is created and posted.
                     </p>
                     <button
                       type="button"
@@ -4663,9 +4673,9 @@ export default function AdminPage() {
                         </p>
                         <div className="flex flex-wrap gap-1.5">
                           {[
+                            { id: "skip", label: "⏭️ Skip — leave it untouched" },
                             { id: "merge", label: "➕ Merge new players" },
                             { id: "overwrite", label: "♻️ Overwrite episode" },
-                            { id: "skip", label: "⏭️ Skip (keep old)" },
                           ].map((opt) => (
                             <button
                               key={opt.id}
@@ -4682,9 +4692,9 @@ export default function AdminPage() {
                           ))}
                         </div>
                         <p className="text-[10px] text-amber-200/70">
-                          Merge keeps the current episode and only adds the players it is missing (no
-                          duplicate). Overwrite replaces its players/title with this row. Skip leaves it
-                          exactly as it is.
+                          Default is <strong>Skip</strong>: an episode that is already added is not
+                          touched — players, title and downloads stay exactly as they are and nothing is
+                          re-posted. Merge/Overwrite only run if you pick them yourself.
                         </p>
                       </div>
                     ) : (

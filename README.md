@@ -158,7 +158,9 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   overload the free-tier container.
 - **Max 20 episodes per run** (`limit`, default 12); when the range has more, it publishes the first
   batch and tells you to run the next range.
-- Episodes already in the database start **unticked** (never duplicated); tick one and it is merged.
+- Episodes already in the database are **locked and skipped**: shown with 🔒 `already added — skipped`,
+  never sent to the importer, so their players, title and downloads are not touched and nothing is
+  re-posted. Only genuinely new episodes are created/posted.
 - `POST /api/admin/batch-animexin` `{ mode: "series-scan", url, from, to, limit }` returns the episode
   list without writing anything; publishing reuses the normal scan + import pipeline.
 

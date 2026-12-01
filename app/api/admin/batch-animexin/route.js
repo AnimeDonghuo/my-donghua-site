@@ -395,10 +395,13 @@ export async function POST(request) {
           //   overwrite -> replace players/downloads/title with what is in the row
           //   skip      -> leave the row out entirely
           const action = String(item.action || "auto").toLowerCase();
+          // An episode that is already stored is left completely untouched unless
+          // the admin explicitly asks for "merge" or "overwrite" — never silently
+          // re-written, never re-posted.
           const existingAction = prev
-            ? action === "auto" || action === "merge"
-              ? "merge"
-              : action
+            ? action === "merge" || action === "overwrite"
+              ? action
+              : "skip"
             : "create";
 
           if (existingAction === "skip") {
@@ -409,7 +412,7 @@ export async function POST(request) {
               seriesTitle: series.title || seriesTitle,
               seriesSlug: series.slug || slug,
               episodeNumber,
-              reason: "Skipped — episode already exists.",
+              reason: "Already added — skipped, nothing was changed.",
               telegram: { action: "skipped", success: false, reason: "Row skipped" },
             });
             continue;
