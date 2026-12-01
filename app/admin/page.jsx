@@ -499,15 +499,35 @@ export default function AdminPage() {
 
   // Drop placeholder player/download rows that are still empty so a series or
   // movie can be saved first and players added later without errors.
-  const cleanServers = (list) =>
-    (Array.isArray(list) ? list : [])
-      .map((s) => ({ ...s }))
-      .filter((s) => String(s.name || "").trim() && String(s.embedUrl || "").trim());
+  // Keep any row that actually has a URL (an empty label must never delete a real
+  // link) and drop duplicates, so no fake/duplicated player or download survives.
+  const cleanServers = (list) => {
+    const seen = new Set();
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((raw, idx) => {
+      const embedUrl = String(raw?.embedUrl || "").trim();
+      if (!embedUrl) return;
+      const key = embedUrl.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ ...raw, embedUrl, name: String(raw?.name || "").trim() || `Server ${idx + 1}` });
+    });
+    return out;
+  };
 
-  const cleanDownloads = (list) =>
-    (Array.isArray(list) ? list : [])
-      .map((s) => ({ ...s }))
-      .filter((s) => String(s.name || "").trim() && String(s.url || "").trim());
+  const cleanDownloads = (list) => {
+    const seen = new Set();
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach((raw) => {
+      const url = String(raw?.url || "").trim();
+      if (!url) return;
+      const key = url.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ ...raw, url, name: String(raw?.name || "").trim() || "Download" });
+    });
+    return out;
+  };
 
   // Strip `episodes` on series metadata edits unless explicitly requested,
   // because `PUT /api/admin/series` should update series metadata without
@@ -599,6 +619,22 @@ export default function AdminPage() {
       await loadData();
     } catch (e) {
       notify(e.message, "error");
+    }
+  }
+
+  /** Removes empty placeholder / duplicate download rows from the whole database. */
+  async function handleCleanDownloads() {
+    setMergeBusy(true);
+    try {
+      const res = await fetch("/api/admin/series/clean-downloads", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Cleanup failed");
+      notify(data.message || "Download links cleaned", "success");
+      await loadData();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setMergeBusy(false);
     }
   }
 
@@ -2282,14 +2318,25 @@ export default function AdminPage() {
                     </select>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleMergeSeries}
-                  disabled={mergeBusy}
-                  className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
-                >
-                  {mergeBusy ? "Merging…" : "🔀 Merge & delete duplicate"}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleMergeSeries}
+                    disabled={mergeBusy}
+                    className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                  >
+                    {mergeBusy ? "Merging…" : "🔀 Merge & delete duplicate"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCleanDownloads}
+                    disabled={mergeBusy}
+                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                    title="Remove empty placeholder and duplicate download links from all series/episodes"
+                  >
+                    🧹 Clean empty / duplicate download links
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -4490,20 +4537,37 @@ export default function AdminPage() {
                       ))}
                     </div>
 
-                    {/* Downloads */}
+                    {/* Downloads — hidden until you add one: nothing is ever invented */}
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-[11px] font-bold text-white">
-                          ⬇️ Downloads ({row.downloadServers.length})
+                      {row.downloadServers.length === 0 ? (
+                        <p className="text-[11px] text-zinc-500">
+                          ⬇️ No download link on this episode — the Download panel stays hidden on the
+                          site.{" "}
+                          <button
+                            type="button"
+                            onClick={() => addBatchDownload(idx)}
+                            className="font-semibold text-sky-400 hover:underline"
+                          >
+                            + Add a download link
+                          </button>
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => addBatchDownload(idx)}
-                          className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
-                        >
-                          + Add download
-                        </button>
-                      </div>
+                      ) : (
+                        <div className="flex items-center justify-between">
+                          <p className="text-[11px] font-bold text-white">
+                            ⬇️ Downloads ({row.downloadServers.length})
+                            <span className="ml-2 font-normal text-zinc-500">
+                              duplicate links are removed automatically
+                            </span>
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => addBatchDownload(idx)}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+                          >
+                            + Add download
+                          </button>
+                        </div>
+                      )}
                       {row.downloadServers.map((d, dIdx) => (
                         <div key={dIdx} className="flex flex-wrap items-center gap-1.5">
                           <input

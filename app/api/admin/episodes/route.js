@@ -39,11 +39,32 @@ async function cleanServers(list) {
   return cleaned;
 }
 
+/**
+ * Download mirrors: only rows that carry a URL are kept (a blank label must not
+ * silently drop a real link), duplicates are removed, and empty placeholder rows
+ * never reach the database — so the public "Download" panel only appears when a
+ * link actually exists.
+ */
 function cleanDownloads(list) {
   if (!Array.isArray(list)) return [];
-  return list
-    .map((s) => (s && typeof s === "object" ? { ...s } : null))
-    .filter((s) => s && String(s.name || "").trim() && String(s.url || "").trim());
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const url = String(raw.url || "").trim();
+    if (!url) continue;
+    const key = url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...raw,
+      name: String(raw.name || "").trim() || "Download",
+      url,
+      quality: String(raw.quality || "1080p").trim(),
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export async function POST(request) {

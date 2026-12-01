@@ -122,6 +122,16 @@ marked **⚠️ exists** and you decide per episode — **Merge new players** (d
 **Overwrite episode**, or **Skip**. Series are merged by name (no more "Ancient  God" vs "Ancient God"
 duplicates) and the report lists exactly where each episode landed.
 
+### ⬇️ Download links: never invented, never duplicated
+- The batch editor shows **no download section** until you press “+ Add a download link”; an episode
+  created without downloads stores `downloadServers: []`, so the public **Download panel stays hidden**
+  (it only renders for real `http(s)` / `tg:` links).
+- Every save path (batch, episode save, series save, public DTO, watch page) drops empty rows, requires
+  a real URL, and removes duplicate links — so the panel can never appear empty or twice.
+- Already broken? Admin → **🎬 Content → 🔀 Merge… → 🧹 Clean empty / duplicate download links**
+  (`POST /api/admin/series/clean-downloads`) repairs existing records and reports how many rows it
+  removed.
+
 ### 🔀 Merging duplicates afterwards
 Admin → **🎬 Content → 🔀 Merge a duplicate series into another**: pick the duplicate (source) and the
 one to keep (target); episodes are moved, players/downloads combined without duplicates, missing

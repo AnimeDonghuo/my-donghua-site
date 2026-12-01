@@ -44,6 +44,34 @@ function slugify(text) {
     .replace(/^-+|-+$/g, "");
 }
 
+/**
+ * Download mirrors for batch rows: only real URLs survive, duplicates removed.
+ * An empty list stays empty — the batch NEVER invents download links.
+ */
+function cleanDownloads(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const url = String(raw.url || "").trim();
+    if (!/^https?:\/\/|^tg:\/\//i.test(url)) continue;
+    const key = url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name: String(raw.name || "").trim() || "Download",
+      url,
+      quality: String(raw.quality || "1080p").trim(),
+      type: raw.type || "telegram",
+      format: raw.format || "MKV",
+      size: String(raw.size || "").trim(),
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
 async function cleanServers(list) {
   if (!Array.isArray(list)) return [];
   const cleaned = list
@@ -343,9 +371,7 @@ export async function POST(request) {
           }
 
           const overwriting = existingAction === "overwrite";
-          const rowDownloads = Array.isArray(item.downloadServers)
-            ? item.downloadServers.filter((d) => String(d?.url || "").trim())
-            : [];
+          const rowDownloads = cleanDownloads(item.downloadServers);
 
           const episodeData = {
             number: episodeNumber,
@@ -360,11 +386,13 @@ export async function POST(request) {
             synopsis: String(item.synopsis || prev?.synopsis || ""),
             views: Number(prev?.views || 0),
             servers: overwriting ? servers : mergedServers,
+            // No downloads in the row => keep whatever the episode already had
+            // (or nothing at all). Never a placeholder, never a duplicate.
             downloadServers: overwriting
               ? rowDownloads
               : rowDownloads.length
-              ? rowDownloads
-              : prev?.downloadServers || [],
+              ? cleanDownloads([...(prev?.downloadServers || []), ...rowDownloads])
+              : cleanDownloads(prev?.downloadServers),
             telegramAnnounced: prev?.telegramAnnounced || false,
             telegramMessageId: prev?.telegramMessageId || "",
             addedAt: prev?.addedAt ? new Date(prev.addedAt) : new Date(),

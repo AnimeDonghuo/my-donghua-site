@@ -174,13 +174,29 @@ export default async function WatchPage({ params }) {
   // Related recommendations
   const related = allCatalog.filter((s) => s.slug !== series.slug).slice(0, 6);
 
-  // Download servers: ONLY real download servers entered by admin (never inject fake 4K links!)
+  // Download servers: ONLY real download servers entered by admin (never inject fake 4K links!).
+  // Empty placeholder rows are dropped and duplicate links are removed, so the
+  // Download panel can never appear with nothing (or the same link twice) inside it.
+  const dedupeDownloads = (list) => {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of list) {
+      const url = String(item?.url || "").trim();
+      if (!url) continue;
+      const key = `${url.toLowerCase()}::${String(item?.quality || "")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  };
+
+  const episodeDownloads = dedupeDownloads(episode.downloadServers);
   const downloadServers =
-    episode.downloadServers && episode.downloadServers.length > 0
-      ? episode.downloadServers
-      : Array.isArray(series.downloadServers)
-      ? series.downloadServers
-      : [];
+    episodeDownloads.length > 0
+      ? episodeDownloads
+      : dedupeDownloads(series.downloadServers);
 
   // Seal player & download server URLs so raw HTML / `view-source:` / JS-disabled scrapers
   // NEVER see plain-text embed or download URLs in the page source!

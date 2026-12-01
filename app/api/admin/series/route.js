@@ -43,9 +43,24 @@ async function cleanServers(list) {
 
 function cleanDownloads(list) {
   if (!Array.isArray(list)) return [];
-  return list
-    .map((s) => (s && typeof s === "object" ? { ...s } : null))
-    .filter((s) => s && String(s.name || "").trim() && String(s.url || "").trim());
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const url = String(raw.url || "").trim();
+    if (!url) continue; // empty placeholder rows are dropped, not shown publicly
+    const key = url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...raw,
+      name: String(raw.name || "").trim() || "Download",
+      url,
+      quality: String(raw.quality || "1080p").trim(),
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export async function GET(request) {
