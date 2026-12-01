@@ -12,6 +12,7 @@ import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import { parseAdminReleaseInput } from "@/lib/release-time";
 import { publicError } from "@/lib/public-data";
+import { canonicalServerName } from "@/lib/server-names";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,10 @@ async function cleanServers(list) {
     // Keep every row that actually has a URL — an empty label must never cause a
     // valid player to be silently dropped (that used to leave the old player live).
     .filter((s) => s && String(s.embedUrl || "").trim())
-    .map((s, idx) => ({ ...s, name: String(s.name || "").trim() || `Server ${idx + 1}` }));
+    .map((s, idx) => ({
+      ...s,
+      name: canonicalServerName(String(s.name || "").trim() || `Server ${idx + 1}`, s.embedUrl),
+    }));
 
   await Promise.all(
     cleaned.map(async (s) => {

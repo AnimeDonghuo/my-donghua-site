@@ -3,6 +3,7 @@ import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { invalidateCatalogCache } from "@/data/catalog";
+import { canonicalServerName } from "@/lib/server-names";
 import { publicError } from "@/lib/public-data";
 
 export const runtime = "nodejs";
@@ -46,6 +47,19 @@ function cleanList(list) {
  * that made the public Download panel appear with nothing inside) and collapses
  * duplicate links. Safe to run any time.
  */
+/** Renames legacy player labels ("Hardsub English Ok.ru") to the short name. */
+function normalizeServers(list) {
+  if (!Array.isArray(list)) return { list: [], renamed: 0 };
+  let renamed = 0;
+  const out = list.map((s, idx) => {
+    if (!s || typeof s !== "object") return s;
+    const clean = canonicalServerName(String(s.name || "").trim() || `Server ${idx + 1}`, s.embedUrl);
+    if (clean !== s.name) renamed += 1;
+    return { ...s, name: clean };
+  });
+  return { list: out, renamed };
+}
+
 export async function POST(request) {
   try {
     if (!(await isAdmin(request))) {
@@ -53,9 +67,13 @@ export async function POST(request) {
     }
     await connectDB();
 
-    const docs = await Series.find({}, { slug: 1, downloadServers: 1, episodes: 1 });
+    const docs = await Series.find(
+      {},
+      { slug: 1, downloadServers: 1, streamingServers: 1, episodes: 1 }
+    );
     let seriesChanged = 0;
     let removedTotal = 0;
+    let renamedTotal = 0;
 
     for (const doc of docs) {
       let touched = false;
@@ -67,6 +85,13 @@ export async function POST(request) {
         touched = true;
       }
 
+      const seriesServers = normalizeServers(doc.streamingServers);
+      if (seriesServers.renamed > 0) {
+        doc.streamingServers = seriesServers.list;
+        renamedTotal += seriesServers.renamed;
+        touched = true;
+      }
+
       for (const ep of doc.episodes || []) {
         const epClean = cleanList(ep.downloadServers);
         if (epClean.removed > 0) {
@@ -74,11 +99,19 @@ export async function POST(request) {
           removedTotal += epClean.removed;
           touched = true;
         }
+
+        const epServers = normalizeServers(ep.servers);
+        if (epServers.renamed > 0) {
+          ep.servers = epServers.list;
+          renamedTotal += epServers.renamed;
+          touched = true;
+        }
       }
 
       if (touched) {
         doc.markModified("episodes");
         doc.markModified("downloadServers");
+        doc.markModified("streamingServers");
         await doc.save();
         seriesChanged += 1;
       }
@@ -86,14 +119,19 @@ export async function POST(request) {
 
     if (seriesChanged) invalidateCatalogCache();
 
+    const parts = [];
+    if (removedTotal > 0) parts.push(`removed ${removedTotal} empty/duplicate download row(s)`);
+    if (renamedTotal > 0) parts.push(`shortened ${renamedTotal} player name(s) (e.g. "Ok.ru")`);
+
     return NextResponse.json({
       ok: true,
       seriesChanged,
       removed: removedTotal,
+      renamed: renamedTotal,
       message:
-        removedTotal > 0
-          ? `Removed ${removedTotal} empty/duplicate download row(s) from ${seriesChanged} series.`
-          : "Everything is already clean — no empty or duplicate download rows found.",
+        parts.length > 0
+          ? `Cleaned ${seriesChanged} series: ${parts.join(", ")}.`
+          : "Everything is already clean — no empty downloads, duplicates or long player names found.",
     });
   } catch (e) {
     return NextResponse.json(

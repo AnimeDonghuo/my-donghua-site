@@ -2332,9 +2332,9 @@ export default function AdminPage() {
                     onClick={handleCleanDownloads}
                     disabled={mergeBusy}
                     className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
-                    title="Remove empty placeholder and duplicate download links from all series/episodes"
+                    title="Remove empty/duplicate download links and shorten long player names (Hardsub English Ok.ru → Ok.ru)"
                   >
-                    🧹 Clean empty / duplicate download links
+                    🧹 Clean links &amp; player names
                   </button>
                 </div>
               </div>

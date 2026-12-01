@@ -11,6 +11,7 @@ import {
   hasRealDownloadLinks,
 } from "@/lib/telegram";
 import { publicError } from "@/lib/public-data";
+import { canonicalServerName } from "@/lib/server-names";
 import { fetchBestMetadata } from "@/lib/metadata-importer";
 
 export const runtime = "nodejs";
@@ -77,7 +78,10 @@ async function cleanServers(list) {
   const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
     .filter((s) => s && String(s.embedUrl || "").trim())
-    .map((s, i) => ({ ...s, name: String(s.name || "").trim() || `Server ${i + 1}` }));
+    .map((s, i) => ({
+      ...s,
+      name: canonicalServerName(String(s.name || "").trim() || `Server ${i + 1}`, s.embedUrl),
+    }));
 
   await Promise.all(
     cleaned.map(async (s) => {

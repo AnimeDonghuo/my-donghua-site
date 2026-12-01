@@ -10,6 +10,7 @@ import {
 } from "@/lib/telegram";
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
+import { canonicalServerName } from "@/lib/server-names";
 
 export const runtime = "nodejs";
 
@@ -30,12 +31,19 @@ function slugify(text) {
  */
 async function cleanServers(list) {
   if (!Array.isArray(list)) return [];
+  // Keep every row that has a URL (a blank label must never drop a real player)
+  // and normalise the label, so "Hardsub English Ok.ru" becomes just "Ok.ru".
   const cleaned = list
     .map((s) => (s && typeof s === "object" ? { ...s } : null))
-    .filter((s) => s && String(s.name || "").trim() && String(s.embedUrl || "").trim());
+    .filter((s) => s && String(s.embedUrl || "").trim())
+    .map((s, idx) => ({
+      ...s,
+      name: canonicalServerName(String(s.name || "").trim() || `Server ${idx + 1}`, s.embedUrl),
+    }));
   await Promise.all(
     cleaned.map(async (s) => {
-      s.embedUrl = await resolvePlayerUrl(s.embedUrl);
+      const resolved = await resolvePlayerUrl(s.embedUrl);
+      if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
   return cleaned;

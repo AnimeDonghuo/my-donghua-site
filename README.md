@@ -122,6 +122,13 @@ marked **⚠️ exists** and you decide per episode — **Merge new players** (d
 **Overwrite episode**, or **Skip**. Series are merged by name (no more "Ancient  God" vs "Ancient God"
 duplicates) and the report lists exactly where each episode landed.
 
+### 🏷️ Player names
+Mirror labels are stored/displayed as the short provider name — `Hardsub English Ok.ru` (and duplicated
+variants like `Hardsub English Ok.ru Hardsub English Ok.ru`) render as **Ok.ru**. `lib/server-names.js`
+(`canonicalServerName`) is applied to every player list on the public site (DTO), when an episode or
+series is saved, in the AnimeXin scraper and in the batch importer. Existing rows are repaired with
+Content → **🧹 Clean links & player names**.
+
 ### 📱 Player rotation / landscape
 The PWA manifest no longer forces `portrait-primary` (that lock is why the player could never turn
 horizontal and Dailymotion's rotate + volume buttons overlapped). It is now `orientation: "any"`, and
