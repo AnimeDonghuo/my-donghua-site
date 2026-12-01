@@ -154,6 +154,12 @@ Admin → **⚡ Batch Multi-Post → 📚 Mass batch — one series page**: past
 (`parseAnimexinSeriesHtml`), shows them with a `new` / `exists` badge, and after you confirm it extracts
 each episode's players, creates/merges the episodes and posts them to Telegram — all in one run.
 
+- **Episode detection** only accepts links that really belong to the series you pasted (at least two
+  shared slug words, same origin, no bookmarks/pagination/other series). Bare `/episode-12/` pages fall
+  back to a lenient pass. Numbers come from the URL (`-episode-505-…`), the query string or the link
+  text, so `…/wan-jie-du-zun-ten-thousand-worlds` with 505 episodes is read correctly.
+- **Only these episodes** (optional) accepts exact numbers and ranges — `1, 20, 500-505` — and wins over
+  the range, so it scrapes exactly what you typed and nothing else.
 - **One details page per run**, with a **range** (`from` … `to`, blank `to` = latest) so you never
   overload the free-tier container.
 - **Max 20 episodes per run** (`limit`, default 12); when the range has more, it publishes the first

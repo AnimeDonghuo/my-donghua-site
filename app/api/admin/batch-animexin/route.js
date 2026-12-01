@@ -18,6 +18,29 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+/** "1, 20, 500-505" -> Set{1, 20, 500, 501, 502, 503, 504, 505} */
+function parseEpisodeSelector(raw) {
+  const out = new Set();
+  String(raw || "")
+    .split(/[,\s;]+/)
+    .filter(Boolean)
+    .forEach((token) => {
+      const range = token.match(/^(\d{1,4})\s*[-–~]\s*(\d{1,4})$/);
+      if (range) {
+        const a = Number(range[1]);
+        const b = Number(range[2]);
+        const start = Math.min(a, b);
+        const end = Math.max(a, b);
+        if (end - start > 300) return; // sanity guard
+        for (let i = start; i <= end; i++) out.add(i);
+        return;
+      }
+      const n = Number(token);
+      if (Number.isFinite(n) && n > 0) out.add(n);
+    });
+  return out;
+}
+
 /** "Ancient God Sovereign Episode 39 Indonesia English Sub" -> "Ancient God Sovereign" */
 function deriveSeriesTitle(pageTitle = "", url = "") {
   let t = String(pageTitle || "").trim();
@@ -192,6 +215,15 @@ export async function POST(request) {
       }
 
       const page = await scrapeAnimexinSeriesPage(url);
+      if (!page.episodes.length) {
+        return NextResponse.json(
+          {
+            error:
+              "No episode links found on that page. Make sure you pasted the series/details page (the one listing every episode), not a single episode.",
+          },
+          { status: 422 }
+        );
+      }
       const seriesTitle = deriveSeriesTitle(page.pageTitle, page.url || url);
       const slug = slugify(seriesTitle);
 
@@ -199,9 +231,14 @@ export async function POST(request) {
       const toNum = Number(body.to) || 0;
       // Hard cap keeps one run light enough for the free-tier container.
       const limit = Math.min(Math.max(Number(body.limit) || 12, 1), 20);
+      // Optional explicit list: "1, 20, 500-505" -> only those episodes.
+      const onlySet = parseEpisodeSelector(body.only);
 
       let selected = page.episodes.filter((ep) => ep.number >= fromNum);
       if (toNum > 0) selected = selected.filter((ep) => ep.number <= toNum);
+      if (onlySet.size > 0) {
+        selected = page.episodes.filter((ep) => onlySet.has(Number(ep.number)));
+      }
       const inRange = selected.length;
       const episodes = selected.slice(0, limit);
 
@@ -221,6 +258,17 @@ export async function POST(request) {
           (doc) => norm(doc.title) === norm(seriesTitle) || norm(doc.altTitle) === norm(seriesTitle)
         ) ||
         null;
+      if (episodes.length === 0) {
+        return NextResponse.json(
+          {
+            error: `The page has ${page.episodes.length} episode(s), but none match ${
+              onlySet.size ? `the episodes you listed (${[...onlySet].join(", ")})` : "that range"
+            }.`,
+          },
+          { status: 422 }
+        );
+      }
+
       const existingNumbers = new Set(
         (match?.episodes || []).map((e) => Number(e.number))
       );
@@ -239,6 +287,7 @@ export async function POST(request) {
         inRange,
         truncated: inRange > episodes.length,
         limit,
+        only: [...onlySet],
         episodes: episodes.map((ep) => ({
           number: ep.number,
           url: ep.url,

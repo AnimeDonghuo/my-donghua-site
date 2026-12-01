@@ -133,6 +133,7 @@ export default function AdminPage() {
   const [seriesFrom, setSeriesFrom] = useState("1");
   const [seriesTo, setSeriesTo] = useState("");
   const [seriesLimit, setSeriesLimit] = useState("12");
+  const [seriesOnly, setSeriesOnly] = useState("");
   const [seriesInfo, setSeriesInfo] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -1078,6 +1079,7 @@ export default function AdminPage() {
           from: Number(seriesFrom) || 1,
           to: Number(seriesTo) || 0,
           limit: Number(seriesLimit) || 12,
+          only: seriesOnly.trim(),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -4337,6 +4339,21 @@ export default function AdminPage() {
                 />
               </div>
 
+              <div>
+                <label className={labelClass}>Only these episodes (optional)</label>
+                <input
+                  type="text"
+                  value={seriesOnly}
+                  onChange={(e) => setSeriesOnly(e.target.value)}
+                  placeholder="e.g. 1, 20, 500-505 — leave blank to use the range below"
+                  className={inputClass}
+                />
+                <p className="mt-1 text-[10px] text-zinc-500">
+                  Anything written here wins over the range and is scraped exactly as typed — nothing
+                  else on the series page is touched.
+                </p>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className={labelClass}>From episode</label>
@@ -4385,6 +4402,7 @@ export default function AdminPage() {
                   type="button"
                   onClick={() => {
                     setSeriesUrl("");
+                    setSeriesOnly("");
                     setSeriesInfo(null);
                     setSeriesEpisodes([]);
                     setBatchReport(null);
@@ -4422,6 +4440,11 @@ export default function AdminPage() {
                       {seriesInfo.latestEpisode || "?"} · {seriesInfo.seriesExists ? "series exists" : "series will be created"}
                     </span>
                   </p>
+                  {Array.isArray(seriesInfo.only) && seriesInfo.only.length > 0 ? (
+                    <p className="text-[11px] font-semibold text-sky-300">
+                      Using your exact list: {seriesInfo.only.join(", ")}
+                    </p>
+                  ) : null}
                   {seriesInfo.truncated ? (
                     <p className="text-[11px] font-semibold text-amber-300">
                       Showing the first {seriesInfo.episodes?.length} of {seriesInfo.inRange} episodes in
