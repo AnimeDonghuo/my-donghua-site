@@ -826,6 +826,35 @@ export default function VideoPlayer({
     if (!locked && inFullscreen) setCssRotate(needsCssRotation());
   };
 
+  /** Button: fill the screen with the player (never the whole site) + landscape. */
+  async function handleToggleFullscreen() {
+    const shell = playerShellRef.current;
+    if (!shell) return;
+
+    const current =
+      typeof document !== "undefined"
+        ? document.fullscreenElement || document.webkitFullscreenElement
+        : null;
+
+    if (current) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } catch {
+        // ignore
+      }
+      try {
+        window.screen?.orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
+      setCssRotate(false);
+      return;
+    }
+
+    await enterLandscapeFullscreen();
+  }
+
   useEffect(() => {
     if (activeIndex >= servers.length && servers.length > 0) {
       setActiveIndex(0);
