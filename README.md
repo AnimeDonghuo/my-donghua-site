@@ -189,6 +189,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
 - **APK line:** every announcement ends with `⬇ DOWNLOAD APK: <link>` (Telegram setting → site
   `apkFileUrl` → site `apkDownloadUrl` → `<site>/download`), range posts included. "Download Link"
   in the status line still means the *episode's* download link.
+- **Honeypot false positives & owner recovery:** `/admin`, `/api/admin/*` and `/api/publish` are never
+  decoyed, a player-API hit only bans the player APIs (not the whole site), a missing client IP is
+  never banned (so one bad request can't decoy the site for everyone), and `?shield=off` clears the
+  ban and remembers a 24 h shield for that device (`?shield=on` removes it). Bans live in memory, so
+  a redeploy clears them too.
 - **Downloads are per-episode, never inherited:** a series episode shows the Download panel only
   for links added to *that* episode. Series-level download links belong to a movie and are never
   copied onto episodes, so a mass batch can never produce "fake" download buttons — and the

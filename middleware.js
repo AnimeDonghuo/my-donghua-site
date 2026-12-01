@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   banIp,
+  clearBan,
   decoyResponse,
   getClientIpFromHeaders,
   isBanned,
@@ -41,20 +42,55 @@ export function middleware(request) {
   const isTrustedBot = ALLOWED_BOTS_REGEX.test(ua);
   const isApi = pathname.startsWith("/api/");
 
+  // ---- 0. Owner recovery + the admin area is NEVER decoyed ----------------
+  //
+  // `/admin`, `/api/admin/*` and `/api/publish` must keep working even when the
+  // visitor's IP got flagged (mobile carriers share IPv4, a shared IP can be
+  // banned by someone else's scraper). `?shield=off` additionally remembers a
+  // 24h shield for this device and clears the ban, `?shield=on` removes it.
+  const SHIELD_COOKIE = "hp_shield";
+  const shieldParam = request.nextUrl.searchParams.get("shield");
+  const isAdminPath =
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/") ||
+    pathname.startsWith("/api/admin/") ||
+    pathname.startsWith("/api/publish");
+
+  if (shieldParam === "off" || shieldParam === "on") {
+    if (shieldParam === "off") clearBan(ip);
+    // No redirect: the in-page anti-inspect shield reads `?shield=off` from the
+    // URL itself, so the parameter must stay visible for this first load.
+    const res = NextResponse.next();
+    if (shieldParam === "off") {
+      res.cookies.set(SHIELD_COOKIE, "off", {
+        maxAge: 60 * 60 * 24,
+        path: "/",
+        sameSite: "lax",
+      });
+    } else {
+      res.cookies.set(SHIELD_COOKIE, "", { maxAge: 0, path: "/" });
+    }
+    return res;
+  }
+
+  const isShielded =
+    isAdminPath || request.cookies.get(SHIELD_COOKIE)?.value === "off";
+  const honeypotActive = !isTrustedBot && !isShielded;
+
   // ---- 1. Already-banned offender: permanent decoy diet ----
-  if (!isTrustedBot && isBanned(ip)) {
+  if (honeypotActive && isBanned(ip)) {
     return decoyResponse(pathname, { reason: "banned" });
   }
 
   // ---- 2. Honeypot paths (scanners, backup grabbers, hidden trap links) ----
-  if (TRAP_PATH_REGEX.test(pathname)) {
+  if (honeypotActive && TRAP_PATH_REGEX.test(pathname)) {
     banIp(ip);
     return decoyResponse(pathname, { reason: "trap-path" });
   }
 
   // ---- 3. Download managers, cloners, exploit tools & empty User-Agents ----
   const looksLikeBot =
-    !isTrustedBot &&
+    honeypotActive &&
     (BLOCKED_UA_REGEX.test(ua) ||
       !ua.trim() ||
       SCRIPT_CLIENT_UA_REGEX.test(ua) ||
@@ -70,7 +106,10 @@ export function middleware(request) {
   }
 
   // ---- 4. Player API hardening: same-origin browser contexts only ----
-  if (pathname.startsWith("/api/player/")) {
+  if (pathname.startsWith("/api/player/") && !isShielded) {
+    if (isBanned(ip, "player")) {
+      return decoyResponse(pathname, { reason: "banned" });
+    }
     const fetchSite = (request.headers.get("sec-fetch-site") || "").toLowerCase();
     const referer = request.headers.get("referer") || "";
     const host = (
@@ -90,7 +129,9 @@ export function middleware(request) {
     }
 
     if (foreign) {
-      banIp(ip, 60 * 60 * 1000);
+      // Scoped: only the player APIs are decoyed for this address, the rest of
+      // the site keeps working (shared mobile IPs must not be blanked entirely).
+      banIp(ip, 60 * 60 * 1000, "player");
       return decoyResponse(pathname, { reason: "foreign-player-call" });
     }
   }
