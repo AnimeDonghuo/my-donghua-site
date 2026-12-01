@@ -11,6 +11,7 @@ import {
   hasRealDownloadLinks,
 } from "@/lib/telegram";
 import { publicError } from "@/lib/public-data";
+import { fetchBestMetadata } from "@/lib/metadata-importer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -139,8 +140,11 @@ export async function POST(request) {
       }
 
       const announceAll = body.announce !== false;
+      const autoMetadata = body.autoMetadata !== false;
       const tgConfig = await getTelegramConfig();
       const results = [];
+      // One metadata lookup per DISTINCT series per batch (not per episode).
+      const metaByTitle = new Map();
 
       for (const item of items) {
         const seriesTitle = String(item.seriesTitle || "").trim();
@@ -161,22 +165,68 @@ export async function POST(request) {
           const servers = await cleanServers(item.servers);
           let series = await Series.findOne({ slug });
 
+          // ---- Metadata auto-fill (Shikimori -> AniList -> Bangumi) ----
+          // Fetched once per distinct series in the batch; only fills what the
+          // admin has not provided, so later manual edits are never overwritten.
+          let meta = null;
+          if (autoMetadata) {
+            const metaKey = seriesTitle.toLowerCase();
+            if (metaByTitle.has(metaKey)) {
+              meta = metaByTitle.get(metaKey);
+            } else {
+              try {
+                meta = await fetchBestMetadata(seriesTitle);
+              } catch {
+                meta = null;
+              }
+              metaByTitle.set(metaKey, meta);
+            }
+          }
+
           if (!series) {
+            const cover = String(item.cover || "").trim() || meta?.cover || "";
+            const banner =
+              String(item.banner || "").trim() ||
+              meta?.banner ||
+              cover;
             series = await Series.create({
               slug,
               title: seriesTitle,
-              altTitle: String(item.altTitle || "").trim(),
-              contentType: "series",
-              type: "3D Donghua",
-              status: "Ongoing",
-              cover: String(item.cover || "").trim(),
-              banner: String(item.banner || item.cover || "").trim(),
+              altTitle: String(item.altTitle || "").trim() || meta?.altTitle || "",
+              contentType: meta?.contentType === "movie" ? "movie" : "series",
+              type:
+                meta?.type ||
+                (meta?.contentType === "movie" ? "Movie" : "3D Donghua"),
+              status: meta?.status || "Ongoing",
+              cover,
+              banner,
               subtitle: String(item.subtitle || "English"),
               quality: String(item.quality || "4K"),
-              genres: Array.isArray(item.genres) ? item.genres : [],
-              synopsis: "",
+              genres:
+                Array.isArray(item.genres) && item.genres.length
+                  ? item.genres
+                  : meta?.genres || [],
+              synopsis: String(item.synopsis || "").trim() || meta?.synopsis || "",
+              releaseYear: Number(item.releaseYear) || Number(meta?.releaseYear) || new Date().getFullYear(),
+              rating: String(item.rating || meta?.rating || "9.0"),
+              studio: String(item.studio || "").trim() || meta?.studio || "",
+              totalSeasons: Number(item.totalSeasons) || 1,
               episodes: [],
             });
+          } else if (meta) {
+            // Existing series: only fill genuinely empty fields, never overwrite.
+            const patch = {};
+            if (!String(series.cover || "").trim() && meta.cover) patch.cover = meta.cover;
+            if (!String(series.banner || "").trim() && (meta.banner || meta.cover)) {
+              patch.banner = meta.banner || meta.cover;
+            }
+            if (!String(series.synopsis || "").trim() && meta.synopsis) patch.synopsis = meta.synopsis;
+            if (!(series.genres || []).length && meta.genres?.length) patch.genres = meta.genres;
+            if (!String(series.altTitle || "").trim() && meta.altTitle) patch.altTitle = meta.altTitle;
+            if (!String(series.studio || "").trim() && meta.studio) patch.studio = meta.studio;
+            if (Object.keys(patch).length) {
+              Object.assign(series, patch);
+            }
           }
 
           const season = Number(item.season || series.totalSeasons || 1);
@@ -261,6 +311,8 @@ export async function POST(request) {
             episodeNumber,
             createdSeries: !prev && !existingIdx,
             servers: mergedServers.length,
+            metadataSource: meta?.source || "",
+            metadataTitle: meta?.title || "",
             telegram,
           });
         } catch (e) {

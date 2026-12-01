@@ -121,6 +121,7 @@ export default function AdminPage() {
   const [batchRows, setBatchRows] = useState([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchAnnounce, setBatchAnnounce] = useState(true);
+  const [batchMeta, setBatchMeta] = useState(true);
   const [batchReport, setBatchReport] = useState(null);
   const [epShowPasteHtml, setEpShowPasteHtml] = useState(false);
   const [epPasteHtml, setEpPasteHtml] = useState("");
@@ -871,7 +872,12 @@ export default function AdminPage() {
       const res = await fetch("/api/admin/batch-animexin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "import", items, announce: batchAnnounce }),
+        body: JSON.stringify({
+          mode: "import",
+          items,
+          announce: batchAnnounce,
+          autoMetadata: batchMeta,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
@@ -3776,15 +3782,26 @@ export default function AdminPage() {
                 episode and post them to Telegram in one go.
               </p>
             </div>
-            <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
-              <input
-                type="checkbox"
-                checked={batchAnnounce}
-                onChange={(e) => setBatchAnnounce(e.target.checked)}
-                className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
-              />
-              Post to Telegram
-            </label>
+            <div className="flex flex-col gap-1.5 sm:items-end">
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+                <input
+                  type="checkbox"
+                  checked={batchAnnounce}
+                  onChange={(e) => setBatchAnnounce(e.target.checked)}
+                  className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                />
+                Post to Telegram
+              </label>
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-sky-400">
+                <input
+                  type="checkbox"
+                  checked={batchMeta}
+                  onChange={(e) => setBatchMeta(e.target.checked)}
+                  className="rounded border-zinc-700 bg-zinc-800 text-sky-500 focus:ring-0"
+                />
+                Auto-fill metadata (Shikimori / AniList)
+              </label>
+            </div>
           </div>
 
           <textarea
@@ -3822,6 +3839,15 @@ export default function AdminPage() {
               </button>
             )}
           </div>
+
+          {batchRows.length > 0 && (
+            <p className="text-[11px] text-zinc-400">
+              {batchRows.filter((r) => r.include).length} selected ·{" "}
+              {new Set(batchRows.filter((r) => r.include).map((r) => r.seriesTitle.trim().toLowerCase())).size}{" "}
+              different series · missing series are created automatically with their
+              Shikimori/AniList poster, banner, synopsis, genres, year &amp; studio.
+            </p>
+          )}
 
           {batchRows.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-zinc-800">
@@ -3912,7 +3938,11 @@ export default function AdminPage() {
                 {(batchReport.results || []).slice(0, 40).map((r, i) => (
                   <li key={i}>
                     {r.ok ? "✅" : "❌"} {r.title || r.url}{" "}
-                    {r.ok ? `— Episode ${r.episodeNumber}${r.telegram?.success ? " · posted" : ""}` : `— ${r.error}`}
+                    {r.ok
+                      ? `— Episode ${r.episodeNumber}${r.metadataSource ? ` · metadata: ${r.metadataSource}` : ""}${
+                          r.telegram?.success ? " · posted" : ""
+                        }`
+                      : `— ${r.error}`}
                   </li>
                 ))}
               </ul>

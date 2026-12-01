@@ -100,10 +100,18 @@ Legitimate crawlers and social previews (`Googlebot`, `bingbot`, `DuckDuckBot`, 
 
 ### ⚡ Batch AnimeXin multi-post
 Admin → **Episode Manager → ⚡ Batch Multi-Post**: paste any number of AnimeXin episode links
-(one per line), press **Scan Links**, edit the detected series title / episode number / title in the
-table, then **Create & Post** — every episode is created (missing series are created automatically,
-existing episodes are merged, never duplicated) and one Telegram announcement per episode is sent
-sequentially with a 1.2 s gap so the Bot API rate limit is respected.
+(one per line) — they can belong to **many different donghua at once**. Press **Scan Links**, edit the
+detected series title / episode number / title in the table, then **Create & Post**:
+
+- every distinct series is created automatically (grouped by series title, so 10 episodes of one
+  show and 5 of another produce exactly 2 series + 15 episodes),
+- new series get their **metadata auto-filled from Shikimori → AniList → Bangumi** (poster, banner,
+  alt title, synopsis, genres, year, studio, rating, status) via `fetchBestMetadata()` — one lookup
+  per series, cached 10 min; existing series only get *empty* fields filled, nothing is overwritten,
+- players are merged and de-duplicated, existing episodes are never duplicated,
+- one Telegram announcement per episode is posted sequentially with a 1.2 s gap (Bot API safe).
+
+Everything is editable later from the normal Content/Episode tabs.
 `POST /api/admin/batch-animexin` (`mode: "scan"` is a dry run, `mode: "import"` writes + posts).
 
 ### ⚡ Koyeb Free Tier (0.1 vCPU / 512 MB) optimisations
