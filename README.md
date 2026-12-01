@@ -169,6 +169,13 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   synopsis) with **🔍 Search free APIs** (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi) filling
   the fields before **💾 Save post**, which publishes it immediately. Every episode in the run is then
   attached to that post; episodes that already exist are still skipped untouched.
+- **No pop-ups, redirects or "verify you are human":** every third-party player iframe runs in a
+  sandbox that grants playback but **not** `allow-popups`, `allow-top-navigation` or `allow-modals`,
+  so an embed can no longer open ad tabs, redirect the page or fire dialogs. JW Player mirrors
+  (common on older episodes) are no longer embedded at all: `/api/player/jw` reads the public JW
+  config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
+  the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
+  of it (public hosts only, no SSRF).
 - **Backfilled episodes are not "new":** if a lower-numbered episode is added after a higher one
   already exists (e.g. a mass batch of ep 21-40 on a show already at 505), it is treated as a
   backfill: it is **hidden from Latest Releases** and stamped with the show's existing upload time

@@ -14,7 +14,16 @@ import {
   isOkRuUrl,
   getOkRuVideoId,
   isOdyseeUrl,
+  getJwMediaId,
 } from "@/lib/embed-url";
+
+/**
+ * Every third-party player runs in a sandbox that allows playback but forbids
+ * the things old embeds abuse: pop-ups, top-level redirects and modal dialogs.
+ * (`allow-popups`, `allow-top-navigation` and `allow-modals` are NOT granted.)
+ */
+const IFRAME_SANDBOX =
+  "allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-downloads";
 
 /* ------------------------------------------------------------------ */
 /* Multi-Provider Donghua Video Player                                 */
@@ -688,6 +697,9 @@ export default function VideoPlayer({
   });
 
   // Odysee state (defaults to "direct" native MP4/HLS via `/api/player/odysee` so Odysee's 404 SPA screen never appears!)
+  const [jwMode, setJwMode] = useState("direct");
+  const [jwState, setJwState] = useState({ loading: false, data: null, error: "" });
+
   const [odyseeMode, setOdyseeMode] = useState("direct");
   const [odyseeState, setOdyseeState] = useState({
     loading: false,
@@ -890,6 +902,15 @@ export default function VideoPlayer({
     currentServer && !isDmServer && !isRumbleServer && !isOkruServer && isOdyseeUrl(currentSrc)
   );
 
+  // JW Player mirrors (common on older episodes) show pop-up ads, redirects and
+  // "verify you are human" screens. We resolve the real HLS/MP4 file instead and
+  // play it natively, so the ad-laden page never loads.
+  const jwMediaId =
+    currentServer && !isDmServer && !isRumbleServer && !isOkruServer && !isOdyseeServer
+      ? getJwMediaId(currentSrc)
+      : "";
+  const isJwServer = Boolean(jwMediaId);
+
   // Reset per-episode / per-server transient states
   useEffect(() => {
     resumeTimeRef.current = 0;
@@ -898,6 +919,7 @@ export default function VideoPlayer({
     setDmMode("embed");
     setRumbleMode("direct");
     setOkruMode("direct");
+    setJwMode("direct");
     setOdyseeMode("direct");
   }, [currentSrc, activeIndex]);
 
@@ -955,6 +977,52 @@ export default function VideoPlayer({
       controller.abort();
     };
   }, [isOdyseeServer, currentSrc, reloadNonce]);
+
+  // ---------------- JW PLAYER -> DIRECT STREAM (kills ads / redirects / captcha gate) ----------------
+  useEffect(() => {
+    let cancelled = false;
+    if (!isJwServer || !jwMediaId) {
+      setJwState({ loading: false, data: null, error: "" });
+      return;
+    }
+
+    setJwState((prev) => ({
+      loading: true,
+      data: prev.data?.mediaId === jwMediaId ? prev.data : null,
+      error: "",
+    }));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/player/jw?media=${encodeURIComponent(jwMediaId)}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok && data?.ok && data?.streamUrl) {
+          setJwState({ loading: false, data: { ...data, mediaId: jwMediaId }, error: "" });
+        } else {
+          setJwState({ loading: false, data: null, error: data?.error || "Stream unavailable" });
+          setJwMode("embed");
+        }
+      } catch {
+        if (cancelled) return;
+        setJwState({ loading: false, data: null, error: "Stream timed out" });
+        setJwMode("embed");
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isJwServer, jwMediaId, reloadNonce]);
 
   // ---------------- OK.RU RESOLUTION (`ok.ru/video/<id>` -> Same-Origin Direct HD MP4/HLS + Embed) ----------------
   useEffect(() => {
@@ -1255,6 +1323,20 @@ export default function VideoPlayer({
     }
   }
 
+  // Build native stream payload for JW Player (direct HLS/MP4 — no ad page at all!)
+  let jwStreamInfo = null;
+  if (isJwServer && jwState.data?.streamUrl) {
+    const jw = jwState.data;
+    jwStreamInfo = {
+      streamType: jw.streamType === "hls" ? "hls" : "mp4",
+      streamUrl: jw.streamUrl,
+      mp4Qualities: jw.streamType === "hls" ? [] : [{ quality: "HD", label: "HD", url: jw.streamUrl }],
+      hlsFallbackUrl: jw.hlsUrl || "",
+      poster: jw.poster || "",
+      subtitles: [],
+    };
+  }
+
   // Build native stream payload for OK.ru (same-origin Range MP4 / HLS — immune to ISP `ok.ru` blocks!)
   let okruStreamInfo = null;
   if (isOkruServer && okruState.data) {
@@ -1378,6 +1460,7 @@ export default function VideoPlayer({
                 title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 referrerPolicy="origin"
+                sandbox={IFRAME_SANDBOX}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
               />
@@ -1403,6 +1486,7 @@ export default function VideoPlayer({
                 title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
                 referrerPolicy="origin"
+                sandbox={IFRAME_SANDBOX}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
               />
@@ -1440,6 +1524,7 @@ export default function VideoPlayer({
                 src={embedSrc}
                 title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
+                sandbox={IFRAME_SANDBOX}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
               />
@@ -1455,6 +1540,7 @@ export default function VideoPlayer({
                 src={embedSrc}
                 title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
+                sandbox={IFRAME_SANDBOX}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
               />
@@ -1525,6 +1611,7 @@ export default function VideoPlayer({
                 src={embedSrc}
                 title={currentServer.name || `${siteName} Video Player`}
                 className="h-full w-full border-0"
+                sandbox={IFRAME_SANDBOX}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                 allowFullScreen
               />
@@ -1539,6 +1626,38 @@ export default function VideoPlayer({
                 >
                   ▶ Open Video on Odysee
                 </a>
+              </div>
+            )
+          ) : isJwServer ? (
+            jwMode === "direct" && jwStreamInfo ? (
+              <NativeStreamVideo
+                key={`jw-direct-${jwMediaId}-${reloadNonce}`}
+                streamInfo={jwStreamInfo}
+                videoRef={nativeVideoRef}
+                resumeTimeRef={resumeTimeRef}
+                title={currentServer.name || `${title} Episode ${episodeNumber || ""}`}
+                usingProxySegments={false}
+                onFatalError={() => setJwMode("embed")}
+                onEnded={() => {
+                  if (autoplayNext && nextEpUrl) window.location.href = nextEpUrl;
+                }}
+              />
+            ) : jwMode === "embed" && embedSrc ? (
+              <iframe
+                ref={iframeRef}
+                key={`jw-embed-${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={currentServer.name || `${siteName} Video Player`}
+                className="h-full w-full border-0"
+                referrerPolicy="origin"
+                sandbox={IFRAME_SANDBOX}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                allowFullScreen
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-black p-4 text-center">
+                <div className="h-9 w-9 animate-spin rounded-full border-2 border-orange-500 border-t-transparent" />
+                <p className="text-xs font-bold text-zinc-200">Connecting clean HD stream…</p>
               </div>
             )
           ) : isDmServer && dmMode === "direct" ? (
@@ -1580,6 +1699,7 @@ export default function VideoPlayer({
               title={currentServer.name || `${siteName} Video Player`}
               className="h-full w-full border-0"
               referrerPolicy="origin"
+                sandbox={IFRAME_SANDBOX}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
               allowFullScreen
             />
