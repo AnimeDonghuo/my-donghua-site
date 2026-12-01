@@ -186,6 +186,12 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **MEGA:** every MEGA shape (`mega.nz/file/<id>#KEY`, old `mega.nz/#!<id>!<KEY>`,
+  `…/folder/<id>#KEY`, `mega.co.nz`) is rewritten to `mega.nz/embed/<id>#KEY` on save **and** on
+  render — the `/file/` form is what produced MEGA's "Content not found". A link without its key
+  now shows an explanation + *Open on MEGA* instead of a black box.
+- **MEGA is only scraped from `animixplay.com`, `animix.com.in` and `aniwaves.org`** (those pages
+  publish MEGA mirrors next to their players). On any other source a MEGA link is ignored.
 - **APK line:** every announcement ends with `⬇ DOWNLOAD APK: <link>` (Telegram setting → site
   `apkFileUrl` → site `apkDownloadUrl` → `<site>/download`), range posts included. "Download Link"
   in the status line still means the *episode's* download link.

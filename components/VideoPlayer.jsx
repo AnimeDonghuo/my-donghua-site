@@ -15,6 +15,8 @@ import {
   getOkRuVideoId,
   isOdyseeUrl,
   getJwMediaId,
+  isMegaUrl,
+  megaEmbedHasKey,
 } from "@/lib/embed-url";
 
 /**
@@ -1377,6 +1379,11 @@ export default function VideoPlayer({
     embedSrc = odyseeState.data.embedUrl;
   }
 
+  // MEGA: a share link without its decryption key renders MEGA's own
+  // "Content not found" page, which looks like a broken player. Say so clearly.
+  const isMegaServer = isMegaUrl(currentSrc);
+  const megaMissingKey = isMegaServer && !megaEmbedHasKey(embedSrc);
+
   // Build native stream payload for Rumble when in "direct" mode
   let rumbleStreamInfo = null;
   if (isRumbleServer && rumbleState.data) {
@@ -1798,6 +1805,28 @@ export default function VideoPlayer({
           </div>
         )}
       </div>
+
+      {/* MEGA needs its key + an embed URL: explain a failure instead of a black box */}
+      {isMegaServer && megaMissingKey && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-700/60 bg-amber-950/40 px-4 py-3 text-[12px] text-amber-200">
+          <span className="font-bold">MEGA link is incomplete.</span>
+          <span className="text-amber-300/90">
+            This link has no decryption key, so MEGA answers “Content not found”. Use the full share
+            link (<code className="text-amber-100">mega.nz/file/…#KEY</code>) — it is converted to an
+            embed link automatically.
+          </span>
+          {embedSrc && (
+            <a
+              href={embedSrc}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ml-auto rounded-lg border border-amber-600/60 px-3 py-1 font-bold text-amber-100 hover:bg-amber-900/40"
+            >
+              Open on MEGA ↗
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Player Toolbar: Server Select Dropdown & Interactive Controls */}
       <div className="flex flex-col gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 lg:flex-row lg:items-center lg:justify-between shadow-lg">
