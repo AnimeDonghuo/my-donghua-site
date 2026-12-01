@@ -160,6 +160,7 @@ export default function AdminPage() {
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
   // Which post these episodes belong to (search an existing show or create one).
   const [seriesShowInLatest, setSeriesShowInLatest] = useState(false);
+  const [seriesRangeAnnounce, setSeriesRangeAnnounce] = useState(true);
   const [seriesTarget, setSeriesTarget] = useState(null); // { slug, title }
   const [seriesTargetQuery, setSeriesTargetQuery] = useState("");
   const [seriesTargetMatches, setSeriesTargetMatches] = useState([]);
@@ -1199,11 +1200,42 @@ export default function AdminPage() {
         // eslint-disable-next-line no-await-in-loop
         const report = await handleBatchImport(prepared, {
           hideFromLatest: !seriesShowInLatest,
+          // One post for the whole run instead of a post per episode.
+          announce: batchAnnounce && !seriesRangeAnnounce,
         });
         created += Number(report?.created || 0);
         failed += Number(report?.failed || 0);
         if (Array.isArray(report?.results)) allResults.push(...report.results);
       }
+      // ONE Telegram post covering the whole run, linked to the series page.
+      const announcedSlug =
+        picked?.slug ||
+        allResults.find((r) => r?.ok && r?.seriesSlug)?.seriesSlug ||
+        seriesInfo?.seriesSlug ||
+        "";
+      const createdNumbers = allResults.filter((r) => r?.ok).map((r) => Number(r.episodeNumber));
+      if (batchAnnounce && seriesRangeAnnounce && announcedSlug && createdNumbers.length) {
+        try {
+          const res = await fetch("/api/admin/batch-animexin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "announce-range",
+              slug: announcedSlug,
+              numbers: createdNumbers,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (data?.telegram?.success) {
+            notify(`Announced Episodes ${data.range} in one post.`, "success");
+          } else if (data?.error || data?.telegram?.error) {
+            notify(data.error || data.telegram.error, "info");
+          }
+        } catch {
+          // the episodes are already live; only the announcement failed
+        }
+      }
+
       // One combined report for the whole run (not just the last chunk).
       setBatchReport({ created, failed, results: allResults });
       notify(
@@ -1472,7 +1504,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           mode: "import",
           items,
-          announce: batchAnnounce,
+          announce: options.announce !== undefined ? options.announce : batchAnnounce,
           autoMetadata: batchMeta,
           hideFromLatest: options.hideFromLatest === true,
         }),
@@ -4677,11 +4709,23 @@ export default function AdminPage() {
                   />
                   Show in Latest Releases
                 </label>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-emerald-300">
+                  <input
+                    type="checkbox"
+                    checked={seriesRangeAnnounce}
+                    onChange={(e) => setSeriesRangeAnnounce(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-800 text-emerald-500 focus:ring-0"
+                  />
+                  One post for the range
+                </label>
               </div>
 
               <p className="text-[10px] text-zinc-500">
                 Leave <strong>Show in Latest Releases</strong> unticked for old episodes (mass batch /
                 backfill): they are added to the post but never pushed to the home page as “new”.
+                <br />
+                <strong>One post for the range</strong> sends a single Telegram message such as
+                “Episodes 1-60” linking to the series page, instead of one post per episode.
               </p>
 
               {seriesInfo && (

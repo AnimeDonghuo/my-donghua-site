@@ -186,6 +186,10 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **One Telegram post for a whole run:** with **One post for the range** ticked (default in the mass
+  panel) a 1-60 run sends a single message — `🟡 Episodes: 1-60` — whose button/link points at the
+  **series page** (`/series/<slug>`), not at each episode. Untick it if you really want one post per
+  episode. Nothing is posted when **Post to Telegram** is off.
 - **Mass-batch episodes are hidden from Latest Releases by default:** the mass panel has a
   **Show in Latest Releases** tick-box (off by default). Episodes imported by a batch run are stored
   with `hiddenFromLatest: true`, so adding ep 1-200 to an old show never pushes it to the home page,

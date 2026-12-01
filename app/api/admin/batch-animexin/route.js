@@ -18,6 +18,28 @@ import { publicError } from "@/lib/public-data";
 import { canonicalServerName } from "@/lib/server-names";
 import { fetchBestMetadata, searchMetadata } from "@/lib/metadata-importer";
 
+/** [1,2,3,60] -> "1-3, 60" (compact label used by the range announcement). */
+function formatEpisodeRange(numbers = []) {
+  const nums = [...new Set((numbers || []).map((n) => Number(n)).filter((n) => n > 0))].sort(
+    (a, b) => a - b
+  );
+  if (!nums.length) return "";
+  const parts = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (let i = 1; i <= nums.length; i += 1) {
+    const current = nums[i];
+    if (current === prev + 1) {
+      prev = current;
+      continue;
+    }
+    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = current;
+    prev = current;
+  }
+  return parts.join(", ");
+}
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -451,6 +473,43 @@ export async function POST(request) {
           contentType: row.contentType === "movie" ? "movie" : "series",
         }));
       return NextResponse.json({ ok: true, results });
+    }
+
+    /**
+     * ONE Telegram post for a whole batch: "Episodes: 1-60" linking to the series
+     * page (not 60 separate episode posts).
+     */
+    if (mode === "announce-range") {
+      const slug = String(body.slug || "").trim();
+      const numbers = Array.isArray(body.numbers) ? body.numbers : [];
+      if (!slug || !numbers.length) {
+        return NextResponse.json({ error: "slug and numbers are required." }, { status: 400 });
+      }
+      await connectDB();
+      const series = await Series.findOne({ slug }).lean();
+      if (!series) return NextResponse.json({ error: "Series not found." }, { status: 404 });
+
+      const range = formatEpisodeRange(numbers);
+      if (!range) return NextResponse.json({ error: "No episode numbers supplied." }, { status: 400 });
+
+      const hasDownload = hasRealDownloadLinks(
+        series.downloadServers,
+        ...(Array.isArray(series.episodes) ? series.episodes.map((ep) => ep?.downloadServers) : [])
+      );
+      const telegram = await sendTelegramAnnouncement({
+        title: series.title,
+        season: series.totalSeasons || 1,
+        totalEpisodes: numbers.length,
+        subtitle: series.subtitle || "English",
+        quality: series.quality || "1080p",
+        posterUrl: series.cover,
+        contentType: series.contentType === "movie" ? "movie" : "series",
+        seriesSlug: series.slug,
+        hasDownload,
+        episodeRange: range,
+        linkLabel: "Watch the full series",
+      });
+      return NextResponse.json({ ok: true, range, telegram });
     }
 
     if (mode === "import") {
