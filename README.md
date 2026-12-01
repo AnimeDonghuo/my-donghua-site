@@ -169,6 +169,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   synopsis) with **🔍 Search free APIs** (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi) filling
   the fields before **💾 Save post**, which publishes it immediately. Every episode in the run is then
   attached to that post; episodes that already exist are still skipped untouched.
+- **Backfilled episodes are not "new":** if a lower-numbered episode is added after a higher one
+  already exists (e.g. a mass batch of ep 21-40 on a show already at 505), it is treated as a
+  backfill: it is **hidden from Latest Releases** and stamped with the show's existing upload time
+  instead of "now", so the old show never jumps back to the top. This also applies to episodes
+  already imported before the rule existed — no re-import needed.
 - **Defaults:** new posts and new episodes are created at **1080p**, subtitle **English**. The run
   summary shows the episodes as a compact range (`Episode 1-15`) and whether Telegram posted them.
 - **Language-labelled mirrors:** on some episodes the site names its servers only by language

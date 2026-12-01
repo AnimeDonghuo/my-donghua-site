@@ -647,6 +647,21 @@ export async function POST(request) {
           const overwriting = existingAction === "overwrite";
           const rowDownloads = cleanDownloads(item.downloadServers);
 
+          // Backfill stamp: an OLDER episode number added to a show that is already
+          // further ahead is not a new release. Give it the show's latest existing
+          // upload time instead of "now" so its age (and the catalogue ordering)
+          // stays truthful.
+          const existingNumbers = (series.episodes || [])
+            .filter((e) => !prev || Number(e.number) !== Number(episodeNumber))
+            .map((e) => Number(e.number) || 0);
+          const isBackfill = existingNumbers.some((n) => n > episodeNumber);
+          const existingTimes = (series.episodes || [])
+            .map((e) => (e?.addedAt ? new Date(e.addedAt).getTime() : NaN))
+            .filter((t) => Number.isFinite(t));
+          const seriesLatestAddedAt = existingTimes.length
+            ? new Date(Math.max(...existingTimes))
+            : null;
+
           const episodeData = {
             number: episodeNumber,
             season,
@@ -669,7 +684,11 @@ export async function POST(request) {
               : cleanDownloads(prev?.downloadServers),
             telegramAnnounced: prev?.telegramAnnounced || false,
             telegramMessageId: prev?.telegramMessageId || "",
-            addedAt: prev?.addedAt ? new Date(prev.addedAt) : new Date(),
+            addedAt: prev?.addedAt
+              ? new Date(prev.addedAt)
+              : isBackfill && seriesLatestAddedAt
+              ? seriesLatestAddedAt
+              : new Date(),
           };
 
           if (existingIdx >= 0) series.episodes[existingIdx] = episodeData;

@@ -493,7 +493,44 @@ export async function getLatestEpisodes(providedCatalog = null) {
     const maxT = rawTimes.length ? Math.max(...rawTimes) : 0;
     const allStampedTogether = eps.length > 1 && rawTimes.length === eps.length && maxT - minT <= 2000;
 
+    // ---- Backfilled episodes never count as a "Latest Release" ----------------
+    // If a LOWER-numbered episode was uploaded AFTER a higher-numbered one, the show
+    // was already up to date without it: the admin is backfilling old episodes
+    // (e.g. a mass batch of ep 21-40 on a show already at 505). Those must never
+    // push the series back to the top of Latest Releases.
+    const epKey = (ep) => `${Number(ep?.season || 1)}-${Number(ep?.number || 0)}`;
+    const backfilled = new Set();
+    if (eps.some((ep) => ep?.addedAt)) {
+      // Oldest -> newest; episodes with no timestamp count as "just added" so they
+      // can never hide a genuinely new episode.
+      const timeOf = (ep) =>
+        ep?.addedAt ? new Date(ep.addedAt).getTime() : Number.POSITIVE_INFINITY;
+      const ascending = [...eps].sort((a, b) => {
+        const ta = timeOf(a);
+        const tb = timeOf(b);
+        if (ta !== tb) return ta - tb;
+        return Number(a?.number || 0) - Number(b?.number || 0);
+      });
+      let highestBefore = 0;
+      let i = 0;
+      while (i < ascending.length) {
+        const stamp = timeOf(ascending[i]);
+        let j = i;
+        while (j < ascending.length && timeOf(ascending[j]) === stamp) j += 1;
+        const group = ascending.slice(i, j);
+        // Anything numbered BELOW a higher episode that already existed is a backfill.
+        group.forEach((ep) => {
+          if (Number(ep?.number || 0) < highestBefore) backfilled.add(epKey(ep));
+        });
+        group.forEach((ep) => {
+          highestBefore = Math.max(highestBefore, Number(ep?.number || 0));
+        });
+        i = j;
+      }
+    }
+
     eps.forEach((ep) => {
+      if (backfilled.has(epKey(ep))) return;
       const epOrderOffset = Number(ep.season || 1) * 100000 + Number(ep.number || 0);
       const explicitTime = ep?.addedAt ? new Date(ep.addedAt).getTime() : NaN;
 
