@@ -161,6 +161,10 @@ export default function AdminPage() {
   // Which post these episodes belong to (search an existing show or create one).
   const [seriesShowInLatest, setSeriesShowInLatest] = useState(false);
   const [seriesRangeAnnounce, setSeriesRangeAnnounce] = useState(true);
+  // Optional download link applied to every episode of a run. `{ep}` is replaced
+  // with the episode number, so 100 episodes need one template instead of 100 rows.
+  const [seriesDlTemplate, setSeriesDlTemplate] = useState("");
+  const [seriesDlLabel, setSeriesDlLabel] = useState("1080p");
   const [seriesTarget, setSeriesTarget] = useState(null); // { slug, title }
   const [seriesTargetQuery, setSeriesTargetQuery] = useState("");
   const [seriesTargetMatches, setSeriesTargetMatches] = useState([]);
@@ -1187,14 +1191,35 @@ export default function AdminPage() {
         const rows = await fetchScanRows(
           slice.map((ep) => ({ url: ep.url, altUrls: ep.altUrls || [], number: ep.number }))
         );
-        const prepared = rows.map((row) => ({
-          ...row,
-          seriesTitle: title || row.seriesTitle,
-          seriesSlug: picked?.slug || seriesInfo?.seriesSlug || row.seriesSlug,
-          targetSlug: picked?.slug || "",
-          quality: row.quality || "1080p",
-          subtitle: row.subtitle || "English",
-        }));
+        const dlTemplate = seriesDlTemplate.trim();
+        const prepared = rows.map((row) => {
+          const epNumber = Number(row.episodeNumber) || 0;
+          const dlUrl = dlTemplate
+            ? dlTemplate.replace(/\{ep\}/gi, String(epNumber))
+            : "";
+          return {
+            ...row,
+            seriesTitle: title || row.seriesTitle,
+            seriesSlug: picked?.slug || seriesInfo?.seriesSlug || row.seriesSlug,
+            targetSlug: picked?.slug || "",
+            quality: row.quality || "1080p",
+            subtitle: row.subtitle || "English",
+            // Only real links: no placeholder row is ever invented.
+            downloadServers:
+              dlUrl && /^https?:\/\/|^tg:\/\//i.test(dlUrl)
+                ? [
+                    {
+                      name: seriesDlLabel.trim() || "Download",
+                      url: dlUrl,
+                      quality: seriesDlLabel.trim() || "1080p",
+                      type: /^tg:\/\//i.test(dlUrl) ? "telegram" : "direct",
+                      format: "MKV",
+                      size: "",
+                    },
+                  ]
+                : [],
+          };
+        });
         setBatchRows(prepared);
         setBatchCursor(0);
         // eslint-disable-next-line no-await-in-loop
@@ -4655,6 +4680,31 @@ export default function AdminPage() {
                     max={100}
                     value={seriesLimit}
                     onChange={(e) => setSeriesLimit(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                <div>
+                  <label className={labelClass}>Download link for every episode (optional)</label>
+                  <input
+                    value={seriesDlTemplate}
+                    onChange={(e) => setSeriesDlTemplate(e.target.value)}
+                    placeholder="https://t.me/yourchannel/{ep}  or  https://dl.example/ep-{ep}.mkv"
+                    className={inputClass}
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    <code className="text-sky-300">{"{ep}"}</code> becomes the episode number (501, 502…).
+                    Leave empty to publish players only — a download button is never invented.
+                  </p>
+                </div>
+                <div>
+                  <label className={labelClass}>Download label</label>
+                  <input
+                    value={seriesDlLabel}
+                    onChange={(e) => setSeriesDlLabel(e.target.value)}
+                    placeholder="1080p"
                     className={inputClass}
                   />
                 </div>

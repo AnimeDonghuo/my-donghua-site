@@ -186,6 +186,14 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   config and plays the real HLS/MP4 in our own player — zero ads, zero redirects. If a stored link is
   the *page* that hosts the JW player, that page is fetched once and the real manifest is taken out
   of it (public hosts only, no SSRF).
+- **Download links:** nothing invents them, but a batch can attach them: the mass panel has
+  **Download link for every episode (optional)** with an `{ep}` placeholder
+  (`https://t.me/channel/{ep}` → 501, 502, …) plus a label (1080p). Single episodes: **Content →
+  Episode Manager → episode → ⬇️ Download links**. Rows with no URL stay empty and the Download
+  panel stays hidden on the site.
+- **Poster fallback:** metadata comes from Shikimori first; if that entry has no poster the lookup
+  keeps going and borrows the cover/banner from **AniList**, then Bangumi. A strong Shikimori match
+  *with* a poster still costs just one request.
 - **One Telegram post for a whole run:** with **One post for the range** ticked (default in the mass
   panel) a 1-60 run sends a single message — `🟡 Episodes: 1-60` — whose button/link points at the
   **series page** (`/series/<slug>`), not at each episode. Untick it if you really want one post per
