@@ -153,11 +153,11 @@ async function dmDiscoverPlayerIdUrl(videoId, slug = "") {
   return null;
 }
 
-/** Phones/tablets only — a touchscreen laptop must not fullscreen on click. */
-function isMobileTouch() {
+/** Only true on a touch device held upright — a desktop must never be rotated. */
+function needsCssRotation() {
   if (typeof window === "undefined") return false;
-  const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
-  return Boolean(coarse && window.innerWidth <= 1024);
+  const touch = window.matchMedia?.("(pointer: coarse)")?.matches;
+  return Boolean(touch && window.innerHeight > window.innerWidth);
 }
 
 /**
@@ -715,7 +715,7 @@ export default function VideoPlayer({
   });
 
   const rotateBusyRef = useRef(false);
-  const [rotateArmed, setRotateArmed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [cssRotate, setCssRotate] = useState(false);
 
   const iframeRef = useRef(null);
@@ -735,10 +735,6 @@ export default function VideoPlayer({
    * If the browser has no orientation lock (iOS Safari), the shell is rotated
    * with CSS instead, which still gives a full landscape video.
    */
-  useEffect(() => {
-    if (isMobileTouch()) setRotateArmed(true);
-  }, []);
-
   useEffect(() => {
     let locked = false;
 
@@ -768,10 +764,11 @@ export default function VideoPlayer({
 
     const handleFullscreenChange = () => {
       const el = document.fullscreenElement || document.webkitFullscreenElement || null;
+      setIsFullscreen(Boolean(el));
       if (el) {
         lockLandscape().then((ok) => {
           if (!ok && (document.fullscreenElement || document.webkitFullscreenElement)) {
-            setCssRotate(true);
+            setCssRotate(needsCssRotation());
           }
         });
         return;
@@ -779,7 +776,6 @@ export default function VideoPlayer({
       unlockOrientation();
       setCssRotate(false);
       // Re-arm the tap layer so the next tap rotates again.
-      if (isMobileTouch()) setTimeout(() => setRotateArmed(true), 500);
     };
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -792,7 +788,7 @@ export default function VideoPlayer({
     };
   }, []);
 
-  /** First tap anywhere on the video -> fullscreen + landscape. */
+  /** Fullscreen / landscape toggle used by the player's own button. */
   const enterLandscapeFullscreen = async () => {
     if (rotateBusyRef.current) return;
     rotateBusyRef.current = true;
@@ -801,7 +797,6 @@ export default function VideoPlayer({
     }, 1200);
 
     const shell = playerShellRef.current;
-    setRotateArmed(false);
     if (!shell) return;
 
     const alreadyFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
@@ -825,10 +820,10 @@ export default function VideoPlayer({
     } catch {
       // ignore
     }
-    // Rotate with CSS only when we are actually fullscreen (otherwise the player
-    // would cover the whole page with no way back).
+    // CSS rotation is a phone fallback only (iOS has no orientation lock) and only
+    // while fullscreen is really active — otherwise the player could cover the page.
     const inFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    if (!locked && inFullscreen) setCssRotate(true);
+    if (!locked && inFullscreen) setCssRotate(needsCssRotation());
   };
 
   useEffect(() => {
@@ -1449,17 +1444,6 @@ export default function VideoPlayer({
     };
   }
 
-  // True while a real player surface (iframe/video) is on screen — the tap layer
-  // must never sit on top of the "switch server" / reload buttons.
-  const playerReady = Boolean(
-    currentServer &&
-      !okruState.loading &&
-      !rumbleState.loading &&
-      !odyseeState.loading &&
-      !jwState.loading &&
-      !dmDirectState.loading
-  );
-
   function handleMidStreamRefresh() {
     if (autoRefreshCount < 4) {
       setAutoRefreshCount((c) => c + 1);
@@ -1519,22 +1503,7 @@ export default function VideoPlayer({
             : undefined
         }
       >
-        {rotateArmed && currentServer && playerReady ? (
-          <div
-            role="presentation"
-            aria-hidden="true"
-            onPointerDown={(e) => {
-              e.preventDefault();
-              enterLandscapeFullscreen();
-            }}
-            onClick={(e) => {
-              e.preventDefault();
-              enterLandscapeFullscreen();
-            }}
-            className="absolute inset-0 z-40 cursor-pointer"
-            title="Tap to watch in landscape"
-          />
-        ) : null}
+
         {currentServer ? (
           isDirectVideoFile(currentSrc) ? (
             <video
@@ -1927,6 +1896,16 @@ export default function VideoPlayer({
           >
             <span>↻</span>
             <span>Reload</span>
+          </button>
+
+          {/* Fullscreen / Landscape */}
+          <button
+            onClick={handleToggleFullscreen}
+            className="flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800 hover:text-white transition"
+            title={isFullscreen ? "Exit fullscreen" : "Fill the screen with the player (landscape)"}
+          >
+            <span>{isFullscreen ? "⤡" : "⛶"}</span>
+            <span>{isFullscreen ? "Exit" : "Fullscreen"}</span>
           </button>
 
           {/* Autoplay Toggle */}

@@ -169,11 +169,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram �
   synopsis) with **🔍 Search free APIs** (AniList / MyAnimeList / Kitsu / Shikimori / Bangumi) filling
   the fields before **💾 Save post**, which publishes it immediately. Every episode in the run is then
   attached to that post; episodes that already exist are still skipped untouched.
-- **Tap to rotate (no buttons):** on phones/tablets the first tap on the video puts the player into
-  fullscreen and locks the screen to landscape; the invisible tap layer then removes itself so the
-  player's own controls work, and it re-arms when you leave fullscreen. Browsers without an
-  orientation lock (iOS Safari) get the same result from a CSS rotation, and only while fullscreen
-  is actually active, so the player can never take over the page.
+- **Fullscreen button:** the player row has a **⛶ Fullscreen** button (next to *Reload*). It puts the
+  **player** — never the site — into fullscreen and locks the screen to landscape, so the player's own
+  settings/quality controls keep working normally. Press it again (now labelled *Exit*) to leave. On
+  phones held upright without an orientation lock (iOS) the player is rotated with CSS instead, and
+  only while fullscreen is genuinely active, so nothing can take over the page.
 - **Long shows stay fast:** the series page and the watch page no longer render one card/chip per
   episode. Both show the **newest few** (5 cards / 12 chips) plus **10-episode batches**
   (`1-10`, `11-20`, …); picking a batch renders only those ten. A 500-episode series therefore
