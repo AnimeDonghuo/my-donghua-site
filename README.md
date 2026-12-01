@@ -201,7 +201,11 @@ each episode's players, creates/merges the episodes and posts them to Telegram â
   `private, no-store`), JWTs are verified with `algorithms: ["HS256"]`, login requires JSON and is
   locked out per IP and globally, and the CSP has no `unsafe-eval`, no `https:` in script/style/font
   and an explicit `frame-src` allowlist. Player endpoints only accept proxy URLs that already exist
-  in our own proxy pool (SSRF guard).
+  in our own proxy pool, and every outbound streaming fetch re-validates redirect hops so a 302 to
+  localhost/RFC1918/metadata is refused (SSRF guard, `lib/url-safety.js`). The client address comes
+  from `lib/client-ip.js`: `CF-Connecting-IP` is honoured only when `CF-Ray` proves Cloudflare,
+  otherwise the right-most `X-Forwarded-For` hop (the one the edge appended) is used, so a spoofed
+  header cannot reset a rate limit or ban somebody else's IP.
 - **Honeypot false positives & owner recovery:** `/admin`, `/api/admin/*` and `/api/publish` are never
   decoyed, a player-API hit only bans the player APIs (not the whole site), a missing client IP is
   never banned (so one bad request can't decoy the site for everyone), and `?shield=off` clears the

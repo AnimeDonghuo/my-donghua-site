@@ -254,6 +254,12 @@ export function middleware(request) {
     pathname.startsWith("/api/admin/") &&
     !["GET", "HEAD", "OPTIONS"].includes(request.method)
   ) {
+    // Browsers always label a cross-site request, even when a form post carries
+    // no Origin header at all — so the fetch metadata is checked first.
+    const fetchSite = (request.headers.get("sec-fetch-site") || "").toLowerCase();
+    if (fetchSite === "cross-site") {
+      return NextResponse.json({ error: "Cross-origin admin request blocked" }, { status: 403 });
+    }
     const origin = request.headers.get("origin");
     // The real Host header is the authority: X-Forwarded-Host is only a fallback,
     // so a spoofed proxy header cannot whitelist a foreign Origin.
@@ -273,7 +279,7 @@ export function middleware(request) {
 
   // Admin API responses are authenticated: never let a CDN or the browser cache
   // them (the settings endpoint can contain the publishing key for an admin).
-  if (isAdminApi) {
+  if (isAdminApi || pathname.startsWith("/api/publish")) {
     response.headers.set("Cache-Control", "private, no-store, max-age=0, must-revalidate");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }

@@ -31,19 +31,19 @@ export async function GET(request) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       }
       if (!conn) {
-        return NextResponse.json({
-          comments: [...memoryComments].reverse(),
-          isAdmin: true,
-        });
+        return NextResponse.json(
+          { comments: [...memoryComments].reverse(), isAdmin: true },
+          { headers: { "Cache-Control": "private, no-store" } }
+        );
       }
       const rows = await Comment.find()
         .sort({ createdAt: -1 })
         .limit(150)
         .lean();
-      return NextResponse.json({
-        comments: rows.map((c) => ({ ...c, _id: String(c._id) })),
-        isAdmin: true,
-      });
+      return NextResponse.json(
+        { comments: rows.map((c) => ({ ...c, _id: String(c._id) })), isAdmin: true },
+        { headers: { "Cache-Control": "private, no-store" } }
+      );
     }
 
     if (!slug || !ep) {

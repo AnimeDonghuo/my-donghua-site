@@ -114,6 +114,42 @@ async function runTests() {
   const emptyReq = { cookies: { get: () => undefined }, headers: { get: () => null } };
   assert((await isAdmin(emptyReq)) === false, "Anonymous request is not admin");
 
+  // 5. Client-IP resolution (rate-limit / ban key spoofing)
+  console.log("\n5. Testing Client-IP Resolution (header spoofing):");
+  const { resolveClientIp } = await import("../lib/client-ip.js");
+  const hdr = (o) => ({ get: (k) => o[k.toLowerCase()] ?? null });
+  assert(resolveClientIp(hdr({ "x-forwarded-for": "1.2.3.4, 198.51.100.9" })) === "198.51.100.9", "Spoofed left-most X-Forwarded-For entry is ignored (edge hop wins)");
+  assert(resolveClientIp(hdr({ "x-forwarded-for": "198.51.100.9, 10.0.0.5" })) === "198.51.100.9", "Internal proxy hop falls back to the public entry");
+  assert(resolveClientIp(hdr({ "x-forwarded-for": "198.51.100.9", "cf-connecting-ip": "7.7.7.7" })) === "198.51.100.9", "CF-Connecting-IP ignored without CF-Ray (direct request)");
+  assert(resolveClientIp(hdr({ "x-forwarded-for": "198.51.100.9", "cf-connecting-ip": "7.7.7.7", "cf-ray": "8abc" })) === "7.7.7.7", "CF-Connecting-IP trusted behind a real Cloudflare edge");
+  assert(resolveClientIp(hdr({ "x-forwarded-for": "<script>, ::::" })) === "0.0.0.0", "Junk header never becomes a limiter key");
+
+  // 6. SSRF guards for the player proxy routes
+  console.log("\n6. Testing SSRF Guards:");
+  const { assertPublicTarget, looksInternalUrl } = await import("../lib/url-safety.js");
+  const blockedTargets = [
+    "http://127.0.0.1/",
+    "http://localhost:3000/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/",
+    "http://10.0.0.7/",
+    "http://192.168.1.1/",
+    "http://172.16.5.4/",
+    "file:///etc/passwd",
+    "http://metadata.google.internal/",
+  ];
+  let allBlocked = true;
+  for (const target of blockedTargets) {
+    try {
+      await assertPublicTarget(target);
+      allBlocked = false;
+    } catch {}
+  }
+  assert(allBlocked, "Localhost / RFC1918 / metadata / non-http targets are refused");
+  assert(looksInternalUrl("http://127.0.0.1:3128") === true, "Loopback proxy URL flagged");
+  assert(looksInternalUrl("socks5://proxy.example.com") === true, "Non-http proxy scheme flagged");
+  assert(looksInternalUrl("http://proxy.example.com:8080") === false, "Public http proxy URL allowed");
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
