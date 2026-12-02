@@ -169,6 +169,7 @@ function NativeStreamVideo({
   onRequestProxySegments,
   usingProxySegments,
   onEnded,
+  qualityHost,
 }) {
   const hlsRef = useRef(null);
   const qualityMenuRef = useRef(null);
@@ -537,9 +538,13 @@ function NativeStreamVideo({
         ))}
       </video>
 
-      {/* Custom Dark Quality Popover for HLS Streams (works identically on Desktop & Mobile!) */}
-      {!isMp4ListMode && levels.length > 1 && (
-        <div ref={qualityMenuRef} className="absolute top-3 right-3 z-30">
+      {/* Quality selector.
+          It is rendered into the action row (never on top of the video): an
+          absolutely positioned chip over the player sits exactly where the
+          browser's own control bar lives, and covers the volume (speaker) and
+          fullscreen buttons on phones. */}
+      {qualityHost && !isMp4ListMode && levels.length > 1 && createPortal(
+        <div ref={qualityMenuRef} className="relative">
           <button
             type="button"
             aria-label="Select video quality"
@@ -556,7 +561,7 @@ function NativeStreamVideo({
           </button>
 
           {qualityMenuOpen && (
-            <div className="mt-1.5 min-w-[130px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
+            <div className="absolute left-0 top-full z-40 mt-1.5 min-w-[130px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
               <button
                 type="button"
                 onClick={() => handleHlsQualityChange(-1)}
@@ -586,12 +591,13 @@ function NativeStreamVideo({
               ))}
             </div>
           )}
-        </div>
+        </div>,
+        qualityHost
       )}
 
-      {/* Custom Dark Quality Popover for OK.ru & Rumble Multi-MP4 Streams */}
-      {isMp4ListMode && mp4Qualities.length > 1 && (
-        <div ref={qualityMenuRef} className="absolute top-3 right-3 z-30">
+      {/* Quality selector for OK.ru & Rumble multi-MP4 streams — same portal, same reason. */}
+      {qualityHost && isMp4ListMode && mp4Qualities.length > 1 && createPortal(
+        <div ref={qualityMenuRef} className="relative">
           <button
             type="button"
             aria-label="Select MP4 quality"
@@ -604,7 +610,7 @@ function NativeStreamVideo({
           </button>
 
           {qualityMenuOpen && (
-            <div className="mt-1.5 min-w-[140px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
+            <div className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950/95 p-1 shadow-2xl backdrop-blur-md">
               {mp4Qualities.map((q, idx) => {
                 const labelText = formatMp4Label(q, idx);
                 const isSelected = selectedLevel === idx;
@@ -626,7 +632,8 @@ function NativeStreamVideo({
               })}
             </div>
           )}
-        </div>
+        </div>,
+        qualityHost
       )}
     </div>
   );
@@ -713,6 +720,9 @@ export default function VideoPlayer({
 
   const rotateBusyRef = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // Host element in the action row where the quality selector is rendered, so it
+  // never floats on top of the video (and its native control bar).
+  const [qualityHost, setQualityHost] = useState(null);
 
   const iframeRef = useRef(null);
   const nativeVideoRef = useRef(null);
@@ -720,56 +730,29 @@ export default function VideoPlayer({
   const playerShellRef = useRef(null);
 
   /**
-   * Tap-to-rotate (landscape fullscreen) — no buttons, no extra UI.
+   * Fullscreen state tracking.
    *
-   * Cross-origin players swallow taps inside their own iframe, so the parent
-   * never learns about them. A transparent layer over the video captures the
-   * FIRST tap on touch devices, puts our own player shell into fullscreen and
-   * locks the screen to landscape. It then removes itself so the player's real
-   * controls work normally; it comes back when fullscreen is left.
-   *
-   * If the browser has no orientation lock (iOS Safari), the shell is rotated
-   * with CSS instead, which still gives a full landscape video.
+   * The old implementation tried a transparent "tap-to-rotate" layer over the
+   * video and a CSS rotation of the shell. Both are gone for good:
+   *  • a layer over the video eats the player's own control bar — the volume
+   *    (speaker) and fullscreen buttons stop responding or look overlapped;
+   *  • a CSS-rotated cross-origin iframe collapses its control bar.
+   * The only rotate/fullscreen affordance is the plain "Fullscreen" button in the
+   * action row, and it fullscreens the player shell (never the whole page).
    */
   useEffect(() => {
-    let locked = false;
-
-    const lockLandscape = async () => {
-      try {
-        const orientation = window.screen?.orientation;
-        if (orientation?.lock) {
-          await orientation.lock("landscape");
-          locked = true;
-          return true;
-        }
-      } catch {
-        // Desktop browsers, iOS Safari and un-permitted contexts simply ignore it.
-      }
-      return false;
-    };
-
-    const unlockOrientation = () => {
-      if (!locked) return;
-      try {
-        window.screen?.orientation?.unlock?.();
-      } catch {
-        // ignore
-      }
-      locked = false;
-    };
+    if (typeof document === "undefined") return undefined;
 
     const handleFullscreenChange = () => {
       const el = document.fullscreenElement || document.webkitFullscreenElement || null;
       setIsFullscreen(Boolean(el));
-      if (el) {
-        // Landscape lock where the browser supports it; otherwise fullscreen alone
-        // (rotating the shell with CSS made the embedded control bar collapse).
-        lockLandscape();
-        return;
+      if (!el) {
+        try {
+          window.screen?.orientation?.unlock?.();
+        } catch {
+          // ignore — not supported / not permitted
+        }
       }
-      unlockOrientation();
-      setCssRotate(false);
-      // Re-arm the tap layer so the next tap rotates again.
     };
 
     document.addEventListener("fullscreenchange", handleFullscreenChange);
@@ -778,11 +761,15 @@ export default function VideoPlayer({
     return () => {
       document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
-      unlockOrientation();
+      try {
+        window.screen?.orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
     };
   }, []);
 
-  /** Fullscreen / landscape toggle used by the player's own button. */
+  /** Puts the player shell into fullscreen and asks for landscape (best effort). */
   const enterLandscapeFullscreen = async () => {
     if (rotateBusyRef.current) return;
     rotateBusyRef.current = true;
@@ -793,31 +780,40 @@ export default function VideoPlayer({
     const shell = playerShellRef.current;
     if (!shell) return;
 
-    const alreadyFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    if (!alreadyFullscreen) {
-      const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
-      if (request) {
-        try {
-          await request.call(shell, { navigationUI: "hide" });
-        } catch {
-          // fullscreen can be refused (embedded preview, desktop policy)
-        }
+    const request = shell.requestFullscreen || shell.webkitRequestFullscreen;
+    if (typeof request === "function") {
+      try {
+        await request.call(shell, { navigationUI: "hide" });
+      } catch {
+        // Fullscreen can be refused (iOS Safari on iPhone, desktop policy, iframe
+        // without allow="fullscreen"). Fall through to the native-video path.
       }
     }
 
-    let locked = false;
+    // iOS Safari has no element fullscreen; the <video> element can still go
+    // fullscreen through its own API, which gives the user a real landscape view.
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      const video = nativeVideoRef.current;
+      if (video && typeof video.webkitEnterFullscreen === "function") {
+        try {
+          video.webkitEnterFullscreen();
+        } catch {
+          // ignore
+        }
+      } else {
+        setShareToast("Fullscreen is not available in this browser.");
+        setTimeout(() => setShareToast(""), 3000);
+        return;
+      }
+    }
+
     try {
       if (window.screen?.orientation?.lock) {
         await window.screen.orientation.lock("landscape");
-        locked = true;
       }
     } catch {
-      // ignore
+      // Not supported / not permitted (desktop, iOS) — the OS handles rotation.
     }
-    // No CSS rotation: a rotated cross-origin iframe makes Dailymotion collapse its
-    // own control bar (volume slider unreachable). Fullscreen + the OS rotation is
-    // always safe.
-    void locked;
   };
 
   /** Button: fill the screen with the player (never the whole site) + landscape. */
@@ -1532,6 +1528,7 @@ export default function VideoPlayer({
           ) : isOkruServer ? (
             okruMode === "direct" && okruStreamInfo ? (
               <NativeStreamVideo
+                qualityHost={qualityHost}
                 key={`okru-direct-${okruVideoId}-${reloadNonce}`}
                 streamInfo={okruStreamInfo}
                 videoRef={nativeVideoRef}
@@ -1597,6 +1594,7 @@ export default function VideoPlayer({
           ) : isRumbleServer ? (
             rumbleMode === "direct" && rumbleStreamInfo ? (
               <NativeStreamVideo
+                qualityHost={qualityHost}
                 key={`rumble-direct-${rumbleState.data?.embedId}-${reloadNonce}`}
                 streamInfo={rumbleStreamInfo}
                 videoRef={nativeVideoRef}
@@ -1651,6 +1649,7 @@ export default function VideoPlayer({
           ) : isOdyseeServer ? (
             odyseeMode === "direct" && odyseeStreamInfo ? (
               <NativeStreamVideo
+                qualityHost={qualityHost}
                 key={`odysee-direct-${odyseeState.data?.claimId || currentSrc}-${reloadNonce}`}
                 streamInfo={odyseeStreamInfo}
                 videoRef={nativeVideoRef}
@@ -1722,6 +1721,7 @@ export default function VideoPlayer({
           ) : isJwServer ? (
             jwMode === "direct" && jwStreamInfo ? (
               <NativeStreamVideo
+                qualityHost={qualityHost}
                 key={`jw-direct-${jwMediaId}-${reloadNonce}`}
                 streamInfo={jwStreamInfo}
                 videoRef={nativeVideoRef}
@@ -1754,6 +1754,7 @@ export default function VideoPlayer({
           ) : isDmServer && dmMode === "direct" ? (
             dmDirectState.streamInfo ? (
               <NativeStreamVideo
+                qualityHost={qualityHost}
                 key={`${dmId}-${reloadNonce}`}
                 streamInfo={dmDirectState.streamInfo}
                 videoRef={nativeVideoRef}
@@ -1917,8 +1918,13 @@ export default function VideoPlayer({
           )}
         </div>
 
-        {/* Action Controls: Reload, Autoplay, MiniPlayer, Share, MyList, Report */}
+        {/* Action Controls: Quality, Reload, Fullscreen, Autoplay, MiniPlayer, Share, MyList, Report */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Quality selector target (filled by NativeStreamVideo via portal). The
+              player itself stays overlay-free so the native speaker/fullscreen
+              controls are never covered. */}
+          <div ref={setQualityHost} className="contents" />
+
           {/* Reload Stream */}
           <button
             onClick={handleRefreshPlayer}

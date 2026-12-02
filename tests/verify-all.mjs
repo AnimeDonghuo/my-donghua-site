@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import http from "node:http";
 import { ProxyAgent, Pool, fetch as undiciFetch } from "undici";
 import { formatTelegramAnnouncement } from "../lib/telegram.js";
@@ -341,6 +342,31 @@ async function runTests() {
       !constantTimeEqual("abc", "abcd"),
     "Secret comparison is strict (empty never matches)"
   );
+
+  // 12. Player control contract (buttons exist, are wired, and nothing floats over the video)
+  console.log("\n12. Testing player control contract:");
+  const playerSrc = fs.readFileSync(new URL("../components/VideoPlayer.jsx", import.meta.url), "utf8");
+
+  assert(!/setCssRotate/.test(playerSrc), "No reference to the removed css-rotate state (used to throw on fullscreen exit)");
+  assert(
+    /onClick=\{handleToggleFullscreen\}/.test(playerSrc) && /function handleToggleFullscreen/.test(playerSrc),
+    "Fullscreen/rotate button is wired to its handler"
+  );
+  assert(
+    /qualityHost && !isMp4ListMode/.test(playerSrc) && /createPortal\(/.test(playerSrc),
+    "Quality selector is portalled into the action row instead of floating over the video"
+  );
+  assert(
+    !/className="absolute top-3 right-3 z-30"/.test(playerSrc),
+    "No player control is absolutely positioned over the video area (would cover the native speaker/fullscreen buttons)"
+  );
+  const bareHandlers = [...playerSrc.matchAll(/onClick=\{(\w+)\}/g)].map((m) => m[1]);
+  const definedHandlers = new Set([
+    ...playerSrc.matchAll(/function (\w+)\(/g),
+    ...playerSrc.matchAll(/const (\w+) = (?:async )?\(/g),
+  ].map((m) => m[1]));
+  const dangling = [...new Set(bareHandlers)].filter((name) => !definedHandlers.has(name));
+  assert(dangling.length === 0, `Every onClick handler resolves to a definition (dangling: ${dangling.join(", ") || "none"})`);
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
