@@ -467,6 +467,9 @@ async function runTests() {
   assert(isOwnInfrastructureUrl("https://app.animedonghua.nx.kg/browse"), "Own site is sweep-eligible");
   assert(!isOwnInfrastructureUrl("https://www.wishlink.com/share/679p7u"), "Third-party share links are not sweep-eligible");
   assert(!isOwnInfrastructureUrl("https://dailymotion.com.evil.test/"), "Look-alike domains are not sweep-eligible");
+  const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+  assert(/async function lcRunSweep\(targetUrl\)/.test(adminSrc), "One shared sweep runner is used by every sweep button");
+  assert(/lcRunSweep\(lcResult\.finalUrl\)/.test(adminSrc), "A refused link can still have its resolved destination swept");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
   assert(/mode === "all" && !sweepAllowed/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Sweep requests for other hosts are refused (403)");
   // 16. Stay-active check: wait, then re-request the same route

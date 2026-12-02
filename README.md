@@ -339,6 +339,13 @@ Two ways to run it:
   time; a proxy that fails is reported for that link only and stays usable everywhere
   else in the site.
 
+**Shortened links:** paste the shortener, press `Open link` — the chain is followed to
+the real destination. If that destination is one of our hosts (e.g. a
+`geo.dailymotion.com` embed), a green **🔁 Sweep the destination (host)** button
+appears: the sweep then runs against **the resolved destination**, so the shortener
+itself gets exactly one visit while your proxies are tested against the player host.
+The sweep summary also counts how many proxies **landed on a Dailymotion host**.
+
 **Scope of the sweep:** `Try all proxies` is accepted only for our own site, the
 player host (`*.dailymotion.com`) and the AnimeXin mirrors — i.e. "can my proxy pool
 reach the player / the mirror". A sweep against an arbitrary third-party link is

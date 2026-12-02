@@ -137,6 +137,45 @@ export default function AdminPage() {
   const [lcHold, setLcHold] = useState(true);
   const [lcCount, setLcCount] = useState("10");
   const lcAbortRef = useRef(false);
+
+  async function lcRunSweep(targetUrl) {
+    if (!targetUrl || lcAllBusy || lcBusy) return;
+    const saved = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
+    if (saved.length === 0) return;
+    const requested = Math.max(1, Math.min(60, Number(lcCount) || saved.length));
+    const list = saved.slice(0, requested);
+    lcAbortRef.current = false;
+    setLcAllBusy(true);
+    setLcAll([]);
+    setLcDest(null);
+    setLcSweepNote(`Sweeping ${list.length} prox${list.length === 1 ? "y" : "ies"} against ${targetUrl}…`);
+    const rows = [];
+    try {
+      for (const proxy of list) {
+        if (lcAbortRef.current) break;
+        try {
+          const res = await fetch("/api/admin/link-check", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: targetUrl, proxy, mode: "all", hold: lcHold ? 4000 : 0 }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (data?.sweepBlocked) {
+            setLcSweepNote(data.error || "Proxy sweep is not allowed for this link.");
+            break;
+          }
+          rows.push({ proxy, ...(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }) });
+        } catch (err) {
+          rows.push({ proxy, ok: false, error: err.message });
+        }
+        setLcAll([...rows]);
+        if (!lcAbortRef.current) await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    } finally {
+      setLcAllBusy(false);
+      setLcSweepNote("");
+    }
+  }
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
@@ -6836,43 +6875,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
               <button
                 type="button"
                 disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
-                onClick={async () => {
-                  const saved = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
-                  const requested = Math.max(1, Math.min(60, Number(lcCount) || saved.length));
-                  const list = saved.slice(0, requested);
-                  if (!lcUrl.trim() || list.length === 0 || lcAllBusy || lcBusy) return;
-                  lcAbortRef.current = false;
-                  setLcAllBusy(true);
-                  setLcResult(null);
-                  setLcAll([]);
-                  setLcDest(null);
-                  setLcSweepNote("");
-                  const rows = [];
-                  try {
-                    for (const proxy of list) {
-                      if (lcAbortRef.current) break;
-                      try {
-                        const res = await fetch("/api/admin/link-check", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ url: lcUrl.trim(), proxy, mode: "all", hold: lcHold ? 4000 : 0 }),
-                        });
-                        const data = await res.json().catch(() => ({}));
-                        if (data?.sweepBlocked) {
-                          setLcSweepNote(data.error || "Proxy sweep is not allowed for this link.");
-                          break;
-                        }
-                        rows.push({ proxy, ...(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }) });
-                      } catch (err) {
-                        rows.push({ proxy, ok: false, error: err.message });
-                      }
-                      setLcAll([...rows]);
-                      if (!lcAbortRef.current) await new Promise((resolve) => setTimeout(resolve, 1200));
-                    }
-                  } finally {
-                    setLcAllBusy(false);
-                  }
-                }}
+                onClick={() => lcRunSweep(lcUrl.trim())}
                 className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
               >
                 {lcAllBusy ? "Checking all…" : "🔁 Try all proxies"}
@@ -6968,6 +6971,17 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <p className="break-all font-mono text-[11px] text-emerald-300">Final: {lcResult.finalUrl}</p>
               )}
 
+              {lcResult.finalUrl && lcResult.multiProxyAllowed === false && (
+                <button
+                  type="button"
+                  disabled={lcAllBusy || lcBusy || (dmStatus?.proxies || []).length === 0}
+                  onClick={() => lcRunSweep(lcResult.finalUrl)}
+                  className="rounded-lg border border-emerald-800 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:border-emerald-500 disabled:opacity-50"
+                >
+                  🔁 Sweep the destination ({String(lcResult.finalUrl).replace(/^https?:\/\//, "").split("/")[0]})
+                </button>
+              )}
+
               {lcResult.finalUrl && (
                 <button
                   type="button"
@@ -7022,6 +7036,10 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 </span>
                 <span className="text-emerald-300">{lcAll.filter((r) => r.ok).length} reached the link</span>
                 <span className="text-red-300">{lcAll.filter((r) => !r.ok).length} failed</span>
+                <span className="text-sky-300">
+                  {lcAll.filter((r) => /(^|\.)dailymotion\.com/i.test(String(r.finalUrl || ""))).length} landed on a
+                  Dailymotion host
+                </span>
               </div>
               <div className="space-y-1.5">
                 {lcAll.map((row) => (
