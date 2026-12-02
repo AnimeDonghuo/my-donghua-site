@@ -327,11 +327,25 @@ Two ways to run it:
    player (`ProxyAgent` + connection-level peer checks). Only proxies already in the
    pool are accepted, so this can never be used as a generic open tunnel.
 
-`Check with saved proxies (max 10)` runs the same single check through up to ten
-proxies, one at a time with a 1.2 s gap (Koyeb free tier friendly), and reports
-**total checked / reached / failed** with each proxy's status and final URL. Failures
-are reported for that link only — a proxy that fails here stays usable everywhere
-else in the site.
+**Two proxy buttons:**
+
+- **🎲 Try 1 proxy** — picks one proxy from the pool and runs the check through it.
+- **🔁 Try all proxies** — runs one check per saved proxy, one at a time with a 1.2 s
+  gap (up to 60 per run, `■ Stop` cancels mid-run), and reports **checked / reached /
+  failed** with each proxy's HTTP status, latency and final URL. Stop the run at any
+  time; a proxy that fails is reported for that link only and stays usable everywhere
+  else in the site.
+
+**Scope of the sweep:** `Try all proxies` is accepted only for our own site, the
+player host (`*.dailymotion.com`) and the AnimeXin mirrors — i.e. "can my proxy pool
+reach the player / the mirror". A sweep against an arbitrary third-party link is
+refused with a 403, because N proxies visiting someone else's link is traffic
+inflation rather than a health check. Single checks (**Open link**, **🎲 Try 1
+proxy**) work for any link.
+
+After a check that redirects, **↗ Open the destination as well** performs a second,
+separate single check on the final URL, so you see both the link you pasted and where
+it lands — each one real request, nothing repeated in the background.
 
 API: `POST /api/admin/link-check` (`{ "url": "...", "proxy": "http://…" }`), admin
 cookie required, 40 checks/minute per IP, `Cache-Control: no-store`. All hops are

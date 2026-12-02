@@ -459,6 +459,16 @@ async function runTests() {
     globalThis.fetch = realFetch2;
   }
 
+  // 15. Link checker: proxy sweep is scoped to our own hosts
+  console.log("\n15. Testing link-checker sweep scope:");
+  const { isOwnInfrastructureUrl } = await import("../lib/link-check.js");
+  assert(isOwnInfrastructureUrl("https://geo.dailymotion.com/player/x8lr5.html?video=x"), "Player host is sweep-eligible");
+  assert(isOwnInfrastructureUrl("https://animexin.dev/series/x"), "Mirror host is sweep-eligible");
+  assert(isOwnInfrastructureUrl("https://app.animedonghua.nx.kg/browse"), "Own site is sweep-eligible");
+  assert(!isOwnInfrastructureUrl("https://www.wishlink.com/share/679p7u"), "Third-party share links are not sweep-eligible");
+  assert(!isOwnInfrastructureUrl("https://dailymotion.com.evil.test/"), "Look-alike domains are not sweep-eligible");
+  const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
+  assert(/mode === "all" && !sweepAllowed/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Sweep requests for other hosts are refused (403)");
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

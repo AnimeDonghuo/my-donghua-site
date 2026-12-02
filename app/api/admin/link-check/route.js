@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { inspectLink } from "@/lib/link-check";
+import { inspectLink, isOwnInfrastructureUrl } from "@/lib/link-check";
 import { isSavedPoolProxy } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
@@ -14,8 +14,11 @@ export const dynamic = "force-dynamic";
  * our own pool), follows its redirect chain the way a browser would, and returns
  * where it really lands.
  *
- * Body: { url: string, proxy?: string }
+ * Body: { url: string, proxy?: string, mode?: "single" | "all" }
  *   proxy must already exist in the saved pool (no arbitrary tunnels).
+ *   mode "all" (proxy sweep) is only accepted for our own site / player / mirror
+ *   hosts — see isOwnInfrastructureUrl. Sweeping a stranger's link with every proxy
+ *   would be traffic inflation, so it is refused there by design.
  */
 export async function POST(request) {
   if (!(await isAdmin(request))) {
@@ -40,6 +43,7 @@ export async function POST(request) {
 
   const rawUrl = String(body?.url || "").trim();
   const proxyUrl = String(body?.proxy || "").trim();
+  const mode = String(body?.mode || "single").toLowerCase();
 
   if (!rawUrl) {
     return NextResponse.json({ error: "Paste a link to check." }, { status: 400, headers: { "Cache-Control": "no-store" } });
@@ -51,6 +55,20 @@ export async function POST(request) {
     return NextResponse.json(
       { error: "Only http:// or https:// links can be checked." },
       { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const sweepAllowed = isOwnInfrastructureUrl(rawUrl);
+  if (mode === "all" && !sweepAllowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        sweepBlocked: true,
+        error:
+          "A proxy sweep is only allowed for our own site, player and mirror hosts. Single checks work for any link.",
+        chain: [],
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -66,5 +84,8 @@ export async function POST(request) {
   }
 
   const result = await inspectLink(rawUrl, { proxyUrl: proxyUrl || null });
-  return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(
+    { ...result, multiProxyAllowed: sweepAllowed },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

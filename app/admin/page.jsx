@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useId } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   toDatetimeLocalValue,
@@ -130,6 +130,11 @@ export default function AdminPage() {
   const [lcResult, setLcResult] = useState(null);
   const [lcAllBusy, setLcAllBusy] = useState(false);
   const [lcAll, setLcAll] = useState([]);
+  const [lcDest, setLcDest] = useState(null);
+  const [lcSweepNote, setLcSweepNote] = useState("");
+  const [lcPicked, setLcpicked] = useState("");
+  const [lcMultiAllowed, setLcMultiAllowed] = useState(null);
+  const lcAbortRef = useRef(false);
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
@@ -6785,30 +6790,68 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 type="button"
                 disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
                 onClick={async () => {
-                  const list = (dmStatus?.proxies || [])
-                    .map((p) => p.url)
-                    .filter(Boolean)
-                    .slice(0, 10);
-                  if (!lcUrl.trim() || list.length === 0 || lcAllBusy) return;
+                  const list = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
+                  if (!lcUrl.trim() || list.length === 0 || lcAllBusy || lcBusy) return;
+                  const proxy = list[Math.floor(Math.random() * list.length)];
+                  setLcBusy(true);
+                  setLcResult(null);
+                  setLcAll([]);
+                  setLcDest(null);
+                  setLcSweepNote("");
+                  try {
+                    const res = await fetch("/api/admin/link-check", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ url: lcUrl.trim(), proxy }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    setLcpicked(proxy);
+                    setLcResult(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}`, chain: [] });
+                    if (typeof data?.multiProxyAllowed === "boolean") setLcMultiAllowed(data.multiProxyAllowed);
+                  } catch (err) {
+                    setLcResult({ ok: false, error: err.message, chain: [] });
+                  } finally {
+                    setLcBusy(false);
+                  }
+                }}
+                className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
+              >
+                {lcBusy ? "Checking…" : "🎲 Try 1 proxy"}
+              </button>
+
+              <button
+                type="button"
+                disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
+                onClick={async () => {
+                  const list = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean).slice(0, 60);
+                  if (!lcUrl.trim() || list.length === 0 || lcAllBusy || lcBusy) return;
+                  lcAbortRef.current = false;
                   setLcAllBusy(true);
                   setLcResult(null);
                   setLcAll([]);
+                  setLcDest(null);
+                  setLcSweepNote("");
                   const rows = [];
                   try {
                     for (const proxy of list) {
+                      if (lcAbortRef.current) break;
                       try {
                         const res = await fetch("/api/admin/link-check", {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ url: lcUrl.trim(), proxy }),
+                          body: JSON.stringify({ url: lcUrl.trim(), proxy, mode: "all" }),
                         });
                         const data = await res.json().catch(() => ({}));
+                        if (data?.sweepBlocked) {
+                          setLcSweepNote(data.error || "Proxy sweep is not allowed for this link.");
+                          break;
+                        }
                         rows.push({ proxy, ...(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }) });
                       } catch (err) {
                         rows.push({ proxy, ok: false, error: err.message });
                       }
                       setLcAll([...rows]);
-                      await new Promise((resolve) => setTimeout(resolve, 1200));
+                      if (!lcAbortRef.current) await new Promise((resolve) => setTimeout(resolve, 1200));
                     }
                   } finally {
                     setLcAllBusy(false);
@@ -6816,8 +6859,20 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 }}
                 className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
               >
-                {lcAllBusy ? "Checking proxies…" : `Check with saved proxies (max 10)`}
+                {lcAllBusy ? "Checking all…" : "🔁 Try all proxies"}
               </button>
+
+              {lcAllBusy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    lcAbortRef.current = true;
+                  }}
+                  className="rounded-xl border border-red-800 bg-red-950 px-4 py-2 text-xs font-black text-red-200"
+                >
+                  ■ Stop
+                </button>
+              )}
 
               <span className="text-[11px] text-zinc-500">
                 {(dmStatus?.proxies || []).length} saved proxy
@@ -6837,7 +6892,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                   {lcResult.ok ? `✓ ${lcResult.status}` : "✕ failed"}
                 </span>
                 <span className="text-zinc-400">{lcResult.ms ? `${lcResult.ms} ms` : ""}</span>
-                {lcResult.viaProxy && <span className="text-zinc-500">via proxy</span>}
+                {lcResult.viaProxy && <span className="text-zinc-500">via {lcPicked || "proxy"}</span>}
                 {lcResult.redirected && <span className="text-amber-300">redirected</span>}
               </div>
 
@@ -6874,6 +6929,50 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
               {lcResult.finalUrl && lcResult.finalUrl !== lcResult.startUrl && (
                 <p className="break-all font-mono text-[11px] text-emerald-300">Final: {lcResult.finalUrl}</p>
               )}
+
+              {lcResult.finalUrl && (
+                <button
+                  type="button"
+                  disabled={lcBusy}
+                  onClick={async () => {
+                    setLcBusy(true);
+                    setLcDest(null);
+                    try {
+                      const res = await fetch("/api/admin/link-check", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ url: lcResult.finalUrl, ...(lcProxy ? { proxy: lcProxy } : {}) }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      setLcDest(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` });
+                    } catch (err) {
+                      setLcDest({ ok: false, error: err.message });
+                    } finally {
+                      setLcBusy(false);
+                    }
+                  }}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-bold text-zinc-300 hover:border-orange-500 hover:text-white disabled:opacity-50"
+                >
+                  {lcBusy ? "Opening…" : "↗ Open the destination as well"}
+                </button>
+              )}
+
+              {lcDest && (
+                <div className="rounded-lg border border-zinc-700 bg-zinc-900/60 p-3 space-y-1">
+                  <p className="text-[11px] font-black text-emerald-300">
+                    Destination {lcDest.ok ? `✓ ${lcDest.status}` : "✕ failed"} · {lcDest.ms ? `${lcDest.ms} ms` : ""}
+                  </p>
+                  {lcDest.title && <p className="text-xs font-bold text-white">{lcDest.title}</p>}
+                  {lcDest.error && <p className="text-[11px] font-semibold text-red-300">{lcDest.error}</p>}
+                  {lcDest.preview && <p className="text-[11px] text-zinc-400">{lcDest.preview}</p>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {lcSweepNote && (
+            <div className="rounded-2xl border border-amber-800 bg-amber-950/70 p-4 text-xs font-semibold text-amber-200">
+              {lcSweepNote}
             </div>
           )}
 
