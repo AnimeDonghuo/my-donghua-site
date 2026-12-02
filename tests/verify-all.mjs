@@ -822,6 +822,146 @@ async function runTests() {
     "The player imports createPortal before portalling the quality selector"
   );
 
+  // ---------------------------------------------------------------------------
+  console.log("\n21. Testing the duplicate-episode cleanup (repeat imports):");
+  {
+    // Load the shipped helpers out of the route itself, so this tests the code
+    // that actually runs, not a copy of it.
+    const routeSrc = fs.readFileSync(new URL("../app/api/admin/anime4i/route.js", import.meta.url), "utf8");
+    const grab = (from, to) => routeSrc.slice(routeSrc.indexOf(from), routeSrc.indexOf(to));
+    const helperCode =
+      grab('function blockRangeOf(title) {', '/** [1, 2, 3, 60]') +
+      grab('/** [1, 2, 3, 60] -> "1-3, 60"', '/**\n * A title reduced') +
+      grab("function formatNumbers(numbers = []) {", "function cleanDownloads(list) {");
+    const helpers = new Function(
+      helperCode + "\nreturn { compactEpisodes, numbersFromLabels, formatNumbers, titleKey };"
+    )();
+
+    const mkEp = (number, title, urls) => ({
+      number,
+      title,
+      servers: (urls || []).map((u) => ({ name: "S", embedUrl: u })),
+      downloadServers: [],
+      hiddenFromLatest: true,
+    });
+    const docWith = (episodes) => ({
+      episodes,
+      dirty: false,
+      markModified() {
+        this.dirty = true;
+      },
+    });
+
+    // The production shape: one grouped page saved again and again by re-runs.
+    const broken = docWith([
+      mkEp(1, "Episode 1-10", ["https://geo.dailymotion.com/player/x8lr5.html?video=a", "https://ok.ru/videoembed/1"]),
+      mkEp(11, "Episode 11-20", ["https://geo.dailymotion.com/player/x8lr5.html?video=b"]),
+      ...Array.from({ length: 12 }, () =>
+        mkEp(1, "Episode 1-10", ["https://geo.dailymotion.com/player/x8lr5.html?video=a"])
+      ),
+    ]);
+    const fixed = helpers.compactEpisodes(broken);
+    assert(
+      broken.episodes.length === 2,
+      "14 stacked copies of the same episode collapse to the 2 entries the source really has"
+    );
+    assert(fixed.duplicateCopies === 12, "the cleanup reports every duplicate copy it merged");
+    assert(broken.dirty === true, "the cleanup flags the document so .save() persists the fix");
+    assert(
+      broken.episodes[0].servers.length === 2 && broken.episodes[1].servers.length === 1,
+      "merging duplicates keeps every player"
+    );
+    assert(
+      new Set(broken.episodes[0].servers.map((s) => s.embedUrl)).size === broken.episodes[0].servers.length,
+      "no player is stored twice after a merge"
+    );
+    assert(
+      broken.episodes.map((e) => e.title).join("|") === "Episode 1-10|Episode 11-20",
+      "the honest range labels survive the cleanup unchanged"
+    );
+
+    const again = helpers.compactEpisodes(broken);
+    assert(again.changed === false, "running the cleanup twice changes nothing (re-imports stay safe)");
+
+    const healthy = docWith([
+      mkEp(1, "Episode 1-10", ["https://a/1"]),
+      mkEp(11, "Episode 11-20", ["https://a/2"]),
+      mkEp(43, "Episode 43", ["https://a/3"]),
+    ]);
+    const untouched = helpers.compactEpisodes(healthy);
+    assert(
+      untouched.changed === false && healthy.dirty === false && healthy.episodes.length === 3,
+      "a healthy post is not written to at all"
+    );
+
+    const folded = docWith([
+      mkEp(1, "Episode 1-10", ["https://a/1"]),
+      mkEp(7, "Episode 7", ["https://b/7"]),
+      mkEp(31, "Episode 31", ["https://c/31"]),
+    ]);
+    const foldedResult = helpers.compactEpisodes(folded);
+    assert(
+      folded.episodes.length === 2 && foldedResult.foldedSingles === 1,
+      "a single inside a grouped page is folded into it, a single outside is kept"
+    );
+    assert(
+      folded.episodes[0].servers.length === 2,
+      "the folded single's player is added to the grouped entry, never dropped"
+    );
+
+    // The announcement line: AnimeXin prints "1-24"; Anime4i must read the same.
+    const labels = [
+      "Episode 1-10",
+      "Episode 11-20",
+      "Episode 21-30",
+      ...Array.from({ length: 11 }, (_, i) => `Episode ${31 + i}`),
+    ];
+    assert(
+      helpers.formatNumbers(helpers.numbersFromLabels(labels)) === "1-41",
+      "3 grouped pages plus 11 singles announce as one compact range (1-41), not a list of 14 labels"
+    );
+    assert(
+      helpers.formatNumbers(helpers.numbersFromLabels(["Episode 1-10", "Episode 21-30"])) === "1-10, 21-30",
+      "a real hole in the source is announced as a hole, never filled in"
+    );
+    assert(
+      helpers.numbersFromLabels(["Episode 1-9999"]).length === 0,
+      "an absurd range is refused instead of inventing thousands of episodes"
+    );
+
+    // Board-post lookup: these titles used to create a second post for the show.
+    assert(
+      helpers.titleKey("God of Eternity") === helpers.titleKey("God of Eternity Season 2"),
+      "a title with 'Season 2' matches the existing post instead of creating a duplicate one"
+    );
+    assert(
+      helpers.titleKey("God of Eternity") === helpers.titleKey("God of Eternity (2026)"),
+      "a title with a year in brackets matches the existing post"
+    );
+    assert(
+      helpers.titleKey("God of Eternity") !== helpers.titleKey("God of War"),
+      "two different shows are still kept apart"
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  console.log("\n22. Testing the Anime4i panel on a phone:");
+  {
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      !/a4iUnits[\s\S]{0,4000}?<table/.test(adminSrc.slice(adminSrc.indexOf("a4iUnits.map"), adminSrc.indexOf("a4iUnits.map") + 9000)),
+      "the Anime4i episode list is cards, not a table that crushed the title on a phone"
+    );
+    assert(
+      /handleA4iRepair/.test(adminSrc) && /mode: "repair"/.test(adminSrc),
+      "the panel can tidy posts an earlier import over-filled"
+    );
+    assert(
+      /cleanupNote/.test(adminSrc),
+      "the panel tells the admin when duplicates were merged, instead of hiding it"
+    );
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

@@ -275,6 +275,9 @@ export default function AdminPage() {
   const [a4iAnnounce, setA4iAnnounce] = useState(true);
   const [a4iOnePost, setA4iOnePost] = useState(true);
   const [a4iAutoMeta, setA4iAutoMeta] = useState(true);
+  // One-click cleanup for posts an earlier version of this panel over-filled.
+  const [a4iRepairBusy, setA4iRepairBusy] = useState(false);
+  const [a4iRepairNote, setA4iRepairNote] = useState("");
   const [a4iSourceQuery, setA4iSourceQuery] = useState("");
   const [a4iSourceBusy, setA4iSourceBusy] = useState(false);
   const [a4iSourceResult, setA4iSourceResult] = useState(null);
@@ -1272,6 +1275,7 @@ export default function AdminPage() {
         created: Number(data.created) || 0,
         skipped: Number(data.skipped) || 0,
         failed: (Number(data.failed) || 0) + failures.length,
+        cleanupNote: data.cleanupNote || "",
         results: [...(data.results || []), ...failures.map((f) => ({ ok: false, ...f }))],
       };
       setA4iReport(report);
@@ -1321,6 +1325,51 @@ export default function AdminPage() {
       notify(e.message, "error");
     } finally {
       setA4iBusy(false);
+    }
+  }
+
+  /**
+   * Cleans posts that an earlier import left with the same episode copied many
+   * times. Only duplicates are merged and singles folded into their grouped page
+   * — no episode is deleted, no player is dropped, movies are not touched.
+   */
+  async function handleA4iRepair(target) {
+    const scope = target === "all" ? "every series" : "this series";
+    if (!window.confirm(`Tidy duplicate episodes in ${scope}? Every player is kept; nothing is deleted.`)) {
+      return;
+    }
+    setA4iRepairBusy(true);
+    setA4iRepairNote("");
+    try {
+      const body =
+        target === "all"
+          ? { mode: "repair", all: true }
+          : { mode: "repair", slug: a4iSelectedSlug || a4iInfo?.seriesSlug || "" };
+      if (target !== "all" && !body.slug) {
+        throw new Error("Read the series first, then tidy it.");
+      }
+      const res = await fetch("/api/admin/anime4i", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not tidy the episodes");
+      const fixed = Array.isArray(data.fixed) ? data.fixed : [];
+      const note = fixed.length
+        ? `${fixed.length} series tidied — ${fixed
+            .slice(0, 4)
+            .map((f) => `${f.title} (${f.before} → ${f.after})`)
+            .join(", ")}${fixed.length > 4 ? " …" : ""}`
+        : "Nothing to tidy — these posts already match the source.";
+      setA4iRepairNote(note);
+      notify(note, "success");
+      await loadData();
+    } catch (e) {
+      setA4iRepairNote(e.message);
+      notify(e.message, "error");
+    } finally {
+      setA4iRepairBusy(false);
     }
   }
 
@@ -5672,19 +5721,21 @@ export default function AdminPage() {
 
               {a4iInfo && (
                 <div className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4">
-                  <div className="flex flex-wrap items-start gap-3">
+                  <div className="flex items-start gap-3">
                     {a4iMeta?.cover ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={a4iMeta.cover}
                         alt=""
-                        className="h-28 w-20 rounded-lg border border-zinc-800 object-cover"
+                        className="h-24 w-16 shrink-0 rounded-lg border border-zinc-800 object-cover sm:h-28 sm:w-20"
                         loading="lazy"
                       />
                     ) : null}
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-black text-white">{a4iInfo.seriesTitle}</p>
-                      <p className="mt-0.5 text-[11px] text-zinc-400">
+                      <p className="break-words text-sm font-black leading-snug text-white">
+                        {a4iInfo.seriesTitle}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
                         {a4iInfo.pages} page(s) on the site · {a4iInfo.blocks} grouped ·{" "}
                         {a4iInfo.coveredEpisodes} episode(s) covered
                         {a4iInfo.totalEpisodes
@@ -5699,12 +5750,16 @@ export default function AdminPage() {
                         <p className="mt-1 text-[10px] text-sky-300">{a4iMeta.genres.join(" · ")}</p>
                       ) : null}
                     </div>
-                    <div className="flex flex-col gap-1.5">
+                  </div>
+
+                  {/* Own row: on a phone these used to sit on top of the title and
+                      squeeze it into one letter per line. */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <button
                         type="button"
                         onClick={() => applyA4iMetadata(a4iMeta)}
                         disabled={!a4iMeta?.title}
-                        className="rounded bg-zinc-800 px-2.5 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-zinc-700 disabled:opacity-40"
+                        className="min-h-[42px] w-full rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-sky-300 hover:bg-zinc-700 disabled:opacity-40"
                       >
                         ✍️ Fill post fields from this page
                       </button>
@@ -5731,83 +5786,122 @@ export default function AdminPage() {
                           setPostMetaResults([]);
                           setPostMakerOpen(true);
                         }}
-                        className="rounded bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-600"
+                        className="min-h-[42px] w-full rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-600"
                       >
                         ➕ Create post
                       </button>
                     </div>
-                  </div>
 
-                  <div className="max-h-80 overflow-y-auto rounded-lg border border-zinc-800">
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="sticky top-0 bg-zinc-900 text-zinc-400">
-                        <tr>
-                          <th className="px-2 py-2">Use</th>
-                          <th className="px-2 py-2">Entry</th>
-                          <th className="px-2 py-2">Page</th>
-                          <th className="px-2 py-2">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {a4iUnits.map((u, idx) => (
-                          <tr key={`${u.start}-${u.end}`} className="border-t border-zinc-800/70">
-                            <td className="px-2 py-1.5">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(u.include)}
-                                onChange={() => toggleA4iUnit(idx)}
-                                className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
-                              />
-                            </td>
-                            <td className="px-2 py-1.5 font-semibold text-zinc-200">
-                              {u.label}
+                  {/* Stacked cards: on a phone the old table squeezed the title to
+                      one letter per line. Each entry now reads top-to-bottom, and
+                      the action buttons are real tap targets. */}
+                  <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-0.5">
+                    {a4iUnits.map((u, idx) => (
+                      <div
+                        key={`${u.start}-${u.end}-${idx}`}
+                        className={`rounded-xl border p-2.5 ${
+                          u.include && u.action !== "skip"
+                            ? "border-sky-700/70 bg-sky-950/20"
+                            : "border-zinc-800 bg-zinc-900/40"
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(u.include)}
+                            onChange={() => toggleA4iUnit(idx)}
+                            aria-label={`Import ${u.label}`}
+                            className="mt-0.5 h-5 w-5 shrink-0 rounded border-zinc-600 bg-zinc-800 text-orange-600 focus:ring-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[13px] font-bold text-zinc-100">{u.label}</span>
                               {u.isBlock ? (
-                                <span className="ml-1.5 rounded bg-purple-600/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-purple-300">
+                                <span className="rounded bg-purple-600/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-purple-300">
                                   grouped
                                 </span>
                               ) : null}
-                              <span className="ml-1.5 text-[10px] text-zinc-500">→ #{u.number}</span>
-                            </td>
-                            <td className="px-2 py-1.5">
+                              <span className="text-[10px] text-zinc-500">as #{u.number}</span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
                               <a
                                 href={u.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="text-[10px] text-sky-400 hover:underline"
+                                className="font-semibold text-sky-400 hover:underline"
                               >
-                                open ↗
+                                open page ↗
                               </a>
-                            </td>
-                            <td className="px-2 py-1.5">
                               {u.exists ? (
-                                <span className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-amber-300">already added</span>
-                                  {["skip", "merge", "overwrite"].map((a) => (
-                                    <button
-                                      key={a}
-                                      type="button"
-                                      onClick={() => setA4iAction(idx, a)}
-                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                        (u.action || "skip") === a
-                                          ? "bg-amber-500 text-black"
-                                          : "border border-zinc-700 text-zinc-300 hover:bg-zinc-800"
-                                      }`}
-                                    >
-                                      {a}
-                                    </button>
-                                  ))}
-                                </span>
+                                <span className="font-semibold text-amber-300">already added</span>
                               ) : (
-                                <span className="text-emerald-400">new</span>
+                                <span className="font-semibold text-emerald-400">new</span>
                               )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                            </div>
+                          </div>
+                        </div>
+
+                        {u.exists ? (
+                          <div className="mt-2 grid grid-cols-3 gap-1.5">
+                            {["skip", "merge", "overwrite"].map((a) => {
+                              const active = (u.action || "skip") === a;
+                              return (
+                                <button
+                                  key={a}
+                                  type="button"
+                                  onClick={() => setA4iAction(idx, a)}
+                                  className={`min-h-[36px] rounded-lg px-2 text-[11px] font-bold capitalize ${
+                                    active
+                                      ? "bg-amber-500 text-black"
+                                      : "border border-zinc-700 bg-zinc-900 text-zinc-300 active:bg-zinc-800"
+                                  }`}
+                                >
+                                  {a}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* Fix-up for posts an earlier import left with the same episode
+                      repeated: merges the copies, keeps every player. */}
+                  <div className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-zinc-300">🧹 Duplicate episodes?</p>
+                        <p className="text-[10px] leading-relaxed text-zinc-500">
+                          If a show lists the same episode again and again after repeated imports, this
+                          merges the copies into one entry and keeps every player. Movies are left alone.
+                        </p>
+                      </div>
+                      <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:flex">
+                        <button
+                          type="button"
+                          onClick={() => handleA4iRepair("series")}
+                          disabled={a4iRepairBusy || !(a4iSelectedSlug || a4iInfo?.seriesSlug)}
+                          className="min-h-[38px] rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-[11px] font-bold text-zinc-200 active:bg-zinc-800 disabled:opacity-40"
+                        >
+                          This series
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleA4iRepair("all")}
+                          disabled={a4iRepairBusy}
+                          className="min-h-[38px] rounded-lg border border-amber-700/60 bg-amber-950/30 px-3 text-[11px] font-bold text-amber-300 active:bg-amber-900/40 disabled:opacity-40"
+                        >
+                          {a4iRepairBusy ? "Tidying…" : "All series"}
+                        </button>
+                      </div>
+                    </div>
+                    {a4iRepairNote ? (
+                      <p className="mt-1.5 text-[10px] font-semibold text-emerald-400">{a4iRepairNote}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-[11px] text-zinc-500">
                       {a4iUnits.filter((u) => u.include && u.action !== "skip").length} entr(ies) to
                       import — each one is a real page on Anime4i, with all its players.
@@ -5816,7 +5910,7 @@ export default function AdminPage() {
                       type="button"
                       onClick={handleA4iPublish}
                       disabled={a4iBusy || !a4iUnits.some((u) => u.include && u.action !== "skip")}
-                      className="rounded-lg bg-gradient-to-r from-sky-600 to-blue-600 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-sky-600/30 hover:from-sky-500 hover:to-blue-500 disabled:opacity-50"
+                      className="min-h-[46px] w-full rounded-xl bg-gradient-to-r from-sky-600 to-blue-600 px-5 py-2.5 text-[13px] font-bold text-white shadow-lg shadow-sky-600/30 hover:from-sky-500 hover:to-blue-500 disabled:opacity-50 sm:w-auto"
                     >
                       🚀 Read players &amp; import{" "}
                       {a4iUnits.filter((u) => u.include && u.action !== "skip").length || ""}
@@ -5829,6 +5923,11 @@ export default function AdminPage() {
                         {a4iReport.created} imported · {a4iReport.skipped || 0} skipped ·{" "}
                         {a4iReport.failed || 0} failed
                       </p>
+                      {a4iReport.cleanupNote ? (
+                        <p className="mt-1 rounded-lg border border-amber-700/40 bg-amber-950/20 px-2 py-1.5 text-[10px] font-semibold text-amber-300">
+                          🧹 Removed what earlier runs had stacked up: {a4iReport.cleanupNote}.
+                        </p>
+                      ) : null}
                       <ul className="mt-1 space-y-0.5 text-[10px] text-zinc-400">
                         {(a4iReport.results || []).map((r, i) => (
                           <li key={`${r.label || r.url}-${i}`}>
