@@ -331,8 +331,11 @@ Two ways to run it:
 
 - **🎲 Try 1 proxy** — picks one proxy from the pool and runs the check through it.
 - **🔁 Try all proxies** — runs one check per saved proxy, one at a time with a 1.2 s
-  gap (up to 60 per run, `■ Stop` cancels mid-run), and reports **checked / reached /
-  failed** with each proxy's HTTP status, latency and final URL. Stop the run at any
+  gap and `■ Stop` to cancel mid-run, and reports **checked / reached / failed** with
+  each proxy's HTTP status, latency, stay-active badge and final URL. The
+  **proxies to test** number box caps the run (`1`–`60`) instead of doing the whole
+  pool — e.g. `5` tests only the first five saved proxies and the summary reads
+  `5 checked of 23`. Stop the run at any
   time; a proxy that fails is reported for that link only and stays usable everywhere
   else in the site.
 

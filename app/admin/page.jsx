@@ -135,6 +135,7 @@ export default function AdminPage() {
   const [lcPicked, setLcpicked] = useState("");
   const [lcMultiAllowed, setLcMultiAllowed] = useState(null);
   const [lcHold, setLcHold] = useState(true);
+  const [lcCount, setLcCount] = useState("10");
   const lcAbortRef = useRef(false);
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
@@ -6760,6 +6761,18 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                proxies to test
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={lcCount}
+                  onChange={(e) => setLcCount(e.target.value)}
+                  className="w-16 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center text-xs font-bold text-white focus:border-orange-500 focus:outline-none"
+                />
+              </label>
+
               <button
                 type="button"
                 disabled={lcBusy || !lcUrl.trim()}
@@ -6824,7 +6837,9 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 type="button"
                 disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
                 onClick={async () => {
-                  const list = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean).slice(0, 60);
+                  const saved = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
+                  const requested = Math.max(1, Math.min(60, Number(lcCount) || saved.length));
+                  const list = saved.slice(0, requested);
                   if (!lcUrl.trim() || list.length === 0 || lcAllBusy || lcBusy) return;
                   lcAbortRef.current = false;
                   setLcAllBusy(true);
@@ -7002,7 +7017,9 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
           {lcAll.length > 0 && (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 space-y-3">
               <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
-                <span className="text-zinc-200">Saved proxies: {lcAll.length} checked</span>
+                <span className="text-zinc-200">
+                  Saved proxies: {lcAll.length} checked of {(dmStatus?.proxies || []).length}
+                </span>
                 <span className="text-emerald-300">{lcAll.filter((r) => r.ok).length} reached the link</span>
                 <span className="text-red-300">{lcAll.filter((r) => !r.ok).length} failed</span>
               </div>
