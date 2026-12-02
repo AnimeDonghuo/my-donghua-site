@@ -134,6 +134,7 @@ export default function AdminPage() {
   const [lcSweepNote, setLcSweepNote] = useState("");
   const [lcPicked, setLcpicked] = useState("");
   const [lcMultiAllowed, setLcMultiAllowed] = useState(null);
+  const [lcHold, setLcHold] = useState(true);
   const lcAbortRef = useRef(false);
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
@@ -6771,7 +6772,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     const res = await fetch("/api/admin/link-check", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ url: lcUrl.trim(), ...(lcProxy ? { proxy: lcProxy } : {}) }),
+                      body: JSON.stringify({ url: lcUrl.trim(), hold: lcHold ? 4000 : 0, ...(lcProxy ? { proxy: lcProxy } : {}) }),
                     });
                     const data = await res.json().catch(() => ({}));
                     setLcResult(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}`, chain: [] });
@@ -6802,7 +6803,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     const res = await fetch("/api/admin/link-check", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ url: lcUrl.trim(), proxy }),
+                      body: JSON.stringify({ url: lcUrl.trim(), proxy, hold: lcHold ? 4000 : 0 }),
                     });
                     const data = await res.json().catch(() => ({}));
                     setLcpicked(proxy);
@@ -6839,7 +6840,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                         const res = await fetch("/api/admin/link-check", {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ url: lcUrl.trim(), proxy, mode: "all" }),
+                          body: JSON.stringify({ url: lcUrl.trim(), proxy, mode: "all", hold: lcHold ? 4000 : 0 }),
                         });
                         const data = await res.json().catch(() => ({}));
                         if (data?.sweepBlocked) {
@@ -6874,6 +6875,16 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 </button>
               )}
 
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                <input
+                  type="checkbox"
+                  checked={lcHold}
+                  onChange={(e) => setLcHold(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-orange-500"
+                />
+                stay-active test (wait 4s, then re-check the same route)
+              </label>
+
               <span className="text-[11px] text-zinc-500">
                 {(dmStatus?.proxies || []).length} saved proxy
                 {(dmStatus?.proxies || []).length === 1 ? "" : "ies"}
@@ -6894,6 +6905,18 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <span className="text-zinc-400">{lcResult.ms ? `${lcResult.ms} ms` : ""}</span>
                 {lcResult.viaProxy && <span className="text-zinc-500">via {lcPicked || "proxy"}</span>}
                 {lcResult.redirected && <span className="text-amber-300">redirected</span>}
+                {lcResult.holdMs > 0 && lcResult.stayActive !== null && lcResult.stayActive !== undefined && (
+                  <span
+                    className={`rounded-lg px-2 py-1 font-black ${
+                      lcResult.stayActive ? "bg-emerald-950 text-emerald-300" : "bg-red-950 text-red-300"
+                    }`}
+                    title={lcResult.stayError || ""}
+                  >
+                    {lcResult.stayActive
+                      ? `↻ still active after ${Math.round(lcResult.holdMs / 1000)}s`
+                      : `⚠ dropped after ${Math.round(lcResult.holdMs / 1000)}s`}
+                  </span>
+                )}
               </div>
 
               {lcResult.error && <p className="text-xs font-semibold text-red-300">{lcResult.error}</p>}
@@ -6941,7 +6964,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                       const res = await fetch("/api/admin/link-check", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ url: lcResult.finalUrl, ...(lcProxy ? { proxy: lcProxy } : {}) }),
+                        body: JSON.stringify({ url: lcResult.finalUrl, hold: lcHold ? 4000 : 0, ...(lcProxy ? { proxy: lcProxy } : {}) }),
                       });
                       const data = await res.json().catch(() => ({}));
                       setLcDest(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` });
@@ -6993,6 +7016,11 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     <span className="font-mono text-zinc-300">{row.proxy}</span>
                     <span className="text-zinc-500">{row.status ? `HTTP ${row.status}` : row.error || ""}</span>
                     <span className="text-zinc-500">{row.ms ? `${row.ms} ms` : ""}</span>
+                    {row.holdMs > 0 && row.stayActive !== null && row.stayActive !== undefined && (
+                      <span className={row.stayActive ? "font-bold text-emerald-300" : "font-bold text-amber-300"}>
+                        {row.stayActive ? "↻ stayed active" : "⚠ dropped"}
+                      </span>
+                    )}
                     {row.finalUrl && <span className="break-all font-mono text-orange-300">→ {row.finalUrl}</span>}
                   </div>
                 ))}

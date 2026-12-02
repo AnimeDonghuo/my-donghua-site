@@ -16,6 +16,9 @@ export const dynamic = "force-dynamic";
  *
  * Body: { url: string, proxy?: string, mode?: "single" | "all" }
  *   proxy must already exist in the saved pool (no arbitrary tunnels).
+ * Body also accepts `hold` (0-8000 ms): after the page loads, wait that long and
+ *   request it once more on the same route to prove the proxy keeps the session
+ *   alive instead of answering once and dying.
  *   mode "all" (proxy sweep) is only accepted for our own site / player / mirror
  *   hosts — see isOwnInfrastructureUrl. Sweeping a stranger's link with every proxy
  *   would be traffic inflation, so it is refused there by design.
@@ -44,6 +47,7 @@ export async function POST(request) {
   const rawUrl = String(body?.url || "").trim();
   const proxyUrl = String(body?.proxy || "").trim();
   const mode = String(body?.mode || "single").toLowerCase();
+  const holdMs = Math.max(0, Math.min(8000, Number(body?.hold) || 0));
 
   if (!rawUrl) {
     return NextResponse.json({ error: "Paste a link to check." }, { status: 400, headers: { "Cache-Control": "no-store" } });
@@ -83,7 +87,7 @@ export async function POST(request) {
     }
   }
 
-  const result = await inspectLink(rawUrl, { proxyUrl: proxyUrl || null });
+  const result = await inspectLink(rawUrl, { proxyUrl: proxyUrl || null, holdMs });
   return NextResponse.json(
     { ...result, multiProxyAllowed: sweepAllowed },
     { headers: { "Cache-Control": "no-store" } }

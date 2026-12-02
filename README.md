@@ -343,6 +343,15 @@ refused with a 403, because N proxies visiting someone else's link is traffic
 inflation rather than a health check. Single checks (**Open link**, **🎲 Try 1
 proxy**) work for any link.
 
+**Stay-active test (on by default):** a proxy can answer once and die a second
+later, which looks "reachable" but is useless for streaming. With the checkbox on,
+the checker loads the page, **waits 4 s**, then requests the same URL once more on
+the same route and reports `↻ still active after 4s` (+ the re-check latency) or
+`⚠ dropped after 4s` with the reason (`ECONNRESET`, timeout…). So you get both
+answers per proxy: *can it reach the site* **and** *does the session survive*.
+The wait window is `hold` in the API (`0`–`8000` ms, off unless sent); each check
+with it on makes exactly two requests — the page, then one re-check.
+
 After a check that redirects, **↗ Open the destination as well** performs a second,
 separate single check on the final URL, so you see both the link you pasted and where
 it lands — each one real request, nothing repeated in the background.

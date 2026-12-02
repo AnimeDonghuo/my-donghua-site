@@ -469,6 +469,47 @@ async function runTests() {
   assert(!isOwnInfrastructureUrl("https://dailymotion.com.evil.test/"), "Look-alike domains are not sweep-eligible");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
   assert(/mode === "all" && !sweepAllowed/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Sweep requests for other hosts are refused (403)");
+  // 16. Stay-active check: wait, then re-request the same route
+  console.log("\n16. Testing stay-active (hold) probe:");
+  const realFetch3 = globalThis.fetch;
+  try {
+    // a) second request succeeds after the wait window
+    let seq = 0;
+    globalThis.fetch = async () => {
+      seq += 1;
+      return seq === 1 ? htmlRes(200, "<title>Live</title>", { "content-type": "text/html" }) : htmlRes(200, null, {});
+    };
+    const held = await inspectLink("http://93.184.216.34/x", { holdMs: 300 });
+    assert(held.stayActive === true && held.stayStatus === 200, "Session that survives the wait window is reported active");
+    assert(held.holdMs === 300 && typeof held.stayMs === "number", "Wait window and re-check latency are reported");
+    assert(seq === 2, "Exactly one extra request is made for the stay-active test");
+
+    // b) connection dies during the wait window
+    seq = 0;
+    globalThis.fetch = async () => {
+      seq += 1;
+      if (seq === 1) return htmlRes(200, "<title>Live</title>", { "content-type": "text/html" });
+      const err = new Error("fetch failed");
+      err.cause = { code: "ECONNRESET" };
+      throw err;
+    };
+    const dropped = await inspectLink("http://93.184.216.34/x", { holdMs: 200 });
+    assert(dropped.stayActive === false && /ECONNRESET/.test(dropped.stayError), "A proxy that drops its session is reported as failed");
+
+    // c) hold is clamped and off by default
+    seq = 0;
+    globalThis.fetch = async () => {
+      seq += 1;
+      return htmlRes(200, "<title>Live</title>", { "content-type": "text/html" });
+    };
+    const noHold = await inspectLink("http://93.184.216.34/x");
+    assert(noHold.stayActive === null && seq === 1, "Stay-active test is off unless requested (one request only)");
+    const clamped = await inspectLink("http://93.184.216.34/x", { holdMs: 999999 });
+    assert(clamped.holdMs === 8000, "Wait window is clamped to 8s");
+  } finally {
+    globalThis.fetch = realFetch3;
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
