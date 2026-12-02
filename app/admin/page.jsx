@@ -122,6 +122,14 @@ export default function AdminPage() {
 
   // Dailymotion proxy pool states
   const [dmStatus, setDmStatus] = useState(null); // { direct, proxies, webhook, webhookSecretSet, siteUrl }
+
+  // ---- Link checker (admin utility: open a link, follow its redirects) ----
+  const [lcUrl, setLcUrl] = useState("");
+  const [lcProxy, setLcProxy] = useState("");
+  const [lcBusy, setLcBusy] = useState(false);
+  const [lcResult, setLcResult] = useState(null);
+  const [lcAllBusy, setLcAllBusy] = useState(false);
+  const [lcAll, setLcAll] = useState([]);
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
   const [proxyInput, setProxyInput] = useState("");
   const [dmBusy, setDmBusy] = useState(false);
@@ -2435,6 +2443,7 @@ export default function AdminPage() {
           { id: "batch", label: "⚡ Batch Multi-Post" },
           { id: "comments", label: `💬 Comments (${adminComments.length})` },
           { id: "reports", label: `🚩 Reports${reportCounts.open ? ` (${reportCounts.open})` : ""}` },
+          { id: "linkcheck", label: "🔗 Link Checker" },
           { id: "telegram", label: "✈️ Telegram Bot" },
           { id: "settings", label: "⚙️ Site & API" },
         ].map((tab) => (
@@ -6708,6 +6717,196 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
       )}
 
       {/* ==================== TAB: COMMENTS MODERATION ==================== */}
+      {/* TAB: LINK CHECKER — opens one link through a browser-like request and
+          shows the real redirect chain. Admin-only; one visit per click. */}
+      {activeTab === "linkcheck" && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 space-y-4">
+            <div>
+              <h2 className="text-base font-black text-white">🔗 Link Checker</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Opens the link exactly like a desktop browser, follows every redirect and shows where it
+                really lands — plus the status of each hop. One visit per click; nothing is repeated in the
+                background.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="url"
+                value={lcUrl}
+                onChange={(e) => setLcUrl(e.target.value)}
+                placeholder="https://www.wishlink.com/share/679p7u"
+                className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
+              />
+              <select
+                value={lcProxy}
+                onChange={(e) => setLcProxy(e.target.value)}
+                className="rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 focus:border-orange-500 focus:outline-none"
+              >
+                <option value="">🌐 Direct (server IP)</option>
+                {(dmStatus?.proxies || []).map((p) => (
+                  <option key={p.url} value={p.url}>
+                    {p.online ? "🟢" : "⚪"} {p.url} {p.latencyMs ? `· ${Math.round(p.latencyMs)}ms` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={lcBusy || !lcUrl.trim()}
+                onClick={async () => {
+                  if (!lcUrl.trim() || lcBusy) return;
+                  setLcBusy(true);
+                  setLcResult(null);
+                  setLcAll([]);
+                  try {
+                    const res = await fetch("/api/admin/link-check", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ url: lcUrl.trim(), ...(lcProxy ? { proxy: lcProxy } : {}) }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    setLcResult(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}`, chain: [] });
+                  } catch (err) {
+                    setLcResult({ ok: false, error: err.message, chain: [] });
+                  } finally {
+                    setLcBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-4 py-2 text-xs font-black text-white shadow disabled:opacity-50"
+              >
+                {lcBusy ? "Checking…" : "Open link"}
+              </button>
+
+              <button
+                type="button"
+                disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
+                onClick={async () => {
+                  const list = (dmStatus?.proxies || [])
+                    .map((p) => p.url)
+                    .filter(Boolean)
+                    .slice(0, 10);
+                  if (!lcUrl.trim() || list.length === 0 || lcAllBusy) return;
+                  setLcAllBusy(true);
+                  setLcResult(null);
+                  setLcAll([]);
+                  const rows = [];
+                  try {
+                    for (const proxy of list) {
+                      try {
+                        const res = await fetch("/api/admin/link-check", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ url: lcUrl.trim(), proxy }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        rows.push({ proxy, ...(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }) });
+                      } catch (err) {
+                        rows.push({ proxy, ok: false, error: err.message });
+                      }
+                      setLcAll([...rows]);
+                      await new Promise((resolve) => setTimeout(resolve, 1200));
+                    }
+                  } finally {
+                    setLcAllBusy(false);
+                  }
+                }}
+                className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
+              >
+                {lcAllBusy ? "Checking proxies…" : `Check with saved proxies (max 10)`}
+              </button>
+
+              <span className="text-[11px] text-zinc-500">
+                {(dmStatus?.proxies || []).length} saved proxy
+                {(dmStatus?.proxies || []).length === 1 ? "" : "ies"}
+              </span>
+            </div>
+          </div>
+
+          {lcResult && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`rounded-lg px-2 py-1 font-black ${
+                    lcResult.ok ? "bg-emerald-950 text-emerald-300" : "bg-red-950 text-red-300"
+                  }`}
+                >
+                  {lcResult.ok ? `✓ ${lcResult.status}` : "✕ failed"}
+                </span>
+                <span className="text-zinc-400">{lcResult.ms ? `${lcResult.ms} ms` : ""}</span>
+                {lcResult.viaProxy && <span className="text-zinc-500">via proxy</span>}
+                {lcResult.redirected && <span className="text-amber-300">redirected</span>}
+              </div>
+
+              {lcResult.error && <p className="text-xs font-semibold text-red-300">{lcResult.error}</p>}
+
+              {lcResult.title && (
+                <p className="text-sm font-bold text-white">
+                  {lcResult.title}
+                  <span className="ml-2 text-[11px] font-normal text-zinc-500">{lcResult.contentType}</span>
+                </p>
+              )}
+              {lcResult.preview && <p className="text-xs leading-relaxed text-zinc-400">{lcResult.preview}</p>}
+
+              {(lcResult.chain || []).length > 0 && (
+                <ol className="space-y-1.5">
+                  {(lcResult.chain || []).map((hop, i) => (
+                    <li key={`${hop.url}-${i}`} className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2">
+                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-300">{i + 1}</span>
+                        <span className={hop.error ? "text-red-300" : hop.status >= 400 ? "text-amber-300" : "text-emerald-300"}>
+                          {hop.error ? hop.error : hop.status}
+                        </span>
+                        <span className="text-zinc-500">{hop.ms} ms</span>
+                      </div>
+                      <p className="mt-1 break-all font-mono text-[11px] text-zinc-300">{hop.url}</p>
+                      {hop.location && (
+                        <p className="mt-1 break-all font-mono text-[11px] text-orange-300">↳ {hop.location}</p>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {lcResult.finalUrl && lcResult.finalUrl !== lcResult.startUrl && (
+                <p className="break-all font-mono text-[11px] text-emerald-300">Final: {lcResult.finalUrl}</p>
+              )}
+            </div>
+          )}
+
+          {lcAll.length > 0 && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 space-y-3">
+              <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                <span className="text-zinc-200">Saved proxies: {lcAll.length} checked</span>
+                <span className="text-emerald-300">{lcAll.filter((r) => r.ok).length} reached the link</span>
+                <span className="text-red-300">{lcAll.filter((r) => !r.ok).length} failed</span>
+              </div>
+              <div className="space-y-1.5">
+                {lcAll.map((row) => (
+                  <div
+                    key={row.proxy}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-[11px]"
+                  >
+                    <span className={row.ok ? "text-emerald-300" : "text-red-300"}>{row.ok ? "✓" : "✕"}</span>
+                    <span className="font-mono text-zinc-300">{row.proxy}</span>
+                    <span className="text-zinc-500">{row.status ? `HTTP ${row.status}` : row.error || ""}</span>
+                    <span className="text-zinc-500">{row.ms ? `${row.ms} ms` : ""}</span>
+                    {row.finalUrl && <span className="break-all font-mono text-orange-300">→ {row.finalUrl}</span>}
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Failures here are reported only for this link — a proxy that fails stays available everywhere
+                else in the site.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === "comments" && (
         <div className="space-y-5 rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">

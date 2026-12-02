@@ -309,6 +309,35 @@ poster/banner/genres copied over, and the empty duplicate deleted (`POST /api/ad
 Metadata is used as **content only** — provider names (Shikimori/AniList/…) and credit lines are
 stripped (`stripMetadataCredits()`) and never written to the database or shown to visitors.
 
+### 🔗 Link Checker (admin)
+
+**Admin → 🔗 Link Checker** opens a link once, the way a desktop browser would (normal
+browser `User-Agent` + `Accept` headers, exactly one visit per click) and shows:
+
+- the **full redirect chain** (status + URL + latency for every hop, limit 6 hops),
+- the **final URL** and whether the link redirected at all,
+- the page **title / content-type** and a short text preview,
+- failure reasons in plain words (`ECONNREFUSED`, timeouts, `403`, blocked targets…).
+
+Two ways to run it:
+
+1. **Direct (server IP)** — from the Koyeb container.
+2. **Through a saved proxy** — pick any proxy from the DM proxy pool; the request is
+   tunnelled through it with the same SSRF guard and pinned DNS resolver as the
+   player (`ProxyAgent` + connection-level peer checks). Only proxies already in the
+   pool are accepted, so this can never be used as a generic open tunnel.
+
+`Check with saved proxies (max 10)` runs the same single check through up to ten
+proxies, one at a time with a 1.2 s gap (Koyeb free tier friendly), and reports
+**total checked / reached / failed** with each proxy's status and final URL. Failures
+are reported for that link only — a proxy that fails here stays usable everywhere
+else in the site.
+
+API: `POST /api/admin/link-check` (`{ "url": "...", "proxy": "http://…" }`), admin
+cookie required, 40 checks/minute per IP, `Cache-Control: no-store`. All hops are
+validated against loopback / RFC1918 / link-local / metadata ranges, so the checker
+cannot be pointed at internal services.
+
 ### 🚩 Visitor stream reports
 The **⚠️ Report** button inside the player now posts to `POST /api/reports` (rate limited, 6 per
 10 min per IP, duplicate submissions collapsed, IP stored only as a SHA-256 hash). Push

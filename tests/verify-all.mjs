@@ -392,6 +392,73 @@ async function runTests() {
     "Embed-page HLS scrape exists as a no-API fallback"
   );
 
+  // 14. Link inspector (admin "open this link like a browser, follow redirects")
+  console.log("\n14. Testing link inspector:");
+  const { inspectLink } = await import("../lib/link-check.js");
+  const realFetch2 = globalThis.fetch;
+  const htmlRes = (status, body, headers = {}) => ({
+    status,
+    headers: { get: (k) => headers[k.toLowerCase()] ?? null },
+    body: body === null ? null : {
+      getReader: () => {
+        let sent = false;
+        return {
+          read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: new TextEncoder().encode(body) })),
+          cancel: async () => {},
+        };
+      },
+      cancel: async () => {},
+    },
+  });
+
+  try {
+    // a) redirect chain then a normal page
+    let calls = 0;
+    globalThis.fetch = async (input) => {
+      calls += 1;
+      if (calls === 1) return htmlRes(302, null, { location: "/step-two" });
+      if (calls === 2) return htmlRes(301, null, { location: "http://8.8.8.8/final" });
+      return htmlRes(200, "<html><head><title>Prank Page</title></head><body><h1>Hello friend</h1></body></html>", {
+        "content-type": "text/html; charset=utf-8",
+      });
+    };
+    const chainRes = await inspectLink("http://93.184.216.34/start");
+    assert(chainRes.ok && chainRes.status === 200, "Link inspector reaches the final page");
+    assert(chainRes.chain.length === 3 && chainRes.chain[0].status === 302 && chainRes.chain[1].location === "http://8.8.8.8/final", "Every redirect hop is reported");
+    assert(chainRes.finalUrl === "http://8.8.8.8/final" && chainRes.redirected === true, "Final URL after redirects is reported");
+    assert(chainRes.title === "Prank Page" && /Hello friend/.test(chainRes.preview), "Page title and text preview are extracted");
+
+    // b) redirect into a private/metadata address is refused
+    globalThis.fetch = async () => htmlRes(302, null, { location: "http://169.254.169.254/latest/meta-data/" });
+    const blockedRes = await inspectLink("http://93.184.216.34/go");
+    assert(!blockedRes.ok && /Blocked destination/i.test(blockedRes.error), "Redirect to metadata/private address is refused");
+
+    // c) redirect loop is bounded
+    globalThis.fetch = async () => htmlRes(302, null, { location: "/loop" });
+    const loopRes = await inspectLink("http://93.184.216.34/loop");
+    assert(!loopRes.ok && /Too many redirects/i.test(loopRes.error) && loopRes.chain.length === 7, "Redirect loop stops at the hop limit");
+
+    // d) connection error is reported, not thrown
+    globalThis.fetch = async () => {
+      const err = new Error("fetch failed");
+      err.cause = { code: "ECONNREFUSED" };
+      throw err;
+    };
+    const connRes = await inspectLink("http://93.184.216.34/dead");
+    assert(!connRes.ok && /ECONNREFUSED/.test(connRes.error), "Connection errors are returned as a readable status");
+
+    // e) bad input / unsupported scheme
+    assert((await inspectLink("not a url")).error === "Invalid URL", "Invalid URLs are rejected");
+    assert(/http/i.test((await inspectLink("file:///etc/passwd")).error), "Non-http schemes are rejected");
+
+    // f) broken link (404) is reported as failed but keeps its status
+    globalThis.fetch = async () => htmlRes(404, "<title>Not found</title>", { "content-type": "text/html" });
+    const notFound = await inspectLink("http://93.184.216.34/missing");
+    assert(notFound.ok === false && notFound.status === 404, "A broken link reports its real status instead of a generic error");
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
