@@ -470,6 +470,13 @@ async function runTests() {
   const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
   assert(/async function lcRunSweep\(targetUrl\)/.test(adminSrc), "One shared sweep runner is used by every sweep button");
   assert(/lcRunSweep\(lcResult\.finalUrl\)/.test(adminSrc), "A refused link can still have its resolved destination swept");
+  assert(/!lcCanSweep\(lcUrl\.trim\(\)\)/.test(adminSrc), "Try-all is disabled for links the server would refuse (no wasted 403 request)");
+  assert(/lcResult\.finalUrl && lcCanSweep\(lcResult\.finalUrl\)/.test(adminSrc), "Destination-sweep button only appears for our own hosts");
+  assert(/Destination is .*not/.test(adminSrc) || /not one of our hosts, so no proxy sweep/.test(adminSrc), "A non-own destination explains why the sweep is unavailable");
+  assert(/hops followed/.test(adminSrc) && /row\.chain\.map/.test(adminSrc), "Each swept proxy can expand the redirect chain it followed");
+  assert(/no Dailymotion host/.test(adminSrc), "Each swept proxy reports whether it landed on a Dailymotion host");
+  const libSrc2 = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
+  assert(/animedonghua\.nx\.kg/.test(adminSrc) && /animedonghua\.nx\.kg/.test(libSrc2), "UI host list and server host list agree on our own domain");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
   assert(/mode === "all" && !sweepAllowed/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Sweep requests for other hosts are refused (403)");
   // 16. Stay-active check: wait, then re-request the same route

@@ -339,6 +339,12 @@ Two ways to run it:
   time; a proxy that fails is reported for that link only and stays usable everywhere
   else in the site.
 
+**Why a sweep can be greyed out:** the button is disabled (and the reason shown in
+the tooltip / under the result) whenever the target is not one of our hosts, so an
+unusable button never fires a pointless 403 request. Each swept proxy row also shows
+`▶ Dailymotion host` / `no Dailymotion host` and an expandable **"N hops followed"**
+list, so the full redirect chain of every proxy is inspectable.
+
 **Shortened links:** paste the shortener, press `Open link` — the chain is followed to
 the real destination. If that destination is one of our hosts (e.g. a
 `geo.dailymotion.com` embed), a green **🔁 Sweep the destination (host)** button

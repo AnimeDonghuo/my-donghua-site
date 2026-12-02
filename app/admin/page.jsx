@@ -8,6 +8,37 @@ import {
   formatLiveReleaseTime,
 } from "@/lib/release-time";
 
+// Hosts a proxy sweep may run against — mirrors isOwnInfrastructureUrl() on the server.
+const LC_SWEEP_HOSTS = [
+  "animedonghua.nx.kg",
+  "dailymotion.com",
+  "animexin.dev",
+  "animexin.vip",
+  "animexin.top",
+  "animexin.xyz",
+  "animexin.co",
+  "animexinax.com",
+];
+
+function lcHostOf(url = "") {
+  try {
+    return new URL(String(url)).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function lcCanSweep(url = "") {
+  const host = lcHostOf(url);
+  if (!host) return false;
+  return LC_SWEEP_HOSTS.some((base) => host === base || host.endsWith(`.${base}`));
+}
+
+function lcIsDailymotion(url = "") {
+  const host = lcHostOf(url);
+  return host === "dailymotion.com" || host.endsWith(".dailymotion.com");
+}
+
 const BLANK_FORM = {
   contentType: "series",
   title: "",
@@ -6874,7 +6905,18 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
               <button
                 type="button"
-                disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
+                disabled={
+                  lcAllBusy ||
+                  lcBusy ||
+                  !lcUrl.trim() ||
+                  !lcCanSweep(lcUrl.trim()) ||
+                  (dmStatus?.proxies || []).length === 0
+                }
+                title={
+                  lcUrl.trim() && !lcCanSweep(lcUrl.trim())
+                    ? "A proxy sweep only runs against your own site, *.dailymotion.com and the AnimeXin mirrors."
+                    : ""
+                }
                 onClick={() => lcRunSweep(lcUrl.trim())}
                 className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
               >
@@ -6971,15 +7013,22 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <p className="break-all font-mono text-[11px] text-emerald-300">Final: {lcResult.finalUrl}</p>
               )}
 
-              {lcResult.finalUrl && lcResult.multiProxyAllowed === false && (
+              {lcResult.finalUrl && lcCanSweep(lcResult.finalUrl) && (
                 <button
                   type="button"
                   disabled={lcAllBusy || lcBusy || (dmStatus?.proxies || []).length === 0}
                   onClick={() => lcRunSweep(lcResult.finalUrl)}
                   className="rounded-lg border border-emerald-800 bg-emerald-950/70 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:border-emerald-500 disabled:opacity-50"
                 >
-                  🔁 Sweep the destination ({String(lcResult.finalUrl).replace(/^https?:\/\//, "").split("/")[0]})
+                  🔁 Sweep the destination ({lcHostOf(lcResult.finalUrl)})
                 </button>
+              )}
+
+              {lcResult.finalUrl && !lcCanSweep(lcResult.finalUrl) && (
+                <p className="text-[11px] text-zinc-500">
+                  Destination is <span className="font-mono text-zinc-300">{lcHostOf(lcResult.finalUrl)}</span> — not
+                  one of our hosts, so no proxy sweep. Single checks still work.
+                </p>
               )}
 
               {lcResult.finalUrl && (
@@ -7057,6 +7106,23 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                       </span>
                     )}
                     {row.finalUrl && <span className="break-all font-mono text-orange-300">→ {row.finalUrl}</span>}
+                    <span className={lcIsDailymotion(row.finalUrl) ? "text-sky-300" : "text-zinc-500"}>
+                      {lcIsDailymotion(row.finalUrl) ? "▶ Dailymotion host" : "no Dailymotion host"}
+                    </span>
+                    {(row.chain || []).length > 1 && (
+                      <details className="w-full">
+                        <summary className="cursor-pointer text-[11px] text-zinc-500">
+                          {row.chain.length} hops followed
+                        </summary>
+                        <ol className="mt-1 space-y-0.5 pl-3">
+                          {row.chain.map((hop, k) => (
+                            <li key={`${row.proxy}-${k}`} className="break-all font-mono text-[10px] text-zinc-500">
+                              {k + 1}. {hop.status} {hop.url}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                   </div>
                 ))}
               </div>
