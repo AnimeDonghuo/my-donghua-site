@@ -361,12 +361,12 @@ async function runTests() {
     "No player control is absolutely positioned over the video area (would cover the native speaker/fullscreen buttons)"
   );
   assert(
-    /if \(!useProxySegments\) \{\s*\n\s*setUseProxySegments\(true\);\s*\n\s*\} else \{\s*\n\s*setDmMode\("embed"\);/.test(playerSrc),
-    "Dailymotion embed is only used after our own proxy retry (its own buttons overlap on phones)"
+    !/Use own player/.test(playerSrc) && !/Using Dailymotion&#x27;s own player|Using Dailymotion's own player/.test(playerSrc),
+    "No 'switch player' hint banner is shown to visitors"
   );
   assert(
-    /isDmServer && dmMode === "embed" &&/.test(playerSrc) && /Use own player/.test(playerSrc),
-    "Embed mode explains the Dailymotion overlap and offers the own-player switch"
+    !/setUseProxySegments\(true\);\s*\n\s*\} else \{\s*\n\s*setDmMode/.test(playerSrc),
+    "A failed direct stream goes straight to the Dailymotion player (no extra retry delay)"
   );
   const bareHandlers = [...playerSrc.matchAll(/onClick=\{(\w+)\}/g)].map((m) => m[1]);
   const definedHandlers = new Set([
@@ -375,6 +375,22 @@ async function runTests() {
   ].map((m) => m[1]));
   const dangling = [...new Set(bareHandlers)].filter((name) => !definedHandlers.has(name));
   assert(dangling.length === 0, `Every onClick handler resolves to a definition (dangling: ${dangling.join(", ") || "none"})`);
+
+  // 13. Dailymotion extraction tries hosts that are not IP-blocked for servers
+  console.log("\n13. Testing Dailymotion extraction routes:");
+  const dmSrc = fs.readFileSync(new URL("../lib/dm-hls.js", import.meta.url), "utf8");
+  assert(
+    /const DM_GEO_BASE = "https:\/\/geo\.dailymotion\.com"/.test(dmSrc),
+    "Embed host (geo.dailymotion.com) is used for player metadata"
+  );
+  assert(
+    /\[DM_GEO_BASE, DM_BASE\]\.map\(/.test(dmSrc) && /Promise\.all\(/.test(dmSrc),
+    "Both metadata hosts are queried in parallel (fast failover, no extra spinner)"
+  );
+  assert(
+    /embed\/video\/\$\{encodeURIComponent\(videoId\)\}/.test(dmSrc) && /\.m3u8/.test(dmSrc),
+    "Embed-page HLS scrape exists as a no-API fallback"
+  );
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);

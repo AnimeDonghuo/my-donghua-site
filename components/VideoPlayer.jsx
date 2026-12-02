@@ -1300,24 +1300,12 @@ export default function VideoPlayer({
             streamInfo: null,
             error: data?.error || "Direct stream unavailable",
           });
-          // Retry once through our own segment proxy before handing the user to
-          // Dailymotion's own player: that player paints its rotate and volume
-          // (speaker) buttons on top of each other on phones, so it is a last
-          // resort, not the first fallback.
-          if (!useProxySegments) {
-            setUseProxySegments(true);
-          } else {
-            setDmMode("embed");
-          }
+          setDmMode("embed");
         }
       } catch {
         if (cancelled) return;
         setDmDirectState({ loading: false, streamInfo: null, error: "Direct stream timed out" });
-        if (!useProxySegments) {
-          setUseProxySegments(true);
-        } else {
-          setDmMode("embed");
-        }
+        setDmMode("embed");
       } finally {
         clearTimeout(timer);
       }
@@ -1825,27 +1813,6 @@ export default function VideoPlayer({
           </div>
         )}
       </div>
-
-      {/* Dailymotion's own player is the last-resort fallback: its internal
-          control bar can paint the rotate and volume (speaker) buttons on top of
-          each other on phones, which no site CSS can fix (cross-origin iframe).
-          Say so plainly and point at our own player. */}
-      {isDmServer && dmMode === "embed" && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-700/50 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200">
-          <span className="font-bold">Using Dailymotion&apos;s own player.</span>
-          <span className="text-amber-300/90">
-            If its rotate and volume buttons overlap on your phone, switch to our player — normal
-            volume and fullscreen controls, no Dailymotion overlay.
-          </span>
-          <button
-            type="button"
-            onClick={() => setDmMode("direct")}
-            className="rounded-lg border border-amber-600/60 bg-amber-900/40 px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-800/50 transition"
-          >
-            ⚡ Use own player
-          </button>
-        </div>
-      )}
 
       {/* MEGA needs its key + an embed URL: explain a failure instead of a black box */}
       {isMegaServer && megaMissingKey && (
