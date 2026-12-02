@@ -6814,7 +6814,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 type="url"
                 value={lcUrl}
                 onChange={(e) => setLcUrl(e.target.value)}
-                placeholder="https://www.wishlink.com/share/679p7u"
+                placeholder="https://www.votka.com/share/679p7u"
                 className="flex-1 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
               />
               <select
