@@ -781,6 +781,47 @@ async function runTests() {
     "Custom scraper reads og:image and the title from HTML"
   );
 
+  // 20. Nothing that builds may crash at runtime (undefined references)
+  console.log("\n20. Testing for undefined references (build-clean, runtime-crash bugs):");
+  const { execFileSync } = await import("node:child_process");
+  let scopeOut = "";
+  let scopeOk = true;
+  try {
+    scopeOut = execFileSync(
+      process.execPath,
+      [new URL("../scripts/scope-check.cjs", import.meta.url).pathname],
+      { encoding: "utf8" }
+    );
+  } catch (err) {
+    scopeOk = false;
+    scopeOut = `${err.stdout || ""}${err.stderr || ""}`;
+  }
+  assert(
+    scopeOk,
+    `Every reference resolves to a declaration (this is the check that would have caught the live 'blockLabel is not defined' crash)${scopeOk ? "" : ` — ${scopeOut.trim().split("\n").slice(0, 4).join(" | ")}`}`
+  );
+
+  // The grouped-episode label must be reachable from BOTH the metadata function
+  // and the page component — that is exactly what broke the live site.
+  const watchSrc = fs.readFileSync(new URL("../app/watch/[slug]/[ep]/page.jsx", import.meta.url), "utf8");
+  assert(
+    /function blockLabelOf\(/.test(watchSrc) &&
+      (watchSrc.match(/blockLabelOf\(/g) || []).length >= 3,
+    "The grouped-episode label helper is shared by generateMetadata and the page"
+  );
+
+  // Two latent crashes that were already in the repo (found by the check above)
+  const dmSrc2 = fs.readFileSync(new URL("../lib/dm-hls.js", import.meta.url), "utf8");
+  assert(
+    /const metaRes = await dmUpstreamFetch/.test(dmSrc2),
+    "The Dailymotion token path declares metaRes before reading it"
+  );
+  const playerSrc2 = fs.readFileSync(new URL("../components/VideoPlayer.jsx", import.meta.url), "utf8");
+  assert(
+    /import \{ createPortal \} from "react-dom"/.test(playerSrc2) && /createPortal\(/.test(playerSrc2),
+    "The player imports createPortal before portalling the quality selector"
+  );
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

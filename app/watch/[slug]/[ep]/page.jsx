@@ -13,6 +13,16 @@ import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Some sources (Anime4i) publish ONE page for a BLOCK of episodes — "Episode
+ * 1-10". Such an entry keeps its real label, so the page never claims to be a
+ * single episode that does not exist. Returns "" for a normal episode.
+ */
+function blockLabelOf(ep) {
+  const m = String(ep?.title || "").trim().match(/^episodes?\s+(\d{1,4})\s*[-–~]\s*(\d{1,4})$/i);
+  return m ? `Episode ${m[1]}-${m[2]}` : "";
+}
+
 export async function generateMetadata({ params }) {
   const { slug, ep } = await params;
   const [series, siteConfig] = await Promise.all([
@@ -28,14 +38,7 @@ export async function generateMetadata({ params }) {
   const foundEp = Array.isArray(series.episodes)
     ? series.episodes.find((e) => Number(e.number) === epNum)
     : null;
-  // Some sources (Anime4i) publish one page for a BLOCK of episodes — "Episode
-  // 1-10". That entry keeps its real label so the page never claims to be a
-  // single episode that does not exist.
-  const blockLabel = (() => {
-    const raw = String(foundEp?.title || "").trim();
-    const m = raw.match(/^episodes?\s+(\d{1,4})\s*[-–~]\s*(\d{1,4})$/i);
-    return m ? `Episode ${m[1]}-${m[2]}` : "";
-  })();
+  const blockLabel = blockLabelOf(foundEp);
   const epTitle =
     foundEp?.title && !/^(Episode|Part)\s+\d+$/i.test(foundEp.title) && !blockLabel
       ? foundEp.title
@@ -153,6 +156,9 @@ export default async function WatchPage({ params }) {
   }
 
   if (!episode) return notFound();
+
+  // A grouped entry ("Episode 1-10") is labelled with its real range everywhere.
+  const blockLabel = blockLabelOf(episode);
 
   // Instant non-blocking normalization for WatchPage SSR:
   // - Non-Dailymotion hosts (YouTube, Vimeo, OK.ru, MP4, etc.) pass through untouched.

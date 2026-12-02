@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { unsealPayloadOnClient } from "@/lib/payload-unseal";
 import {
   toEmbedUrl,
