@@ -28,7 +28,18 @@ export async function generateMetadata({ params }) {
   const foundEp = Array.isArray(series.episodes)
     ? series.episodes.find((e) => Number(e.number) === epNum)
     : null;
-  const epTitle = foundEp?.title && !/^(Episode|Part)\s+\d+$/i.test(foundEp.title) ? foundEp.title : "";
+  // Some sources (Anime4i) publish one page for a BLOCK of episodes — "Episode
+  // 1-10". That entry keeps its real label so the page never claims to be a
+  // single episode that does not exist.
+  const blockLabel = (() => {
+    const raw = String(foundEp?.title || "").trim();
+    const m = raw.match(/^episodes?\s+(\d{1,4})\s*[-–~]\s*(\d{1,4})$/i);
+    return m ? `Episode ${m[1]}-${m[2]}` : "";
+  })();
+  const epTitle =
+    foundEp?.title && !/^(Episode|Part)\s+\d+$/i.test(foundEp.title) && !blockLabel
+      ? foundEp.title
+      : "";
   const quality = foundEp?.quality || series.quality || "4K";
   const subtitle = foundEp?.subtitle || series.subtitle || "English";
   const genres = Array.isArray(series.genres) ? series.genres : [];
@@ -37,7 +48,7 @@ export async function generateMetadata({ params }) {
     ? isMultiPartMovie
       ? `Part ${epNum}`
       : "Full Movie"
-    : `Episode ${epNum}`;
+    : blockLabel || `Episode ${epNum}`;
 
   const headline = `${series.title} ${label}${epTitle ? ` — ${epTitle}` : ""}`;
 
@@ -338,7 +349,7 @@ export default async function WatchPage({ params }) {
             ? `Part ${episode.number} of ${sortedEpisodes.length}`
             : isMovie
             ? "Movie"
-            : `Episode ${episode.number}`}
+            : blockLabel || `Episode ${episode.number}`}
         </span>
       </nav>
 
@@ -351,7 +362,7 @@ export default async function WatchPage({ params }) {
               ? `— Part ${episode.number}`
               : isMovie
               ? "[Movie]"
-              : `— Episode ${episode.number}`}
+              : `— ${blockLabel || `Episode ${episode.number}`}`}
           </h1>
           {currentPartSubtitle && (
             <p className="text-xs font-semibold text-orange-400 mt-0.5">

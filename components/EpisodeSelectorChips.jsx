@@ -14,6 +14,17 @@ const LATEST_COUNT = 12;
 const CHUNK_SIZE = 10;
 const AUTO_BATCH_THRESHOLD = 15;
 
+/**
+ * A grouped entry ("Episode 1-10") belongs to the chunk of its FIRST episode,
+ * and is shown with its real range — never as one episode number.
+ */
+const blockStartOf = (ep) => {
+  const m = String(ep?.title || "").match(/^episodes?\s+(\d{1,4})\s*[-–~]\s*(\d{1,4})$/i);
+  return m ? Number(m[1]) : null;
+};
+
+const chunkKeyOf = (ep) => blockStartOf(ep) ?? Math.floor((Math.max(1, Number(ep?.number)) - 1) / CHUNK_SIZE) * CHUNK_SIZE + 1;
+
 export default function EpisodeSelectorChips({ slug, episodes = [], current = null }) {
   const asc = useMemo(
     () =>
@@ -25,9 +36,7 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
 
   const batches = useMemo(() => {
     if (!asc.length) return [];
-    const starts = new Set(
-      asc.map((ep) => Math.floor((Math.max(1, Number(ep.number)) - 1) / CHUNK_SIZE) * CHUNK_SIZE + 1)
-    );
+    const starts = new Set(asc.map((ep) => chunkKeyOf(ep)));
     return [...starts].sort((a, b) => a - b);
   }, [asc]);
 
@@ -39,9 +48,7 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
     // Reading order: lowest episode number first.
     if (!useBatches || selection === "latest") return asc.slice(-LATEST_COUNT);
     const start = Number(selection);
-    return asc.filter(
-      (ep) => Number(ep.number) >= start && Number(ep.number) < start + CHUNK_SIZE
-    );
+    return asc.filter((ep) => chunkKeyOf(ep) === start);
   }, [asc, selection, useBatches]);
 
   const currentInView = visible.some((item) => Number(item.number) === Number(current));
@@ -85,7 +92,9 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
             href={`/watch/${slug}/${currentEpisode.number}`}
             className="rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-3.5 py-2 text-xs font-black text-white shadow-lg shadow-orange-600/30"
           >
-            {currentEpisode.number}
+            {blockStartOf(currentEpisode)
+              ? String(currentEpisode.title).replace(/^episodes?\s+/i, "")
+              : currentEpisode.number}
           </Link>
         ) : null}
         {visible.map((item) => {
@@ -100,7 +109,9 @@ export default function EpisodeSelectorChips({ slug, episodes = [], current = nu
                   : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
               }`}
             >
-              {item.number}
+              {blockStartOf(item)
+                ? String(item.title).replace(/^episodes?\s+/i, "")
+                : item.number}
             </Link>
           );
         })}

@@ -544,6 +544,170 @@ async function runTests() {
   assert(detectReferralAttribution("https://example.com/?referhfral_code=77").detected === true, "referral_code params are detected");
   assert(detectReferralAttribution("https://example.com/?reeeef=nav_logo").detected === false, "Harmless ref= navigation params are not flagged");
 
+  // 18. Anime4i grouped episodes + source-page metadata (separate from AnimeXin)
+  console.log("\n18. Testing Anime4i grouped episodes and source metadata:");
+  const {
+    detectPageUnit,
+    deriveSeriesName,
+    planUnitNumbers,
+    parseSeriesTotals,
+    unitLabel,
+  } = await import("../lib/scrape-units.js");
+  const {
+    resolveAnime4iSeries,
+    isAnime4iUrl,
+    parseAnime4iEpisodesFromHtml,
+    parseAnime4iWatchUnit,
+    summarizeAnime4iUnits,
+  } = await import("../lib/anime4i-reader.js");
+  const { readSourceMetadata, parseSeriesIndex } = await import("../lib/source-reader.js");
+
+  // a) A block page stays a block — it is never expanded into 1..10
+  const block = detectPageUnit({ title: "I Am the Fated Villain Episode 1-10 English Subtitles" });
+  assert(
+    block?.isBlock === true && block.start === 1 && block.end === 10,
+    "A grouped episode page is detected as one block (1-10), not ten episodes"
+  );
+  assert(unitLabel(block) === "Episode 1-10", "The block keeps its real label 'Episode 1-10'");
+
+  const single = detectPageUnit({ title: "I Am the Fated Villain Episode 43 English Subtitles" });
+  assert(
+    single?.isBlock === false && single.start === 43 && single.end === 43,
+    "A single episode page is detected as one episode"
+  );
+  const dashRange = detectPageUnit({ slug: "i-am-the-fated-villain-episode-1-10-english-subtitles" });
+  assert(
+    dashRange?.isBlock === true && dashRange.end === 10,
+    "The range is read from the URL slug as well as the title"
+  );
+  assert(
+    deriveSeriesName("I Am the Fated Villain Episode 1-10 English Subtitles | Anime4i") ===
+      "I Am the Fated Villain",
+    "The series name is separated from the episode marker and the site suffix"
+  );
+  assert(
+    parseSeriesTotals("To EP 43 All 60 EPs").totalEpisodes === 60 &&
+      parseSeriesTotals("To EP 43 All 60 EPs").releasedEpisodes === 43,
+    "Episode totals are read from the page ('43 / 60 EPs')"
+  );
+
+  // b) Anime4i URLs resolve to the details page even when an episode link is pasted
+  assert(
+    resolveAnime4iSeries("https://anime4i.com/i-am-the-fated-villain-episode-1-10-english-subtitles")
+      ?.seriesUrl === "https://anime4i.com/anime/i-am-the-fated-villain",
+    "An episode link resolves to its Anime4i series page"
+  );
+  assert(
+    isAnime4iUrl("https://anime4i.com/anime/x") && !isAnime4iUrl("https://animexin.dev/x"),
+    "Only Anime4i hosts are accepted by the Anime4i reader"
+  );
+
+  // c) The real Anime4i list (3 blocks + the singles that follow them)
+  const a4iHtml = `
+    <ul class="eplister">
+      <li><a href="https://anime4i.com/i-am-the-fated-villain-episode-43-english-subtitles">
+        <div class="epl-num">43</div><div class="epl-title">I Am the Fated Villain Episode 43 English Subtitles</div></a></li>
+      <li><a href="https://anime4i.com/i-am-the-fated-villain-episode-31-english-subtitles">
+        <div class="epl-num">31</div><div class="epl-title">I Am the Fated Villain Episode 31 English Subtitles</div></a></li>
+      <li><a href="https://anime4i.com/i-am-the-fated-villain-episode-21-30-english-subtitles">
+        <div class="epl-num">21-30</div><div class="epl-title">I Am the Fated Villain Episode 21-30 English Subtitles</div></a></li>
+      <li><a href="https://anime4i.com/i-am-the-fated-villain-episode-1-10-english-subtitles">
+        <div class="epl-num">1-10</div><div class="epl-title">I Am the Fated Villain Episode 1-10 English Subtitles</div></a></li>
+    </ul>`;
+  const a4iUnits = parseAnime4iEpisodesFromHtml(a4iHtml, "https://anime4i.com/anime/i-am-the-fated-villain");
+  assert(
+    a4iUnits.length === 4 && a4iUnits.filter((u) => u.isBlock).length === 2,
+    "The Anime4i list yields exactly the 4 pages that exist (2 of them grouped)"
+  );
+  const summary = summarizeAnime4iUnits(a4iUnits);
+  assert(
+    summary.pages === 4 && summary.blocks === 2 && summary.latest === 43,
+    "The Anime4i summary counts real pages, grouped pages and the latest episode"
+  );
+  const watchUnit = parseAnime4iWatchUnit(
+    `<h1 class="entry-title">I Am the Fated Villain Episode 1-10 English Subtitles</h1>
+     <p><strong>You are watching I Am the Fated Villain Episode 1-10 English Subtitles</strong></p>`,
+    "https://anime4i.com/i-am-the-fated-villain-episode-1-10-english-subtitles"
+  );
+  assert(
+    watchUnit?.isBlock === true && watchUnit.end === 10,
+    "A watch page is labelled with its own block, not with a single episode number"
+  );
+
+  // d) A block never steals an episode number that already exists
+  const planned = planUnitNumbers(
+    a4iUnits,
+    Array.from({ length: 43 }, (_, i) => ({ number: i + 1, title: `Episode ${i + 1}` }))
+  );
+  assert(
+    planned.every((u) => !(u.isBlock && u.number >= 1 && u.number <= 43)),
+    "A grouped entry takes a free post number instead of colliding with a real episode"
+  );
+  assert(
+    planned.find((u) => u.end === 43)?.number === 43,
+    "A single episode keeps its own number"
+  );
+  const rerun = planUnitNumbers(a4iUnits, planned.map((u) => ({ number: u.number, title: u.label })));
+  assert(
+    rerun.every((u, i) => u.number === planned[i].number),
+    "Re-running the same series reuses the same numbers (no duplicates)"
+  );
+
+  // e) Metadata straight from the page, for titles the free APIs do not have
+  const meta = readSourceMetadata(
+    `<html><head><title>I Am the Fated Villain | Anime4i</title>
+      <meta property="og:image" content="https://i1.wp.com/anime4i.com/poster.jpg">
+      <meta property="og:description" content="Gu Changge awakens in a mysterious cultivation world and refuses his fate.">
+     </head><body>
+      <h1 class="entry-title">I Am the Fated Villain</h1>
+      <div class="alternative">The Heavenly Fate Villain, Wo! Tianming Da Fanpai</div>
+      <div class="spe"><span><b>Status:</b> Ongoing</span><span><b>Studio:</b> Qiji Animation</span>
+        <span><b>Released:</b> Jul 15, 2026</span><span><b>Type:</b> ONA</span>
+        <span><b>Episodes:</b> 60</span></div>
+      <a href="/genres/action">Action</a><a href="/genres/cultivation">Cultivation</a>
+      <a href="/genres/action">Action</a>
+     </body></html>`,
+    "https://anime4i.com/anime/i-am-the-fated-villain"
+  );
+  assert(meta.title === "I Am the Fated Villain", "Source metadata reads the page title");
+  assert(
+    meta.cover === "https://i1.wp.com/anime4i.com/poster.jpg",
+    "Source metadata reads the poster from the page"
+  );
+  assert(
+    meta.altTitle.includes("The Heavenly Fate Villain"),
+    "Source metadata reads the alternative titles"
+  );
+  assert(
+    meta.genres.length === 2 && meta.genres.includes("Action"),
+    "Source metadata reads genres once each"
+  );
+  assert(
+    meta.status === "Ongoing" && meta.releaseYear === 2026 && meta.studio === "Qiji Animation",
+    "Source metadata reads status, year and studio"
+  );
+  assert(meta.totalEpisodes === 60, "Source metadata reads the episode count");
+
+  // f) The details-page index keeps blocks and ignores other shows
+  const index = parseSeriesIndex(
+    `<a href="https://anime4i.com/i-am-the-fated-villain-episode-1-10-english-subtitles">Episode 1-10</a>
+     <a href="https://anime4i.com/i-am-the-fated-villain-episode-43-english-subtitles">Episode 43</a>
+     <a href="https://anime4i.com/other-show-episode-9-english-subtitles">Other show Episode 9</a>
+     <a href="https://anime4i.com/?s=action">Search</a>`,
+    "https://anime4i.com/anime/i-am-the-fated-villain"
+  );
+  assert(
+    index.length === 2 && index.some((u) => u.isBlock && u.end === 10),
+    "The series index keeps its blocks and never picks up another show"
+  );
+
+  // g) AnimeXin stays untouched by all of the above
+  const animexinSrc = fs.readFileSync(new URL("../lib/animexin-scraper.js", import.meta.url), "utf8");
+  assert(
+    !/scrape-units|anime4i-reader|source-reader/.test(animexinSrc),
+    "The AnimeXin scraper imports nothing from the Anime4i readers (it is unchanged)"
+  );
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

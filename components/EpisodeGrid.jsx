@@ -22,6 +22,18 @@ const AUTO_BATCH_THRESHOLD = 12;
 
 const chunkStartOf = (number) => Math.floor((Math.max(1, number) - 1) / CHUNK_SIZE) * CHUNK_SIZE + 1;
 
+/**
+ * Some sources publish a BLOCK of episodes as one page ("Episode 1-10", stored
+ * with the real range in its title). Such an entry belongs to the chunk of its
+ * FIRST episode, so it never looks like a single episode number that it is not.
+ */
+const blockStartOf = (ep) => {
+  const m = String(ep?.title || "").match(/^episodes?\s+(\d{1,4})\s*[-–~]\s*(\d{1,4})$/i);
+  return m ? Number(m[1]) : null;
+};
+
+const chunkKeyOf = (ep) => blockStartOf(ep) ?? chunkStartOf(Number(ep?.number));
+
 export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) {
   const desc = useMemo(
     () =>
@@ -33,7 +45,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
 
   const batches = useMemo(() => {
     if (!desc.length) return [];
-    const starts = new Set(desc.map((ep) => chunkStartOf(Number(ep.number))));
+    const starts = new Set(desc.map((ep) => chunkKeyOf(ep)));
     return [...starts]
       .sort((a, b) => a - b)
       .map((start) => ({ start, end: start + CHUNK_SIZE - 1 }));
@@ -52,10 +64,7 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
     }
     const start = Number(selection);
     return desc
-      .filter((ep) => {
-        const n = Number(ep.number);
-        return n >= start && n < start + CHUNK_SIZE;
-      })
+      .filter((ep) => chunkKeyOf(ep) === start)
       .sort((a, b) => Number(a.number) - Number(b.number));
   }, [desc, byNumberDesc, selection, useBatches]);
 
@@ -116,7 +125,9 @@ export default function EpisodeGrid({ slug, episodes = [], seriesDate = null }) 
             <div>
               <div className="flex items-center justify-between">
                 <span className="rounded bg-orange-600/20 px-2 py-0.5 text-xs font-black text-orange-400 group-hover:bg-orange-600 group-hover:text-white transition">
-                  EP {ep.number}
+                  {blockStartOf(ep)
+                    ? `EP ${String(ep.title).replace(/^episodes?\s+/i, "")}`
+                    : `EP ${ep.number}`}
                 </span>
                 {selection === "latest" && idx === 0 ? (
                   <span className="rounded bg-emerald-600/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-400">
