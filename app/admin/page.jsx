@@ -274,6 +274,9 @@ export default function AdminPage() {
   const [a4iShowInLatest, setA4iShowInLatest] = useState(false);
   const [a4iSourceQuery, setA4iSourceQuery] = useState("");
   const [a4iSourceBusy, setA4iSourceBusy] = useState(false);
+  const [a4iSourceResult, setA4iSourceResult] = useState(null);
+  const [a4iSourceHtml, setA4iSourceHtml] = useState("");
+  const [a4iSourceShowPaste, setA4iSourceShowPaste] = useState(false);
 
   const [postMakerOpen, setPostMakerOpen] = useState(false);
   const [postForm, setPostForm] = useState(null);
@@ -1283,25 +1286,40 @@ export default function AdminPage() {
   /** The API fallback: reads title/poster/blurb straight from a source page. */
   async function searchA4iSourceMetadata() {
     const url = a4iSourceQuery.trim();
-    if (!url) {
+    const html = a4iSourceHtml.trim();
+    if (!url && !html) {
       notify("Paste the series page link (Anime4i, WeTV, …) first.", "error");
       return;
     }
     setA4iSourceBusy(true);
+    setA4iSourceResult(null);
     try {
       const res = await fetch("/api/admin/anime4i", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "source-metadata", url }),
+        body: JSON.stringify({ mode: "source-metadata", url, html }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Could not read that page");
+      if (!res.ok) {
+        // The server could not open it: offer the paste route instead of failing.
+        setA4iSourceShowPaste(true);
+        throw new Error(
+          `${data.error || "Could not read that page"}${
+            Array.isArray(data.tried) && data.tried.length ? ` (tried: ${data.tried.join(", ")})` : ""
+          }`
+        );
+      }
       const row = (data.results || [])[0];
       if (!row) {
+        setA4iSourceShowPaste(true);
         notify("Nothing readable on that page — paste its HTML instead.", "info");
         return;
       }
-      applyA4iMetadata(row);
+      setA4iSourceResult({ ...row, units: data.units || [], totals: data.totals || null, via: data.via });
+      notify(
+        `Read from ${row.provider || row.source}${data.units?.length ? ` · ${data.units.length} episode(s)` : ""}`,
+        "success"
+      );
     } catch (e) {
       notify(e.message, "error");
     } finally {
@@ -4924,7 +4942,7 @@ export default function AdminPage() {
           <div className="flex flex-wrap gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1.5">
             {[
               { id: "links", label: "🔗 Episode links (max 5)" },
-              { id: "series", label: "📚 Mass batch — one series page" },
+              { id: "series", label: "📚 Mass batch — AnimeXin series" },
               { id: "anime4i", label: "🅰️ Anime4i — grouped episodes" },
             ].map((m) => (
               <button
@@ -4952,6 +4970,24 @@ export default function AdminPage() {
                   episode). It reads that page, finds each episode link, extracts the players and posts
                   them — one series at a time, limited by the range below so nothing gets overloaded.
                 </p>
+                <div className="mt-2 rounded-lg border border-sky-800/60 bg-sky-950/30 p-2.5">
+                  <p className="text-[11px] font-bold text-sky-300">
+                    Importing from Anime4i or WeTV? Use the “🅰️ Anime4i — grouped episodes” tab.
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-sky-200/70">
+                    Anime4i publishes episodes in <strong>groups</strong>
+                    (<code>episode-1-10</code> is one page holding ten episodes). This AnimeXin batch
+                    reads one page per episode, so on Anime4i it would invent episodes 1, 2, 3 … that
+                    do not exist. The Anime4i tab imports each group as one entry called “Episode 1-10”.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setBatchMode("anime4i")}
+                    className="mt-1.5 rounded bg-sky-600 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-sky-500"
+                  >
+                    Switch to the Anime4i tab →
+                  </button>
+                </div>
                 <ol className="mt-2 list-decimal space-y-0.5 pl-4 text-[11px] text-zinc-400">
                   <li>
                     1. <strong>Series URL</strong> — e.g.{" "}
@@ -5705,17 +5741,18 @@ export default function AdminPage() {
               )}
 
               {/* API fallback: read the title/artwork/blurb from any source page. */}
-              <div className="rounded-2xl border border-emerald-900/40 bg-zinc-950/60 p-4">
+              <div className="rounded-2xl border border-emerald-900/40 bg-zinc-950/60 p-4 space-y-2">
                 <h4 className="text-xs font-bold text-emerald-300">
-                  🖼️ No data in the free APIs? Read it from the source page
+                  🖼️ Custom scraper — titles the free APIs do not have
                 </h4>
-                <p className="mt-1 text-[11px] text-zinc-400">
-                  When every metadata API comes back empty (common for brand-new donghua, WeTV
-                  releases and streaming-only titles), this reads the title, alternative titles,
-                  poster, banner, blurb, genres, year, studio and episode count straight off the
-                  page you paste. It never invents a poster or a description.
+                <p className="text-[11px] text-zinc-400">
+                  AniList / MAL / Kitsu / Shikimori / Bangumi only know anime-catalogue titles. For a
+                  brand-new donghua or a streaming release (WeTV, iQIYI, Youku …) they return
+                  nothing — while the page itself shows the poster, the alternative names, the blurb
+                  and the episode count. This reads those facts off the page. It never invents a
+                  poster, a description or a count.
                 </p>
-                <div className="mt-2 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     value={a4iSourceQuery}
                     onChange={(e) => setA4iSourceQuery(e.target.value)}
@@ -5730,7 +5767,88 @@ export default function AdminPage() {
                   >
                     {a4iSourceBusy ? "Reading…" : "🔍 Read this page"}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setA4iSourceShowPaste((v) => !v)}
+                    className="rounded-lg border border-zinc-700 px-3 py-2 text-[11px] font-semibold text-zinc-300 hover:bg-zinc-800"
+                  >
+                    {a4iSourceShowPaste ? "Hide paste box" : "Paste page HTML"}
+                  </button>
                 </div>
+
+                {a4iSourceShowPaste ? (
+                  <textarea
+                    rows={4}
+                    value={a4iSourceHtml}
+                    onChange={(e) => setA4iSourceHtml(e.target.value)}
+                    placeholder="The page's HTML (view-source) or its readable text — both work."
+                    className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2 font-mono text-[10px] text-zinc-300 outline-none focus:border-emerald-500"
+                  />
+                ) : null}
+
+                {a4iSourceResult ? (
+                  <div className="flex flex-wrap items-start gap-3 rounded-xl border border-emerald-800/50 bg-emerald-950/10 p-3">
+                    {a4iSourceResult.cover ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={a4iSourceResult.cover}
+                        alt=""
+                        className="h-28 w-20 rounded-lg border border-zinc-800 object-cover"
+                        loading="lazy"
+                      />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-black text-white">
+                        {a4iSourceResult.title || "—"}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-zinc-400">
+                        {[a4iSourceResult.provider || a4iSourceResult.source,
+                          a4iSourceResult.releaseYear,
+                          a4iSourceResult.status,
+                          a4iSourceResult.rating ? `★ ${a4iSourceResult.rating}` : "",
+                          a4iSourceResult.totalEpisodes
+                            ? `${a4iSourceResult.releasedEpisodes || "?"} / ${a4iSourceResult.totalEpisodes} EPs`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                      {a4iSourceResult.altTitle ? (
+                        <p className="mt-0.5 text-[10px] text-zinc-500">{a4iSourceResult.altTitle}</p>
+                      ) : null}
+                      {a4iSourceResult.synopsis ? (
+                        <p className="mt-1 line-clamp-3 text-[10px] text-zinc-400">
+                          {a4iSourceResult.synopsis}
+                        </p>
+                      ) : null}
+                      {a4iSourceResult.genres?.length ? (
+                        <p className="mt-1 text-[10px] text-emerald-300">
+                          {a4iSourceResult.genres.join(" · ")}
+                        </p>
+                      ) : null}
+                      {a4iSourceResult.units?.length ? (
+                        <p className="mt-1 text-[10px] text-sky-300">
+                          {a4iSourceResult.units.length} episode link(s) found:{" "}
+                          {a4iSourceResult.units
+                            .slice(0, 8)
+                            .map((u) => u.label)
+                            .join(", ")}
+                          {a4iSourceResult.units.length > 8 ? " …" : ""}
+                        </p>
+                      ) : null}
+                      <p className="mt-1 text-[9px] text-zinc-600">read via {a4iSourceResult.via}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyA4iMetadata(a4iSourceResult);
+                      }}
+                      className="rounded bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500"
+                    >
+                      ✍️ Use these details
+                    </button>
+                  </div>
+                ) : null}
               </div>
             </div>
           )}

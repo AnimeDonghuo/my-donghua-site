@@ -20,6 +20,7 @@ import {
   summarizeAnime4iUnits,
 } from "@/lib/anime4i-reader";
 import { planUnitNumbers, unitLabel, unitRangeText } from "@/lib/scrape-units";
+import { readCustomSource, detectSourceKind } from "@/lib/custom-source-reader";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -309,24 +310,123 @@ export async function POST(request) {
 
     /* -------------------------------------------------------- SOURCE METADATA */
     /**
-     * The fallback the APIs cannot give us: title, alternative titles, poster,
-     * banner, blurb, genres, year, status, studio and episode totals read from
-     * the page itself. Used when AniList / MAL / Kitsu / Shikimori / Bangumi have
-     * nothing for a title (normal for brand-new donghua and streaming releases).
+     * The fallback the free APIs cannot give us.
+     *
+     * AniList / MAL / Kitsu / Shikimori / Bangumi are all built around anime
+     * catalogues, so a brand-new donghua or a streaming-only release (WeTV, iQIYI,
+     * Youku …) frequently returns nothing at all — while the page itself clearly
+     * shows the poster, the title, the alternative names, the blurb and the
+     * episode count. This reads exactly those facts off the page.
+     *
+     * Inputs
+     *   { url }         -> the server fetches it (direct, then public readers)
+     *   { url, html }   -> the pasted page is used as-is (instant, works offline)
+     *
+     * Nothing is ever invented: a field the page does not print stays empty.
      */
     if (mode === "source-metadata") {
       const url = String(body.url || "").trim();
       const html = String(body.html || "").trim();
       if (!url && !html) {
-        return NextResponse.json({ error: "Paste a page URL (or its HTML)." }, { status: 400 });
+        return NextResponse.json(
+          { error: "Paste a page URL (or its HTML)." },
+          { status: 400 }
+        );
       }
 
-      const read = await readSourcePage(url, html);
-      if (!read.html) {
+      const tried = [];
+      let raw = html;
+      let via = html ? "pasted" : "";
+
+      if (!raw && url) {
+        // 1. Direct, 2. the site's own WordPress JSON (Themesia sites), 3. public
+        //    readers that render the page for us. First usable answer wins.
+        const routes = [
+          { name: "direct", url },
+          { name: "text-reader", url: `https://r.jina.ai/${url}` },
+          { name: "allorigins", url: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}` },
+          { name: "codetabs", url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}` },
+          { name: "corsproxy", url: `https://corsproxy.io/?url=${encodeURIComponent(url)}` },
+        ];
+        for (const route of routes) {
+          // eslint-disable-next-line no-await-in-loop
+          const fetched = await fetchSourcePage(route.url);
+          const text = String(fetched.text || "");
+          if (text.trim().length < 60) {
+            tried.push(`${route.name}: empty`);
+            continue;
+          }
+          const probe = readCustomSource(text, url);
+          if (probe && (probe.title || probe.cover || probe.synopsis)) {
+            raw = text;
+            via = route.name;
+            break;
+          }
+          tried.push(`${route.name}: readable but no title/poster found`);
+        }
+      }
+
+      if (!raw) {
         return NextResponse.json(
           {
             error:
-              "That page could not be opened from here. Open it in your browser, view-source, and paste the HTML — artwork is never guessed.",
+              "That page could not be read from the server. Open it in your browser, choose view-source, and paste the HTML into the box below — artwork is never guessed.",
+            tried,
+          },
+          { status: 422 }
+        );
+      }
+
+      // Anime4i has a richer reader (Themesia info block); everything else goes
+      // through the universal one.
+      const kind = detectSourceKind(url);
+      let meta = null;
+      if (kind.kind === "anime4i") {
+        const themed = readSourceMetadata(raw, url);
+        meta = {
+          source: themed.source || kind.host,
+          provider: kind.label,
+          title: themed.title || "",
+          altTitle: themed.altTitle || "",
+          cover: themed.cover || "",
+          banner: themed.banner || themed.cover || "",
+          synopsis: themed.synopsis || "",
+          genres: themed.genres || [],
+          releaseYear: themed.releaseYear || null,
+          rating: themed.rating || "",
+          status: themed.status || "",
+          studio: themed.studio || "",
+          type: themed.typeRaw || "",
+          contentType: themed.contentType || "series",
+          totals: {
+            totalEpisodes: themed.totalEpisodes || null,
+            releasedEpisodes: themed.releasedEpisodes || null,
+            currentRange: themed.currentRange || "",
+          },
+          units: [],
+          via: via || "pasted",
+        };
+      }
+      const generic = readCustomSource(raw, url);
+      if (!meta) meta = generic;
+      else {
+        // Fill anything the Themesia reader missed from the universal reader.
+        for (const key of ["altTitle", "cover", "banner", "synopsis", "rating", "releaseYear", "studio", "status"]) {
+          if (!meta[key] && generic?.[key]) meta[key] = generic[key];
+        }
+        if (!(meta.genres || []).length && generic?.genres?.length) meta.genres = generic.genres;
+        if (!meta.totals?.totalEpisodes && generic?.totals?.totalEpisodes) {
+          meta.totals = { ...(meta.totals || {}), ...generic.totals };
+        }
+        if (!(meta.units || []).length && generic?.units?.length) meta.units = generic.units;
+      }
+
+      if (!meta || (!meta.title && !meta.cover)) {
+        return NextResponse.json(
+          {
+            error:
+              "That page was fetched but no title or artwork could be found in it. Paste its HTML (view-source) to read it exactly.",
+            tried,
           },
           { status: 422 }
         );
@@ -335,25 +435,30 @@ export async function POST(request) {
       return NextResponse.json({
         ok: true,
         url,
-        via: read.via,
-        unit: read.unit ? { ...read.unit, label: unitLabel(read.unit) } : null,
+        via: meta.via || via,
+        kind: kind.kind,
+        provider: meta.provider || kind.label,
+        unit: null,
+        totals: meta.totals || null,
+        units: meta.units || [],
         results: [
           {
-            source: read.metadata?.source || "",
-            title: read.metadata?.title || "",
-            altTitle: read.metadata?.altTitle || "",
-            cover: read.metadata?.cover || "",
-            banner: read.metadata?.banner || read.metadata?.cover || "",
-            synopsis: read.metadata?.synopsis || "",
-            genres: read.metadata?.genres || [],
-            releaseYear: read.metadata?.releaseYear || null,
-            rating: read.metadata?.rating || "",
-            studio: read.metadata?.studio || "",
-            status: read.metadata?.status || "",
-            type: read.metadata?.typeRaw || "",
-            contentType: read.metadata?.contentType || "series",
-            totalEpisodes: read.metadata?.totalEpisodes || null,
-            releasedEpisodes: read.metadata?.releasedEpisodes || null,
+            source: meta.source || "",
+            provider: meta.provider || "",
+            title: meta.title || "",
+            altTitle: meta.altTitle || "",
+            cover: meta.cover || "",
+            banner: meta.banner || meta.cover || "",
+            synopsis: meta.synopsis || "",
+            genres: meta.genres || [],
+            releaseYear: meta.releaseYear || null,
+            rating: meta.rating || "",
+            studio: meta.studio || "",
+            status: meta.status || "",
+            type: meta.type || "",
+            contentType: meta.contentType || "series",
+            totalEpisodes: meta.totals?.totalEpisodes || null,
+            releasedEpisodes: meta.totals?.releasedEpisodes || null,
           },
         ],
       });

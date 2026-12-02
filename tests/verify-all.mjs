@@ -708,6 +708,79 @@ async function runTests() {
     "The AnimeXin scraper imports nothing from the Anime4i readers (it is unchanged)"
   );
 
+  // 19. Custom scraper for titles the free APIs do not have (WeTV and friends)
+  console.log("\n19. Testing the custom source scraper (WeTV-style pages):");
+  const { readCustomSource, detectSourceKind } = await import("../lib/custom-source-reader.js");
+
+  assert(
+    detectSourceKind("https://wetv.vip/en/album/i1rja22ai2xfz79").kind === "wetv",
+    "WeTV links are recognised by the custom scraper"
+  );
+  assert(
+    detectSourceKind("https://anime4i.com/anime/x").kind === "anime4i" &&
+      detectSourceKind("https://animexin.dev/x").kind === "animexin",
+    "Known sources keep their own reader"
+  );
+
+  // The real WeTV album page as a text reader returns it (numbers glued together).
+  const wetvText = `Title: The Heavenly Fate Villain - Watch Online on WeTV
+
+# The Heavenly Fate Villain
+
+- To EP 43
+
+7.82026Updated to43EPAll 60 EPs
+
+**Introduction:** Adapted from the novel of the same name on Feilu Novel Network. Gu Changge wakes up in a cultivation world only to discover he is the ultimate antagonist destined to fall at the hands of the "chosen ones".
+
+[Play](https://wetv.vip/en/play/i1rja22ai2xfz79/w41023bfyg8)
+
+![The Heavenly Fate Villain](https://vcover-hz-pic.wetvinfo.com/vcover_hz_pic/0/i1rja22ai2xfz791783666850076/0)
+
+### [EP01: The Heavenly Fate Villain](https://wetv.vip/en/play/i1rja22ai2xfz79/w41023bfyg8-EP01%3A_The_Heavenly_Fate_Villain)
+
+### [EP02: The Heavenly Fate Villain](https://wetv.vip/en/play/i1rja22ai2xfz79/u4102ttaqas-EP02%3A_The_Heavenly_Fate_Villain)
+`;
+  const wetv = readCustomSource(wetvText, "https://wetv.vip/en/album/i1rja22ai2xfz79");
+  assert(wetv.title === "The Heavenly Fate Villain", "Custom scraper reads the title from the page");
+  assert(
+    wetv.cover === "https://vcover-hz-pic.wetvinfo.com/vcover_hz_pic/0/i1rja22ai2xfz791783666850076/0",
+    "Custom scraper reads the real album poster"
+  );
+  assert(
+    wetv.synopsis.startsWith("Adapted from the novel") && !/\bPlay\b\s*$/.test(wetv.synopsis),
+    "Custom scraper reads the blurb without the page chrome"
+  );
+  assert(wetv.releaseYear === 2026, "Custom scraper reads the year even when glued to the rating");
+  assert(wetv.rating === "7.8", "Custom scraper reads the rating");
+  assert(
+    wetv.totals.totalEpisodes === 60 && wetv.totals.releasedEpisodes === 43,
+    "Custom scraper reads 'To EP 43' and 'All 60 EPs' as totals"
+  );
+  assert(
+    wetv.units.length === 2 && wetv.units[0].start === 1 && wetv.units[1].start === 2,
+    "Custom scraper lists the episode links the page really has"
+  );
+
+  // A page it cannot understand must return nothing rather than a guess
+  const empty = readCustomSource("<html><body><p>nothing here</p></body></html>", "https://example.com/x");
+  assert(
+    !empty.cover && empty.units.length === 0,
+    "An unreadable page yields no invented poster and no invented episodes"
+  );
+
+  // HTML input takes the poster from og:image
+  const htmlMeta = readCustomSource(
+    `<html><head><meta property="og:image" content="https://cdn.example.com/poster.jpg">
+      <meta property="og:title" content="Some Donghua - Watch Online"></head>
+     <body><h1>Some Donghua</h1></body></html>`,
+    "https://example.com/album/x"
+  );
+  assert(
+    htmlMeta.cover === "https://cdn.example.com/poster.jpg" && htmlMeta.title === "Some Donghua",
+    "Custom scraper reads og:image and the title from HTML"
+  );
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
