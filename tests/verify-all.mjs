@@ -476,15 +476,15 @@ async function runTests() {
   const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
   assert(/async function lcRunSweep\(targetUrl\)/.test(adminSrc), "One shared sweep runner is used by every sweep button");
   assert(/lcRunSweep\(lcResult\.finalUrl\)/.test(adminSrc), "A refused link can still have its resolved destination swept");
-  assert(/!lcCanSweep\(lcUrl\.trim\(\)\)/.test(adminSrc), "Try-all is disabled for links the server would refuse (no wasted 403 request)");
-  assert(/lcResult\.finalUrl && lcCanSweep\(lcResult\.finalUrl\)/.test(adminSrc), "Destination-sweep button only appears for our own hosts");
-  assert(/Destination is .*not/.test(adminSrc) || /not one of our hosts, so no proxy sweep/.test(adminSrc), "A non-own destination explains why the sweep is unavailable");
+  assert(!/!lcCanSweep\(lcUrl\.trim\(\)\)/.test(adminSrc), "Try-all is no longer hard-gated in the UI (server decides per link)");
+  assert(adminSrc.includes("lcRunSweep(lcResult.finalUrl)"), "Destination-sweep button is offered for the resolved destination");
   assert(/hops followed/.test(adminSrc) && /row\.chain\.map/.test(adminSrc), "Each swept proxy can expand the redirect chain it followed");
   assert(/no Dailymotion host/.test(adminSrc), "Each swept proxy reports whether it landed on a Dailymotion host");
   const libSrc2 = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
   assert(/animedonghua\.nx\.kg/.test(adminSrc) && /animedonghua\.nx\.kg/.test(libSrc2), "UI host list and server host list agree on our own domain");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
-  assert(/mode === "all" && !sweepAllowed/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Sweep requests for other hosts are refused (403)");
+  assert(/mode === "all"/.test(routeSrc) && /sweepBlocked: true/.test(routeSrc), "Refused sweeps answer 403 with a reason");
+  assert(/detectReferralAttribution/.test(routeSrc) && /hop/.test(routeSrc), "Every redirect hop of a swept link is inspected for attribution");
   // 16. Stay-active check: wait, then re-request the same route
   console.log("\n16. Testing stay-active (hold) probe:");
   const realFetch3 = globalThis.fetch;
@@ -525,6 +525,17 @@ async function runTests() {
   } finally {
     globalThis.fetch = realFetch3;
   }
+
+  // 17. Referral/affiliate detection for sweeps
+  console.log("\n17. Testing referral attribution detection:");
+  const { detectReferralAttribution } = await import("../lib/link-check.js");
+  assert(detectReferralAttribution("https://fakegmail.vercel.app/").detected === false, "A plain site link is sweep-eligible");
+  assert(detectReferralAttribution("https://www.amazon.in/dp/B0HKG6WT5N").detected === false, "A plain product URL without a tag is sweep-eligible");
+  const tagged = detectReferralAttribution("https://www.amazon.in/dp/B0HKG6WT5N?tag=wishlink_1345698-21");
+  assert(tagged.detected === true && /tag=/.test(tagged.reason), "Amazon affiliate tag is detected");
+  assert(detectReferralAttribution("https://www.wishlink.com/share/6p8u6s").detected === true, "Affiliate link-service hosts are detected");
+  assert(detectReferralAttribution("https://shop.example.com/?aff_id=99").detected === true, "aff_id style params are detected");
+  assert(detectReferralAttribution("https://example.com/?ref=nav_logo").detected === false, "Harmless ref= navigation params are not flagged");
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);

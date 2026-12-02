@@ -6907,18 +6907,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
               <button
                 type="button"
-                disabled={
-                  lcAllBusy ||
-                  lcBusy ||
-                  !lcUrl.trim() ||
-                  !lcCanSweep(lcUrl.trim()) ||
-                  (dmStatus?.proxies || []).length === 0
-                }
-                title={
-                  lcUrl.trim() && !lcCanSweep(lcUrl.trim())
-                    ? "A proxy sweep only runs against your own site, *.dailymotion.com and the AnimeXin mirrors."
-                    : ""
-                }
+                disabled={lcAllBusy || lcBusy || !lcUrl.trim() || (dmStatus?.proxies || []).length === 0}
                 onClick={() => lcRunSweep(lcUrl.trim())}
                 className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-bold text-zinc-200 hover:border-orange-500 hover:text-white disabled:opacity-50"
               >
@@ -6949,7 +6938,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
               {lcHosts.length > 0 && (
                 <p className="w-full text-[11px] text-zinc-500">
-                  Sweep allowed for:{" "}
+                  Always sweepable:{" "}
                   <span className="font-mono text-zinc-400">
                     {lcHosts.filter((h) => !/^animexin/.test(h)).join(", ")}
                     {lcHosts.some((h) => /^animexin/.test(h)) ? ", animexin.*" : ""}
@@ -7025,7 +7014,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <p className="break-all font-mono text-[11px] text-emerald-300">Final: {lcResult.finalUrl}</p>
               )}
 
-              {lcResult.finalUrl && lcCanSweep(lcResult.finalUrl) && (
+              {lcResult.finalUrl && (
                 <button
                   type="button"
                   disabled={lcAllBusy || lcBusy || (dmStatus?.proxies || []).length === 0}
@@ -7036,12 +7025,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 </button>
               )}
 
-              {lcResult.finalUrl && !lcCanSweep(lcResult.finalUrl) && (
-                <p className="text-[11px] text-zinc-500">
-                  Destination is <span className="font-mono text-zinc-300">{lcHostOf(lcResult.finalUrl)}</span> — not
-                  one of our hosts, so no proxy sweep. Single checks still work.
-                </p>
-              )}
+
 
               {lcResult.finalUrl && (
                 <button

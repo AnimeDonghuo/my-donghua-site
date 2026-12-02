@@ -360,6 +360,24 @@ sweep-eligible. It is env config rather than a UI toggle on purpose: enabling it
 domain is a deliberate decision, and it should only ever hold domains whose owner gave
 you the link to test.
 
+**When a sweep is refused:** a sweep is a reachability check, so it runs on your own
+hosts and on any ordinary link (a project site, a demo URL, a plain product page).
+It is refused with a 403 when the link — or any URL in its redirect chain — carries
+**referral/affiliate attribution**: Amazon `tag=`, `aff_id`-style parameters, or a
+link-service host such as `wishlink.com`. The link is resolved once per 5 minutes,
+every hop is inspected, and the reason is shown in the panel, e.g.
+*"Proxy sweep refused: the link carries referral attribution (tag=wishlink_…)"*.
+A sweep that credits someone is traffic inflation, not a check, so it stops there.
+Single checks (`Open link`, `🎲 Try 1 proxy`) still work on any URL.
+
+**Testing a domain someone else asked you to check:** sweeps only run against your
+own hosts by default. If a third party asks you to verify *their* site from your
+proxy pool (a class project, a judge's demo), add their domain to deployment config —
+`LINK_CHECK_SWEEP_EXTRA_HOSTS=their-site.dev,another.dev` — and their URL becomes
+sweep-eligible. It is env config rather than a UI toggle on purpose: enabling it for a
+domain is a deliberate decision, and it should only ever hold domains whose owner gave
+you the link to test.
+
 **Scope of the sweep:** `Try all proxies` is accepted only for our own site, the
 player host (`*.dailymotion.com`) and the AnimeXin mirrors — i.e. "can my proxy pool
 reach the player / the mirror". A sweep against an arbitrary third-party link is
