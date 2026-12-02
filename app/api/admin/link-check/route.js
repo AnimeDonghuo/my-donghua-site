@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { inspectLink, isOwnInfrastructureUrl } from "@/lib/link-check";
+import { inspectLink, isOwnInfrastructureUrl, listSweepHosts } from "@/lib/link-check";
 import { isSavedPoolProxy } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
@@ -89,7 +89,7 @@ export async function POST(request) {
 
   const result = await inspectLink(rawUrl, { proxyUrl: proxyUrl || null, holdMs });
   return NextResponse.json(
-    { ...result, multiProxyAllowed: sweepAllowed },
+    { ...result, multiProxyAllowed: sweepAllowed, sweepHosts: listSweepHosts() },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

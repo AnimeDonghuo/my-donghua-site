@@ -167,6 +167,7 @@ export default function AdminPage() {
   const [lcMultiAllowed, setLcMultiAllowed] = useState(null);
   const [lcHold, setLcHold] = useState(true);
   const [lcCount, setLcCount] = useState("10");
+  const [lcHosts, setLcHosts] = useState([]);
   const lcAbortRef = useRef(false);
 
   async function lcRunSweep(targetUrl) {
@@ -6892,6 +6893,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     setLcpicked(proxy);
                     setLcResult(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}`, chain: [] });
                     if (typeof data?.multiProxyAllowed === "boolean") setLcMultiAllowed(data.multiProxyAllowed);
+                    if (Array.isArray(data?.sweepHosts)) setLcHosts(data.sweepHosts);
                   } catch (err) {
                     setLcResult({ ok: false, error: err.message, chain: [] });
                   } finally {
@@ -6944,6 +6946,16 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 />
                 stay-active test (wait 4s, then re-check the same route)
               </label>
+
+              {lcHosts.length > 0 && (
+                <p className="w-full text-[11px] text-zinc-500">
+                  Sweep allowed for:{" "}
+                  <span className="font-mono text-zinc-400">
+                    {lcHosts.filter((h) => !/^animexin/.test(h)).join(", ")}
+                    {lcHosts.some((h) => /^animexin/.test(h)) ? ", animexin.*" : ""}
+                  </span>
+                </p>
+              )}
 
               <span className="text-[11px] text-zinc-500">
                 {(dmStatus?.proxies || []).length} saved proxy
