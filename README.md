@@ -352,6 +352,14 @@ appears: the sweep then runs against **the resolved destination**, so the shorte
 itself gets exactly one visit while your proxies are tested against the player host.
 The sweep summary also counts how many proxies **landed on a Dailymotion host**.
 
+**Testing a domain someone else asked you to check:** sweeps only run against your
+own hosts by default. If a third party asks you to verify *their* site from your
+proxy pool (a class project, a judge's demo), add their domain to deployment config —
+`LINK_CHECK_SWEEP_EXTRA_HOSTS=their-site.dev,another.dev` — and their URL becomes
+sweep-eligible. It is env config rather than a UI toggle on purpose: enabling it for a
+domain is a deliberate decision, and it should only ever hold domains whose owner gave
+you the link to test.
+
 **Scope of the sweep:** `Try all proxies` is accepted only for our own site, the
 player host (`*.dailymotion.com`) and the AnimeXin mirrors — i.e. "can my proxy pool
 reach the player / the mirror". A sweep against an arbitrary third-party link is

@@ -467,6 +467,12 @@ async function runTests() {
   assert(isOwnInfrastructureUrl("https://app.animedonghua.nx.kg/browse"), "Own site is sweep-eligible");
   assert(!isOwnInfrastructureUrl("https://www.wishlink.com/share/679p7u"), "Third-party share links are not sweep-eligible");
   assert(!isOwnInfrastructureUrl("https://dailymotion.com.evil.test/"), "Look-alike domains are not sweep-eligible");
+  process.env.LINK_CHECK_SWEEP_EXTRA_HOSTS = "judge-demo.dev, another.example";
+  assert(isOwnInfrastructureUrl("https://judge-demo.dev/start"), "An owner-approved domain added via env becomes sweep-eligible");
+  assert(isOwnInfrastructureUrl("https://sub.another.example/x"), "Subdomains of an approved domain are eligible");
+  assert(!isOwnInfrastructureUrl("https://judge-demo.dev.evil.test/"), "Env allowlist cannot be spoofed with a look-alike host");
+  delete process.env.LINK_CHECK_SWEEP_EXTRA_HOSTS;
+  assert(!isOwnInfrastructureUrl("https://judge-demo.dev/start"), "Removing the env entry removes sweep access again");
   const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
   assert(/async function lcRunSweep\(targetUrl\)/.test(adminSrc), "One shared sweep runner is used by every sweep button");
   assert(/lcRunSweep\(lcResult\.finalUrl\)/.test(adminSrc), "A refused link can still have its resolved destination swept");
