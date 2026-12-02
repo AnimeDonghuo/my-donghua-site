@@ -20,6 +20,8 @@ import {
   summarizeAnime4iUnits,
 } from "@/lib/anime4i-reader";
 import { planUnitNumbers, unitLabel, unitRangeText } from "@/lib/scrape-units";
+import { sendTelegramAnnouncement, getTelegramConfig, hasRealDownloadLinks } from "@/lib/telegram";
+import { fetchBestMetadata } from "@/lib/metadata-importer";
 import { readCustomSource, detectSourceKind } from "@/lib/custom-source-reader";
 
 export const runtime = "nodejs";
@@ -74,6 +76,26 @@ async function cleanServers(list) {
   return cleaned;
 }
 
+/** [1, 2, 3, 60] -> "1-3, 60" (fallback when only numbers are supplied). */
+function formatNumbers(numbers = []) {
+  const nums = [...new Set(numbers.map(Number).filter((n) => n > 0))].sort((a, b) => a - b);
+  if (!nums.length) return "";
+  const parts = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (let i = 1; i <= nums.length; i += 1) {
+    const cur = nums[i];
+    if (cur === prev + 1) {
+      prev = cur;
+      continue;
+    }
+    parts.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = cur;
+    prev = cur;
+  }
+  return parts.join(", ");
+}
+
 function cleanDownloads(list) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
@@ -96,6 +118,89 @@ function cleanDownloads(list) {
     if (out.length >= 10) break;
   }
   return out;
+}
+
+/**
+ * Reads ONE Anime4i page and returns its players.
+ *
+ * The player extraction is the proven engine the single-episode scrape already
+ * uses (`scrapeAnimexinPage`), so Anime4i's `Dailymotion / Okru` select is read
+ * exactly the way it works today. What is Anime4i-specific is only the label:
+ * the players belong to "Episode 1-10" when the page is a grouped one.
+ *
+ * Never throws — returns `{ ok:false, error }` so a batch can report per-row.
+ */
+async function readOneUnit(url, html = "") {
+  const cleanUrl = String(url || "").trim();
+  try {
+    if (cleanUrl && !isAnime4iUrl(cleanUrl)) {
+      return { ok: false, url: cleanUrl, error: "That is not an Anime4i page." };
+    }
+
+    let pageHtml = String(html || "");
+    let via = html ? "pasted" : "";
+    if (!pageHtml) {
+      const fetched = await fetchSourcePage(cleanUrl);
+      pageHtml = fetched.text;
+      via = fetched.via || "";
+    }
+    if (!pageHtml) {
+      return {
+        ok: false,
+        url: cleanUrl,
+        error:
+          "That page could not be opened from here. Open it in your browser, view-source, and paste the HTML.",
+      };
+    }
+
+    const unit = parseAnime4iWatchUnit(pageHtml, cleanUrl) || null;
+
+    let scraped = null;
+    let scrapeError = "";
+    try {
+      scraped = await scrapeAnimexinPage(cleanUrl || "", pageHtml);
+    } catch (e) {
+      scrapeError = publicError(e, "Could not read that Anime4i page");
+    }
+
+    const mirrors = Array.isArray(scraped?.allMirrors) ? scraped.allMirrors : [];
+    const selected =
+      Array.isArray(scraped?.selectedServers) && scraped.selectedServers.length
+        ? scraped.selectedServers
+        : mirrors.map((m) => ({
+            name: m.name,
+            originalLabel: m.originalLabel,
+            embedUrl: m.embedUrl,
+            provider: m.provider,
+            language: m.language,
+          }));
+
+    if (!selected.length) {
+      return {
+        ok: false,
+        url: cleanUrl,
+        via,
+        unit,
+        error: scrapeError || "No player was found on that page.",
+      };
+    }
+
+    return {
+      ok: true,
+      url: cleanUrl,
+      via,
+      unit: unit ? { ...unit, label: unitLabel(unit), range: unitRangeText(unit) } : null,
+      label: unit ? unitLabel(unit) : "",
+      servers: selected.map((s) => ({
+        name: String(s.name || "").trim(),
+        embedUrl: String(s.embedUrl || "").trim(),
+        type: "embed",
+      })),
+      allMirrors: mirrors,
+    };
+  } catch (e) {
+    return { ok: false, url: cleanUrl, error: publicError(e, "Could not read that page") };
+  }
 }
 
 export async function POST(request) {
@@ -231,9 +336,43 @@ export async function POST(request) {
      * is only the labelling: the players belong to "Episode 1-10", not to a
      * single episode number.
      */
+    /**
+     * Reads ONE unit page. Also accepts `urls: []` so the admin panel can fetch a
+     * whole run in a single request instead of one round-trip per episode.
+     */
     if (mode === "unit") {
       const url = String(body.url || "").trim();
       const html = String(body.html || "").trim();
+      // Accept plain URLs or { url, html } pairs so a whole run can also be read
+      // from pasted pages when the host refuses server-side requests.
+      const targets = (Array.isArray(body.urls) ? body.urls : Array.isArray(body.items) ? body.items : [])
+        .map((u) => (typeof u === "string" ? { url: u, html: "" } : { url: String(u?.url || ""), html: String(u?.html || "") }))
+        .filter((u) => u.url || u.html)
+        .slice(0, 40);
+
+      if (targets.length) {
+        const results = [];
+        for (const target of targets) {
+          // eslint-disable-next-line no-await-in-loop
+          const one = await readOneUnit(target.url, target.html);
+          results.push(one);
+        }
+        return NextResponse.json({
+          ok: true,
+          source: "anime4i",
+          results: results.map((r) => ({
+            url: r.url,
+            ok: r.ok,
+            error: r.error || "",
+            label: r.label || "",
+            unit: r.unit || null,
+            servers: r.servers || [],
+            via: r.via || "",
+          })),
+          ready: results.filter((r) => r.ok).length,
+        });
+      }
+
       if (!url && !html) {
         return NextResponse.json({ error: "A unit page URL is required." }, { status: 400 });
       }
@@ -258,54 +397,14 @@ export async function POST(request) {
         );
       }
 
-      const unit = parseAnime4iWatchUnit(pageHtml, url) || null;
-
-      // Same engine as the working single-episode scrape.
-      let scraped = null;
-      let scrapeError = "";
-      try {
-        scraped = await scrapeAnimexinPage(url || "", pageHtml);
-      } catch (e) {
-        scrapeError = publicError(e, "Could not read that Anime4i page");
-      }
-
-      const mirrors = Array.isArray(scraped?.allMirrors) ? scraped.allMirrors : [];
-      const selected = Array.isArray(scraped?.selectedServers) && scraped.selectedServers.length
-        ? scraped.selectedServers
-        : mirrors.map((m) => ({
-            name: m.name,
-            originalLabel: m.originalLabel,
-            embedUrl: m.embedUrl,
-            provider: m.provider,
-            language: m.language,
-          }));
-
-      if (!selected.length) {
+      const one = await readOneUnit(url, html);
+      if (!one.ok) {
         return NextResponse.json(
-          {
-            error:
-              scrapeError ||
-              "No player was found on that page. Check the link, or paste the page HTML instead.",
-            debug: { via, unit, mirrors: mirrors.length },
-          },
+          { error: one.error, debug: { via: one.via, unit: one.unit || null } },
           { status: 422 }
         );
       }
-
-      return NextResponse.json({
-        ok: true,
-        source: "anime4i",
-        url: url || "",
-        via,
-        unit: unit ? { ...unit, label: unitLabel(unit), range: unitRangeText(unit) } : null,
-        label: unit ? unitLabel(unit) : "",
-        servers: selected.map((s) => ({
-          name: String(s.name || "").trim(),
-          embedUrl: String(s.embedUrl || "").trim(),
-          type: "embed",
-        })),
-        allMirrors: mirrors,
-      });
+      return NextResponse.json({ ok: true, source: "anime4i", ...one });
     }
 
     /* -------------------------------------------------------- SOURCE METADATA */
@@ -464,6 +563,65 @@ export async function POST(request) {
       });
     }
 
+    /* -------------------------------------------------------------- ANNOUNCE */
+    /**
+     * ONE Telegram post for the whole run — "Episodes: 1-10, 11-20, 21-30, 31,
+     * 43" — linking to the series page, instead of one post per episode. Same
+     * idea as the AnimeXin range post, built from the real unit ranges so the
+     * label can never claim episodes that do not exist.
+     */
+    if (mode === "announce-range") {
+      const slug = String(body.slug || "").trim();
+      const labels = (Array.isArray(body.labels) ? body.labels : [])
+        .map((l) => String(l || "").trim())
+        .filter(Boolean);
+      const numbers = (Array.isArray(body.numbers) ? body.numbers : [])
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0);
+
+      if (!slug || (!labels.length && !numbers.length)) {
+        return NextResponse.json(
+          { error: "A series slug and at least one episode label are required." },
+          { status: 400 }
+        );
+      }
+
+      await connectDB();
+      const series = await Series.findOne({ slug }).lean();
+      if (!series) return NextResponse.json({ error: "Series not found." }, { status: 404 });
+
+      // The range line: the real labels, in order.
+      const range =
+        labels.length > 0
+          ? labels
+              .map((l) => l.replace(/^episodes?\s*/i, "").trim())
+              .filter(Boolean)
+              .join(", ")
+          : formatNumbers(numbers);
+
+      const announced = Array.isArray(series.episodes)
+        ? series.episodes.filter((ep) => numbers.includes(Number(ep?.number)))
+        : [];
+      const hasDownload =
+        announced.length > 0 && announced.every((ep) => hasRealDownloadLinks(ep?.downloadServers));
+
+      const telegram = await sendTelegramAnnouncement({
+        title: series.title,
+        season: series.totalSeasons || 1,
+        totalEpisodes: numbers.length || announced.length,
+        subtitle: series.subtitle || "English",
+        quality: series.quality || "1080p",
+        posterUrl: series.cover,
+        contentType: series.contentType === "movie" ? "movie" : "series",
+        seriesSlug: series.slug,
+        hasDownload,
+        episodeRange: range,
+        linkLabel: "Watch the full series",
+      });
+
+      return NextResponse.json({ ok: true, range, telegram });
+    }
+
     /* ---------------------------------------------------------------- IMPORT */
     if (mode === "import") {
       const items = (Array.isArray(body.items) ? body.items : []).slice(0, MAX_ITEMS);
@@ -475,7 +633,41 @@ export async function POST(request) {
       const hideFromLatest = body.hideFromLatest !== false;
 
       // Only fill empty fields on an existing post; never overwrite the admin.
-      const meta = body.metadata && typeof body.metadata === "object" ? body.metadata : null;
+      let meta = body.metadata && typeof body.metadata === "object" ? body.metadata : null;
+
+      // The page is the first source of truth; when it has no poster or blurb
+      // (some themes hide them behind JavaScript) the free APIs are asked as a
+      // back-fill — the same lookup the AnimeXin batch uses. Never overwrites
+      // anything the page or the admin already provided.
+      const wantsApiFallback =
+        Boolean(body.autoMetadata !== false) &&
+        (!meta || !String(meta.cover || "").trim() || !String(meta.synopsis || "").trim());
+      if (wantsApiFallback) {
+        const query = String(meta?.title || items[0]?.seriesTitle || "").trim();
+        if (query) {
+          try {
+            const best = await fetchBestMetadata(query);
+            if (best) {
+              meta = {
+                ...(meta || {}),
+                altTitle: meta?.altTitle || best.altTitle || "",
+                cover: meta?.cover || best.cover || "",
+                banner: meta?.banner || best.banner || meta?.cover || best.cover || "",
+                synopsis: meta?.synopsis || best.synopsis || "",
+                genres: (meta?.genres || []).length ? meta.genres : best.genres || [],
+                status: meta?.status || best.status || "",
+                studio: meta?.studio || best.studio || "",
+                releaseYear: meta?.releaseYear || best.releaseYear || null,
+                rating: meta?.rating || best.rating || "",
+                contentType: meta?.contentType || best.contentType || "series",
+                typeRaw: meta?.typeRaw || best.type || "",
+              };
+            }
+          } catch {
+            // the page data stays as it is
+          }
+        }
+      }
       const cover = String(meta?.cover || "").trim();
       const banner = String(meta?.banner || "").trim() || cover;
       const synopsis = String(meta?.synopsis || "").trim();

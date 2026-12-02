@@ -272,6 +272,9 @@ export default function AdminPage() {
   const [a4iSelectedSlug, setA4iSelectedSlug] = useState("");
   const [a4iPasteHtml, setA4iPasteHtml] = useState("");
   const [a4iShowInLatest, setA4iShowInLatest] = useState(false);
+  const [a4iAnnounce, setA4iAnnounce] = useState(true);
+  const [a4iOnePost, setA4iOnePost] = useState(true);
+  const [a4iAutoMeta, setA4iAutoMeta] = useState(true);
   const [a4iSourceQuery, setA4iSourceQuery] = useState("");
   const [a4iSourceBusy, setA4iSourceBusy] = useState(false);
   const [a4iSourceResult, setA4iSourceResult] = useState(null);
@@ -1205,39 +1208,40 @@ export default function AdminPage() {
     const failures = [];
 
     try {
-      // Sequential: one page at a time keeps the free-tier container alive.
+      // ONE request reads every chosen page (the server fetches them one after
+      // another internally), so a 20-entry run is a single round-trip instead of
+      // 20. That is what makes this as quick as the AnimeXin batch.
+      notify(`Reading players from ${chosen.length} page(s)…`, "info");
+      const readRes = await fetch("/api/admin/anime4i", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "unit", urls: chosen.map((u) => u.url) }),
+      });
+      const readData = await readRes.json().catch(() => ({}));
+      if (!readRes.ok) throw new Error(readData.error || "Could not read those pages");
+
+      const byUrl = new Map((readData.results || []).map((r) => [r.url, r]));
       for (const unit of chosen) {
-        notify(`Reading ${unit.label}…`, "info");
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          const res = await fetch("/api/admin/anime4i", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ mode: "unit", url: unit.url }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok || !Array.isArray(data.servers) || !data.servers.length) {
-            failures.push({ label: unit.label, error: data.error || "no player found" });
-            continue;
-          }
-          items.push({
-            url: unit.url,
-            label: data.label || unit.label,
-            number: unit.number,
-            start: unit.start,
-            end: unit.end,
-            isBlock: Boolean(unit.isBlock),
-            action: unit.action,
-            seriesTitle,
-            targetSlug,
-            servers: data.servers,
-            downloadServers: [],
-            quality: "1080p",
-            subtitle: "English",
-          });
-        } catch (e) {
-          failures.push({ label: unit.label, error: e.message });
+        const row = byUrl.get(unit.url);
+        if (!row || !row.ok || !Array.isArray(row.servers) || !row.servers.length) {
+          failures.push({ label: unit.label, error: row?.error || "no player found" });
+          continue;
         }
+        items.push({
+          url: unit.url,
+          label: row.label || unit.label,
+          number: unit.number,
+          start: unit.start,
+          end: unit.end,
+          isBlock: Boolean(unit.isBlock),
+          action: unit.action,
+          seriesTitle,
+          targetSlug,
+          servers: row.servers,
+          downloadServers: [],
+          quality: "1080p",
+          subtitle: "English",
+        });
       }
 
       if (!items.length) {
@@ -1257,6 +1261,7 @@ export default function AdminPage() {
           mode: "import",
           items,
           metadata: a4iMeta || null,
+          autoMetadata: a4iAutoMeta,
           hideFromLatest: !a4iShowInLatest,
         }),
       });
@@ -1270,6 +1275,42 @@ export default function AdminPage() {
         results: [...(data.results || []), ...failures.map((f) => ({ ok: false, ...f }))],
       };
       setA4iReport(report);
+
+      // ---- ONE Telegram post for the whole run (like the AnimeXin range post) ----
+      const createdRows = (data.results || []).filter((r) => r.ok && !r.skipped && r.episodeNumber);
+      if (a4iAnnounce && createdRows.length) {
+        const slug =
+          createdRows[0]?.seriesSlug || targetSlug || data.results?.find((r) => r.seriesSlug)?.seriesSlug || "";
+        if (a4iOnePost) {
+          // A single message listing the real ranges: "1-10, 11-20, 21-30, 31, 43"
+          try {
+            const res2 = await fetch("/api/admin/anime4i", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                mode: "announce-range",
+                slug,
+                labels: createdRows.map((r) => r.label || `Episode ${r.episodeNumber}`),
+                numbers: createdRows.map((r) => Number(r.episodeNumber)),
+              }),
+            });
+            const ann = await res2.json().catch(() => ({}));
+            if (ann?.telegram?.success) {
+              notify(`Announced Episodes ${ann.range} in one post.`, "success");
+            } else if (ann?.error || ann?.telegram?.error) {
+              notify(ann.error || ann.telegram.error, "info");
+            }
+          } catch {
+            // the episodes are already live; only the announcement failed
+          }
+        } else {
+          notify(
+            `${createdRows.length} episode post(s) announced — “One post for the range” was off.`,
+            "info"
+          );
+        }
+      }
+
       setA4iUnits((prev) => prev.map((u) => (u.include ? { ...u, exists: true, include: false, action: "skip" } : u)));
       notify(
         `Done — ${report.created} import(s)${report.failed ? `, ${report.failed} failed` : ""}.`,
@@ -1760,6 +1801,7 @@ export default function AdminPage() {
             .filter(Boolean),
           quality: postForm.quality || "1080p",
           subtitle: postForm.subtitle || "English",
+          studio: postForm.studio || "",
           published: true,
           totalSeasons: 1,
           streamingServers: [],
@@ -5406,6 +5448,12 @@ export default function AdminPage() {
                             placeholder="Rating"
                             className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
                           />
+                          <input
+                            value={postForm.studio || ""}
+                            onChange={(e) => setPostForm({ ...postForm, studio: e.target.value })}
+                            placeholder="Studio"
+                            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[11px] text-white"
+                          />
                         </div>
                         <textarea
                           value={postForm.synopsis}
@@ -5539,7 +5587,7 @@ export default function AdminPage() {
 
                 <details className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-3">
                   <summary className="cursor-pointer text-[11px] font-bold text-zinc-300">
-                    Page blocked from the server? Paste the page HTML instead
+                    Page blocked from the server? Paste the series page HTML instead
                   </summary>
                   <textarea
                     rows={4}
@@ -5573,7 +5621,38 @@ export default function AdminPage() {
                   >
                     Clear
                   </button>
-                  <label className="ml-auto flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+                </div>
+
+                {/* Same options as the AnimeXin mass batch, in the same order. */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-2.5">
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-orange-400">
+                    <input
+                      type="checkbox"
+                      checked={a4iAnnounce}
+                      onChange={(e) => setA4iAnnounce(e.target.checked)}
+                      className="rounded border-zinc-700 bg-zinc-800 text-orange-600 focus:ring-0"
+                    />
+                    Post to Telegram
+                  </label>
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-emerald-300">
+                    <input
+                      type="checkbox"
+                      checked={a4iOnePost}
+                      onChange={(e) => setA4iOnePost(e.target.checked)}
+                      className="rounded border-zinc-700 bg-zinc-800 text-emerald-500 focus:ring-0"
+                    />
+                    One post for the range
+                  </label>
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-sky-400">
+                    <input
+                      type="checkbox"
+                      checked={a4iAutoMeta}
+                      onChange={(e) => setA4iAutoMeta(e.target.checked)}
+                      className="rounded border-zinc-700 bg-zinc-800 text-sky-500 focus:ring-0"
+                    />
+                    Auto-fill metadata
+                  </label>
+                  <label className="flex items-center gap-2 text-[11px] font-semibold text-zinc-300">
                     <input
                       type="checkbox"
                       checked={a4iShowInLatest}
@@ -5583,6 +5662,12 @@ export default function AdminPage() {
                     Show in Latest Releases
                   </label>
                 </div>
+                <p className="text-[10px] text-zinc-500">
+                  <strong>One post for the range</strong> sends a single Telegram message listing the
+                  real entries (“1-10, 11-20, 21-30, 31, 43”) linked to the series page, instead of one
+                  post per episode. <strong>Auto-fill metadata</strong> fills a poster/blurb from the
+                  free APIs when the page does not provide them.
+                </p>
               </div>
 
               {a4iInfo && (
@@ -5626,7 +5711,24 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          setA4iSourceQuery(a4iInfo.seriesUrl || a4iUrl);
+                          // Prefill from the page we just read, so creating the post
+                          // is one click — no retyping title/poster/blurb/genres.
+                          const m = a4iMeta || {};
+                          setPostForm({
+                            title: a4iInfo?.seriesTitle || m.title || "",
+                            altTitle: m.altTitle || "",
+                            cover: m.cover || "",
+                            banner: m.banner || m.cover || "",
+                            synopsis: m.synopsis || "",
+                            type: m.contentType === "movie" ? "Movie" : m.typeRaw || "3D Donghua",
+                            status: m.status || "Ongoing",
+                            releaseYear: String(m.releaseYear || new Date().getFullYear()),
+                            rating: m.rating || "",
+                            quality: "1080p",
+                            subtitle: "English",
+                            genres: Array.isArray(m.genres) ? m.genres.join(", ") : "",
+                          });
+                          setPostMetaResults([]);
                           setPostMakerOpen(true);
                         }}
                         className="rounded bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-600"
