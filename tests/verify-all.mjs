@@ -360,6 +360,14 @@ async function runTests() {
     !/className="absolute top-3 right-3 z-30"/.test(playerSrc),
     "No player control is absolutely positioned over the video area (would cover the native speaker/fullscreen buttons)"
   );
+  assert(
+    /if \(!useProxySegments\) \{\s*\n\s*setUseProxySegments\(true\);\s*\n\s*\} else \{\s*\n\s*setDmMode\("embed"\);/.test(playerSrc),
+    "Dailymotion embed is only used after our own proxy retry (its own buttons overlap on phones)"
+  );
+  assert(
+    /isDmServer && dmMode === "embed" &&/.test(playerSrc) && /Use own player/.test(playerSrc),
+    "Embed mode explains the Dailymotion overlap and offers the own-player switch"
+  );
   const bareHandlers = [...playerSrc.matchAll(/onClick=\{(\w+)\}/g)].map((m) => m[1]);
   const definedHandlers = new Set([
     ...playerSrc.matchAll(/function (\w+)\(/g),
