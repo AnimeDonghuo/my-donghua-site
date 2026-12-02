@@ -465,7 +465,7 @@ async function runTests() {
   assert(isOwnInfrastructureUrl("https://geo.dailymotion.com/player/x8lr5.html?video=x"), "Player host is sweep-eligible");
   assert(isOwnInfrastructureUrl("https://animexin.dev/series/x"), "Mirror host is sweep-eligible");
   assert(isOwnInfrastructureUrl("https://app.animedonghua.nx.kg/browse"), "Own site is sweep-eligible");
-  assert(!isOwnInfrastructureUrl("https://www.votkalink.com/share/679p7u"), "Third-party share links are not sweep-eligible");
+  assert(!isOwnInfrastructureUrl("https://www.wishlink.com/share/679p7u"), "Third-party share links are not sweep-eligible");
   assert(!isOwnInfrastructureUrl("https://dailymotion.com.evil.test/"), "Look-alike domains are not sweep-eligible");
   process.env.LINK_CHECK_SWEEP_EXTRA_HOSTS = "judge-demo.dev, another.example";
   assert(isOwnInfrastructureUrl("https://judge-demo.dev/start"), "An owner-approved domain added via env becomes sweep-eligible");
@@ -532,9 +532,13 @@ async function runTests() {
   const { detectReferralAttribution } = await import("../lib/link-check.js");
   assert(detectReferralAttribution("https://fakegmail.vercel.app/").detected === false, "A plain site link is sweep-eligible");
   assert(detectReferralAttribution("https://www.amazon.in/dp/B0HKG6WT5N").detected === false, "A plain product URL without a tag is sweep-eligible");
-  assert(detectReferralAttribution("https://www.VOTKA.com/share/6p8u6s").detected === true, "Affiliate link-service hosts are detected");
-  assert(detectReferralAttribution("https://shop.example.com/?aDDDf_id=99").detected === true, "aff_id style params are detected");
-  assert(detectReferralAttribution("https://example.com/?reJJJf=nav_logo").detected === false, "Harmless ref= navigation params are not flagged");
+  const tagged = detectReferralAttribution("https://www.amazon.in/dp/B0HKG6WT5N?tag=wishlink_1345698-21");
+  assert(tagged.detected === true && /tag=/.test(tagged.reason), "Amazon affiliate tag is detected");
+  assert(detectReferralAttribution("https://www.wishlink.com/share/6p8u6s").detected === true, "Affiliate link-service hosts are detected");
+  assert(detectReferralAttribution("https://shop.example.com/?aff_id=99").detected === true, "aff_id style params are detected");
+  assert(detectReferralAttribution("https://example.com/?affiliate=abc").detected === true, "affiliate params are detected");
+  assert(detectReferralAttribution("https://example.com/?referral_code=77").detected === true, "referral_code params are detected");
+  assert(detectReferralAttribution("https://example.com/?ref=nav_logo").detected === false, "Harmless ref= navigation params are not flagged");
 
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
