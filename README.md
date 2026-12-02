@@ -360,6 +360,12 @@ sweep-eligible. It is env config rather than a UI toggle on purpose: enabling it
 domain is a deliberate decision, and it should only ever hold domains whose owner gave
 you the link to test.
 
+**Live progress:** while a sweep runs, the panel shows `3 / 10 proxies — trying
+http://…`, a percentage, a two-tone bar that fills **green** for passes and **red**
+for failures, and one small block per proxy that turns green/red as each one finishes
+(pulsing grey while waiting). The blocks keep their tooltip with the proxy, result and
+error, so you can watch the run proxy by proxy.
+
 **When a sweep is refused:** a sweep is a reachability check, so it runs on your own
 hosts and on any ordinary link (a project site, a demo URL, a plain product page).
 It is refused with a 403 when the link — or any URL in its redirect chain — carries

@@ -168,6 +168,8 @@ export default function AdminPage() {
   const [lcHold, setLcHold] = useState(true);
   const [lcCount, setLcCount] = useState("10");
   const [lcHosts, setLcHosts] = useState([]);
+  const [lcTotal, setLcTotal] = useState(0);
+  const [lcRunning, setLcRunning] = useState("");
   const lcAbortRef = useRef(false);
 
   async function lcRunSweep(targetUrl) {
@@ -180,11 +182,13 @@ export default function AdminPage() {
     setLcAllBusy(true);
     setLcAll([]);
     setLcDest(null);
-    setLcSweepNote(`Sweeping ${list.length} prox${list.length === 1 ? "y" : "ies"} against ${targetUrl}…`);
+    setLcSweepNote("");
+    setLcTotal(list.length);
     const rows = [];
     try {
       for (const proxy of list) {
         if (lcAbortRef.current) break;
+        setLcRunning(proxy);
         try {
           const res = await fetch("/api/admin/link-check", {
             method: "POST",
@@ -205,7 +209,7 @@ export default function AdminPage() {
       }
     } finally {
       setLcAllBusy(false);
-      setLcSweepNote("");
+      setLcRunning("");
     }
   }
   const [whInfo, setWhInfo] = useState(null); // getWebhookInfo result from Telegram
@@ -7073,8 +7077,53 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
             </div>
           )}
 
-          {lcAll.length > 0 && (
+          {(lcAllBusy || lcAll.length > 0) && (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 p-5 space-y-3">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-black text-zinc-300">
+                  <span>
+                    {lcAll.length} / {lcTotal || lcAll.length} proxies
+                    {lcAllBusy && lcRunning ? ` — trying ${lcRunning}` : lcAllBusy ? " — finishing…" : " — done"}
+                  </span>
+                  <span className="text-emerald-300">
+                    {Math.round(((lcTotal || lcAll.length) ? lcAll.length / (lcTotal || lcAll.length) : 0) * 100)}%
+                  </span>
+                </div>
+                <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                    style={{
+                      width: `${((lcTotal || lcAll.length) ? (lcAll.filter((r) => r.ok).length / (lcTotal || lcAll.length)) * 100 : 0)}%`,
+                    }}
+                  />
+                  <div
+                    className="h-full rounded-full bg-red-500 transition-all duration-300"
+                    style={{
+                      width: `${((lcTotal || lcAll.length) ? (lcAll.filter((r) => !r.ok).length / (lcTotal || lcAll.length)) * 100 : 0)}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {Array.from({ length: lcTotal || lcAll.length }).map((_, i) => {
+                    const row = lcAll[i];
+                    const state = !row ? "pending" : row.ok ? "pass" : "fail";
+                    return (
+                      <span
+                        key={i}
+                        title={row ? `${row.proxy} · ${row.ok ? "ok" : row.error || "failed"}` : "waiting"}
+                        className={`h-2 w-3 rounded-sm ${
+                          state === "pass"
+                            ? "bg-emerald-500"
+                            : state === "fail"
+                            ? "bg-red-500"
+                            : "bg-zinc-700 animate-pulse"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
                 <span className="text-zinc-200">
                   Saved proxies: {lcAll.length} checked of {(dmStatus?.proxies || []).length}

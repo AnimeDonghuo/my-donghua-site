@@ -481,6 +481,9 @@ async function runTests() {
   assert(/hops followed/.test(adminSrc) && /row\.chain\.map/.test(adminSrc), "Each swept proxy can expand the redirect chain it followed");
   assert(/reached \$\{lcHostOf\(row\.finalUrl\)\}/.test(adminSrc), "Each swept proxy reports the destination host it reached");
   assert(/landed on a Dailymotion host/.test(adminSrc) && /reached another host/.test(adminSrc), "Sweep summary separates player hosts from any other destination");
+  assert(/const \[lcTotal, setLcTotal\]/.test(adminSrc) && /const \[lcRunning, setLcRunning\]/.test(adminSrc), "Sweep tracks its total and the proxy currently being tried");
+  assert(/bg-emerald-500 transition-all/.test(adminSrc) && /bg-red-500 transition-all/.test(adminSrc), "Progress bar fills green for passes and red for failures");
+  assert(/setLcRunning\(proxy\)/.test(adminSrc) && /animate-pulse/.test(adminSrc), "Proxies are shown one by one while the run is in progress");
   const libSrc2 = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
   assert(/animedonghua\.nx\.kg/.test(adminSrc) && /animedonghua\.nx\.kg/.test(libSrc2), "UI host list and server host list agree on our own domain");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");
