@@ -166,7 +166,7 @@ export default function AdminPage() {
   const [lcPicked, setLcpicked] = useState("");
   const [lcMultiAllowed, setLcMultiAllowed] = useState(null);
   const [lcHold, setLcHold] = useState(true);
-  const [lcCount, setLcCount] = useState("10");
+  const [lcCount, setLcCount] = useState(""); // blank = every saved proxy
   const [lcHosts, setLcHosts] = useState([]);
   const [lcTotal, setLcTotal] = useState(0);
   const [lcRunning, setLcRunning] = useState("");
@@ -176,8 +176,8 @@ export default function AdminPage() {
     if (!targetUrl || lcAllBusy || lcBusy) return;
     const saved = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
     if (saved.length === 0) return;
-    const requested = Math.max(1, Math.min(60, Number(lcCount) || saved.length));
-    const list = saved.slice(0, requested);
+    const wanted = Number(lcCount);
+    const list = wanted > 0 ? saved.slice(0, wanted) : saved;
     lcAbortRef.current = false;
     setLcAllBusy(true);
     setLcAll([]);
@@ -6841,11 +6841,16 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <input
                   type="number"
                   min={1}
-                  max={60}
                   value={lcCount}
+                  placeholder="all"
                   onChange={(e) => setLcCount(e.target.value)}
-                  className="w-16 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center text-xs font-bold text-white focus:border-orange-500 focus:outline-none"
+                  className="w-16 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-center text-xs font-bold text-white placeholder-zinc-500 focus:border-orange-500 focus:outline-none"
                 />
+                <span className="text-zinc-500">
+                  {(dmStatus?.proxies || []).length === 0
+                    ? ""
+                    : `(${Number(lcCount) > 0 ? Math.min(Number(lcCount), (dmStatus?.proxies || []).length) : (dmStatus?.proxies || []).length} of ${(dmStatus?.proxies || []).length})`}
+                </span>
               </label>
 
               <button

@@ -484,6 +484,9 @@ async function runTests() {
   assert(/const \[lcTotal, setLcTotal\]/.test(adminSrc) && /const \[lcRunning, setLcRunning\]/.test(adminSrc), "Sweep tracks its total and the proxy currently being tried");
   assert(/bg-emerald-500 transition-all/.test(adminSrc) && /bg-red-500 transition-all/.test(adminSrc), "Progress bar fills green for passes and red for failures");
   assert(/setLcRunning\(proxy\)/.test(adminSrc) && /animate-pulse/.test(adminSrc), "Proxies are shown one by one while the run is in progress");
+  assert(/const \[lcCount, setLcCount\] = useState\(""\)/.test(adminSrc), "The proxy count box is blank by default (blank = the whole pool)");
+  assert(/wanted > 0 \? saved\.slice\(0, wanted\) : saved/.test(adminSrc), "An empty count sweeps every saved proxy, a number caps it");
+  assert(!/Math\.min\(60/.test(adminSrc), "No hidden 60-proxy cap in the UI");
   const libSrc2 = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
   assert(/animedonghua\.nx\.kg/.test(adminSrc) && /animedonghua\.nx\.kg/.test(libSrc2), "UI host list and server host list agree on our own domain");
   const routeSrc = fs.readFileSync(new URL("../app/api/admin/link-check/route.js", import.meta.url), "utf8");

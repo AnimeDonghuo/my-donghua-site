@@ -70,7 +70,9 @@ export async function POST(request) {
   }
 
   const ip = getClientIp(request);
-  const rate = checkRateLimit(`link_check:${ip}`, 40, 60 * 1000);
+  // A full-pool sweep is one request per proxy (~1.2 s apart), so the window has to
+  // cover a few hundred proxies without tripping; it is admin-only either way.
+  const rate = checkRateLimit(`link_check:${ip}`, 400, 60 * 1000);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: `Slow down — try again in ${rate.resetInSeconds}s.` },
