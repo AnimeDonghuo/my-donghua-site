@@ -7082,8 +7082,10 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                 <span className="text-emerald-300">{lcAll.filter((r) => r.ok).length} reached the link</span>
                 <span className="text-red-300">{lcAll.filter((r) => !r.ok).length} failed</span>
                 <span className="text-sky-300">
-                  {lcAll.filter((r) => /(^|\.)dailymotion\.com/i.test(String(r.finalUrl || ""))).length} landed on a
-                  Dailymotion host
+                  {lcAll.filter((r) => lcIsDailymotion(r.finalUrl)).length} landed on a Dailymotion host
+                </span>
+                <span className="text-zinc-300">
+                  {lcAll.filter((r) => r.finalUrl && !lcIsDailymotion(r.finalUrl)).length} reached another host
                 </span>
               </div>
               <div className="space-y-1.5">
@@ -7102,8 +7104,14 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                       </span>
                     )}
                     {row.finalUrl && <span className="break-all font-mono text-orange-300">→ {row.finalUrl}</span>}
-                    <span className={lcIsDailymotion(row.finalUrl) ? "text-sky-300" : "text-zinc-500"}>
-                      {lcIsDailymotion(row.finalUrl) ? "▶ Dailymotion host" : "no Dailymotion host"}
+                    <span className={lcIsDailymotion(row.finalUrl) ? "text-sky-300" : "text-zinc-400"}>
+                      {row.finalUrl
+                        ? lcIsDailymotion(row.finalUrl)
+                          ? "▶ Dailymotion host"
+                          : `✓ reached ${lcHostOf(row.finalUrl)}`
+                        : row.ok
+                        ? "✓ reached"
+                        : "✕ no answer"}
                     </span>
                     {(row.chain || []).length > 1 && (
                       <details className="w-full">
