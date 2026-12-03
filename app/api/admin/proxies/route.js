@@ -384,7 +384,19 @@ export async function POST(request) {
     // Tidy the saved pool: re-check only the offline ones, and discard any that
     // have been failing for more than a day.
     if (action === "sweep") {
-      const out = await sweepOfflineProxies({ force: body.force === true });
+      // Same rule as the other checks: answer before the platform can kill us.
+      const out = await withDeadline(
+        sweepOfflineProxies({ force: body.force === true, sliceMs: CHECK_CHUNK_MS }),
+        HARD_REQUEST_MS,
+        () => ({
+          checked: 0,
+          online: 0,
+          dropped: [],
+          skipped: false,
+          timedOut: true,
+          message: `Tidy offline did not finish within ${HARD_REQUEST_MS / 1000}s — nothing was discarded. Press it again to continue.`,
+        })
+      );
       const pool = await loadDmPool();
       return NextResponse.json({
         ok: true,

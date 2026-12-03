@@ -7414,12 +7414,13 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     }}
                     className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
                   >
-                    {dmBusy ? "Checking…" : "Check & Save (any size — only the ones that reach Dailymotion)"}
+                    {dmBusy ? `Checking… ${dmProgress?.checked || 0}/${dmProgress?.total || "?"}` : "Check & Save (any size — the working ones are kept)"}
                   </button>
                   <p className="text-[10px] leading-relaxed text-zinc-500">
-                    Any list size is accepted (a 25,000-line file included). It is checked in parts of a
-                    few thousand at a time with a handful of sockets, so the site stays fast; the bar
-                    above shows how far it has got. Only proxies that reach Dailymotion are saved.
+                    Any list size is accepted (a 25,000-line file included). It is checked in short parts,
+                    a hundred sockets at a time, so the site stays fast; the bar below shows how far it
+                    has got. Every proxy that answers is kept; the ones that fail are listed with the
+                    reason, and a saved proxy is only dropped after it has been dead for over a day.
                   </p>
                   {dmProgress && (
                     <div className="space-y-1">
@@ -7786,7 +7787,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     In your Telegram app, open a chat with the bot: <code className="text-orange-400">/login AYU</code>{" "}
                     (once), then <code className="text-orange-400">/proxychk http://host:port</code> or{" "}
                     <strong>send a text file</strong> (one proxy per line — all are checked, only the ones that
-                    reach Dailymotion are saved). Also: <code className="text-orange-400">/proxy list</code>,{" "}
+                    answer are kept). Also: <code className="text-orange-400">/proxy list</code>,{" "}
                     <code className="text-orange-400">/proxy check</code>, <code className="text-orange-400">/proxy remove 1</code>,{" "}
                     <code className="text-orange-400">/status</code>
                   </p>
