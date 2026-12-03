@@ -1,17 +1,69 @@
 import Link from "next/link";
-import { getSeriesCatalog, getLatestEpisodes, getAllMovies } from "@/data/catalog";
+import {
+  getSeriesCatalog,
+  getLatestEpisodes,
+  getAllMovies,
+  getNewestEpisodeOfSeries,
+  getSeriesTotalViews,
+} from "@/data/catalog";
+import { matchCatalogItems } from "@/lib/search-match";
+import { getPublicSiteConfig } from "@/lib/site-config";
+import { buildPageMetadata } from "@/lib/seo";
+import FeaturedCarousel from "@/components/FeaturedCarousel";
+import LiveReleaseBadge from "@/components/LiveReleaseBadge";
 
-export const revalidate = 60; // ISR cache revalidation every 60s
+export const dynamic = "force-dynamic";
+
+/**
+ * Google-optimized home metadata. Filtered/search views get `noindex` so Google
+ * only ever ranks the canonical homepage instead of thousands of `?q=` duplicates.
+ */
+export async function generateMetadata({ searchParams }) {
+  const params = await searchParams;
+  const hasFilter = Boolean(params?.q || params?.status || params?.genre || params?.year);
+  const site = await getPublicSiteConfig();
+  const currentYear = new Date().getFullYear();
+
+  const base = await buildPageMetadata({
+    title: `Watch Chinese Donghua Online Free in 4K HD — ${site.siteName} ${currentYear}`,
+    description:
+      site.description ||
+      `Stream and download the latest Chinese 3D & 2D Donghua anime with English subtitles in 4K Ultra HD on ${site.siteName}. New episodes added daily.`,
+    path: "/",
+    images: ["/icon.svg"],
+    keywords: [
+      "watch donghua online",
+      "donghua english sub",
+      "chinese anime 4K",
+      `donghua ${currentYear}`,
+      "battle through the heavens",
+      "perfect world donghua",
+      "donghua download",
+    ],
+    noIndex: hasFilter,
+  });
+
+  return {
+    ...base,
+    title: {
+      absolute: `Watch Chinese Donghua Online Free in 4K HD — ${site.siteName} ${currentYear}`,
+    },
+  };
+}
 
 export default async function HomePage({ searchParams }) {
   const params = await searchParams;
-  const query = (params?.q || "").toLowerCase().trim();
+  const rawQuery = (params?.q || "").trim();
+  const query = rawQuery.toLowerCase();
   const statusFilter = params?.status || "";
   const genreFilter = params?.genre || "";
   const yearFilter = params?.year || "";
 
-  // Fetch real data from MongoDB or catalog fallback (in-memory cached)
-  const allCatalog = await getSeriesCatalog();
+  // Fetch real data from MongoDB or catalog fallback + site branding in parallel
+  const [allCatalog, siteConfig] = await Promise.all([
+    getSeriesCatalog(),
+    getPublicSiteConfig(),
+  ]);
   const latestEpisodes = await getLatestEpisodes(allCatalog);
   const allMovies = await getAllMovies(allCatalog);
 
@@ -20,114 +72,83 @@ export default async function HomePage({ searchParams }) {
     new Set(allCatalog.flatMap((s) => s.genres || []))
   ).filter(Boolean);
 
-  const allYears = Array.from(
-    new Set(allCatalog.map((s) => s.releaseYear).filter(Boolean))
-  ).sort((a, b) => b - a);
+  // Distinct genres and auto-updating calendar years for filters:
+  // Automatically includes the live current year (`new Date().getFullYear()` — so the
+  // instant the calendar turns to 2027, 2028, 2029..., that year appears automatically
+  // with zero code edits!) plus the previous 4 rolling years AND any years in the DB.
+  const currentYear = new Date().getFullYear();
+  const rollingYears = Array.from({ length: 5 }, (_, idx) => currentYear - idx);
+  const catalogYears = allCatalog
+    .map((s) => Number(s.releaseYear))
+    .filter((y) => Number.isFinite(y) && y > 1990);
+  const allYears = Array.from(new Set([...rollingYears, ...catalogYears])).sort(
+    (a, b) => b - a
+  );
 
   // Filter series based on user query/filters
-  const filteredItems = allCatalog.filter((item) => {
-    const matchQ =
-      !query ||
-      item.title.toLowerCase().includes(query) ||
-      (item.altTitle && item.altTitle.toLowerCase().includes(query)) ||
-      (item.genres && item.genres.some((g) => g.toLowerCase().includes(query)));
-
+  const queryMatched = rawQuery ? matchCatalogItems(allCatalog, rawQuery) : allCatalog;
+  const filteredItems = queryMatched.filter((item) => {
     const matchStatus = !statusFilter || item.status === statusFilter;
     const matchGenre = !genreFilter || (item.genres && item.genres.includes(genreFilter));
     const matchYear = !yearFilter || String(item.releaseYear) === String(yearFilter);
 
-    return matchQ && matchStatus && matchGenre && matchYear;
+    return matchStatus && matchGenre && matchYear;
   });
 
-  // Highlight featured item
-  const featured =
-    allCatalog.find((s) => s.featured) ||
-    allCatalog.find((s) => (s.episodes || []).length > 0) ||
-    allCatalog[0];
+  // Build Featured Hero Carousel list:
+  // - All items marked `featured` appear first.
+  // - If fewer than 2 items are explicitly marked `featured`, fill up to 5 slides
+  //   from the catalog so the auto-scrolling hero showcases multiple titles right away.
+  // - Pass lightweight slide objects (not full multi-hundred-episode arrays) so
+  //   React doesn't serialize huge JSON payloads into the page HTML!
+  const explicitFeatured = allCatalog.filter((s) => s.featured);
+  let rawFeatured = explicitFeatured;
+  if (explicitFeatured.length < 2) {
+    const seen = new Set(explicitFeatured.map((s) => s.slug));
+    const fillers = allCatalog.filter((s) => !seen.has(s.slug));
+    rawFeatured = [...explicitFeatured, ...fillers].slice(0, 5);
+  }
+  const featuredItems = rawFeatured.map((s) => {
+    const isMov = s.contentType === "movie" || s.type === "Movie";
+    const latestEp = !isMov ? getNewestEpisodeOfSeries(s) : null;
+    return {
+      slug: s.slug,
+      title: s.title,
+      altTitle: s.altTitle || "",
+      banner: s.banner || "",
+      cover: s.cover || "",
+      rating: s.rating || "9.5",
+      status: s.status || "",
+      contentType: s.contentType || "series",
+      type: s.type || "3D Donghua",
+      synopsis: s.synopsis || "",
+      latestEpisodeNumber: latestEp ? latestEp.number : null,
+    };
+  });
 
   // Specific content buckets
   const ongoingList = allCatalog.filter((s) => s.status === "Ongoing" && s.contentType !== "movie" && s.type !== "Movie");
   const completedList = allCatalog.filter((s) => s.status === "Completed");
   const upcomingList = allCatalog.filter((s) => s.status === "Upcoming");
-  const popularList = [...allCatalog].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0)).slice(0, 8);
+  // Top Ranked Donghua: ranked in REAL TIME by actual viewer watch counts (`getSeriesTotalViews`),
+  // with rating & episode count only as tie-breakers when two titles have identical views!
+  const popularList = [...allCatalog]
+    .sort((a, b) => {
+      const viewsDiff = getSeriesTotalViews(b) - getSeriesTotalViews(a);
+      if (viewsDiff !== 0) return viewsDiff;
+      const ratingDiff = Number(b.rating || 0) - Number(a.rating || 0);
+      if (ratingDiff !== 0) return ratingDiff;
+      return (b.episodes?.length || 0) - (a.episodes?.length || 0);
+    })
+    .slice(0, 8);
 
   const hasFilter = Boolean(query || statusFilter || genreFilter || yearFilter);
 
   return (
     <div className="space-y-10">
-      {/* 1. HERO FEATURED BANNER (Shown when no active search) */}
-      {!hasFilter && featured && (
-        <section className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-950 shadow-2xl">
-          <div className="relative h-80 sm:h-96 md:h-[430px] w-full">
-            <img
-              src={featured.banner || featured.cover}
-              alt={featured.title}
-              className="h-full w-full object-cover object-center opacity-40 brightness-75 transition duration-700 hover:scale-105"
-            />
-            {/* Dark & Orange Atmospheric Gradient */}
-            <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/70 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/40 to-transparent" />
-
-            <div className="absolute inset-0 flex flex-col justify-end p-6 sm:p-10 max-w-3xl">
-              <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                <span className="rounded-md bg-gradient-to-r from-orange-600 to-red-600 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-white shadow-md shadow-orange-600/30">
-                  🔥 Featured Donghua
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs font-bold text-amber-400">
-                  ★ {featured.rating || "9.5"}
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
-                  {featured.status}
-                </span>
-                <span className="rounded-md bg-zinc-900/90 border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">
-                  {featured.type || "3D Donghua"}
-                </span>
-              </div>
-
-              <h1 className="text-2xl font-black tracking-tight text-white sm:text-4xl md:text-5xl line-clamp-2">
-                {featured.title}
-              </h1>
-
-              {featured.altTitle && (
-                <p className="mt-1 text-xs font-semibold text-orange-400">
-                  {featured.altTitle}
-                </p>
-              )}
-
-              <p className="mt-2.5 line-clamp-2 text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                {featured.synopsis}
-              </p>
-
-              {/* Action Buttons */}
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                {featured.episodes && featured.episodes.length > 0 ? (
-                  <Link
-                    href={`/watch/${featured.slug}/${featured.episodes[featured.episodes.length - 1].number}`}
-                    className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 px-6 py-3 text-xs sm:text-sm font-extrabold text-white shadow-xl shadow-orange-600/30 transition hover:from-orange-500 hover:to-red-500 hover:scale-105"
-                  >
-                    <span>▶</span>
-                    <span>Watch Ep {featured.episodes[featured.episodes.length - 1].number}</span>
-                  </Link>
-                ) : (
-                  <Link
-                    href={`/series/${featured.slug}`}
-                    className="flex items-center gap-2 rounded-xl bg-orange-600 px-6 py-3 text-xs sm:text-sm font-extrabold text-white transition hover:bg-orange-500"
-                  >
-                    <span>▶</span>
-                    <span>Watch Now</span>
-                  </Link>
-                )}
-
-                <Link
-                  href={`/series/${featured.slug}`}
-                  className="rounded-xl border border-zinc-700 bg-zinc-900/90 backdrop-blur-sm px-5 py-3 text-xs sm:text-sm font-bold text-white transition hover:bg-zinc-800"
-                >
-                  Series Details &amp; Downloads
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
+      {/* 1. AUTO-SCROLLING FEATURED HERO CAROUSEL (Shown when no active search) */}
+      {!hasFilter && featuredItems.length > 0 && (
+        <FeaturedCarousel items={featuredItems} />
       )}
 
       {/* 2. GENRE & YEAR FILTER BAR */}
@@ -191,10 +212,30 @@ export default async function HomePage({ searchParams }) {
           ))}
 
           <span className="ml-3 text-zinc-500 font-bold uppercase">Year:</span>
-          {allYears.slice(0, 5).map((yr) => (
+          <Link
+            href={`/${
+              [
+                statusFilter ? `status=${encodeURIComponent(statusFilter)}` : "",
+                genreFilter ? `genre=${encodeURIComponent(genreFilter)}` : "",
+              ]
+                .filter(Boolean)
+                .join("&")
+                .replace(/^(.+)$/, "?$1")
+            }`}
+            className={`rounded-md px-2 py-0.5 transition ${
+              !yearFilter
+                ? "bg-orange-600/20 text-orange-400 font-bold border border-orange-600/40"
+                : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            All
+          </Link>
+          {allYears.slice(0, 6).map((yr) => (
             <Link
               key={yr}
-              href={`/?year=${yr}${statusFilter ? `&status=${statusFilter}` : ""}`}
+              href={`/?year=${yr}${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}${
+                genreFilter ? `&genre=${encodeURIComponent(genreFilter)}` : ""
+              }`}
               className={`rounded-md px-2 py-0.5 transition ${
                 yearFilter === String(yr)
                   ? "bg-orange-600/20 text-orange-400 font-bold border border-orange-600/40"
@@ -219,7 +260,11 @@ export default async function HomePage({ searchParams }) {
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {filteredItems.map((item) => (
-              <ContentCard key={item.slug} item={item} />
+              <ContentCard
+                key={item.slug}
+                item={item}
+                hideEpisodeBadge={item.status === "Ongoing"}
+              />
             ))}
           </div>
 
@@ -284,7 +329,14 @@ export default async function HomePage({ searchParams }) {
                         </h3>
                         <p className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
                           <span>{ep.subtitle || "English"} Sub</span>
-                          <span>{ep.releasedAt || "Recent"}</span>
+                          {/* Pass only what the badge needs — never the full episode
+                              object, whose `servers[].embedUrl` would be serialized
+                              into the public RSC payload. */}
+                          <LiveReleaseBadge
+                            ep={{ releasedAt: ep.releasedAt, addedAt: ep.addedAt }}
+                            seriesDate={ep._seriesDate}
+                            fallback="Recent"
+                          />
                         </p>
                       </div>
                     </Link>
@@ -312,7 +364,7 @@ export default async function HomePage({ searchParams }) {
 
                 <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4">
                   {ongoingList.slice(0, 8).map((item) => (
-                    <ContentCard key={item.slug} item={item} />
+                    <ContentCard key={item.slug} item={item} hideEpisodeBadge />
                   ))}
                 </div>
               </section>
@@ -401,7 +453,10 @@ export default async function HomePage({ searchParams }) {
                 <h3 className="text-xs font-black uppercase tracking-wider text-orange-400">
                   🏆 Top Ranked Donghua
                 </h3>
-                <span className="text-[10px] text-zinc-500 font-bold">ALL TIME</span>
+                <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  MOST VIEWED
+                </span>
               </div>
 
               <div className="space-y-3">
@@ -437,10 +492,12 @@ export default async function HomePage({ searchParams }) {
                         {item.title}
                       </p>
                       <p className="text-[11px] text-zinc-400 mt-0.5">
-                        ★ {item.rating || "9.0"} · {item.releaseYear}
+                        ★ {item.rating || "9.0"} · {item.releaseYear || new Date().getFullYear()}
                       </p>
                       <p className="text-[10px] text-zinc-500">
-                        {item.contentType === "movie" ? "Movie" : `${item.episodes?.length || 0} eps`}
+                        {item.contentType === "movie" || item.type === "Movie"
+                          ? "Movie"
+                          : formatSubtitleBadge(item.subtitle)}
                       </p>
                     </div>
                   </Link>
@@ -449,58 +506,75 @@ export default async function HomePage({ searchParams }) {
             </div>
 
             {/* Telegram Community Card */}
-            <div className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-zinc-950 via-zinc-950 to-blue-950/40 p-5 shadow-xl space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white shadow-md shadow-blue-600/30">
-                  ✈
-                </span>
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                    Anime Donghuo Telegram
-                  </h4>
-                  <p className="text-[11px] text-blue-400 font-semibold">Instant Episode Alerts</p>
+            {(siteConfig.telegramChannelUrl || siteConfig.telegramBotUrl) && (
+              <div className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-zinc-950 via-zinc-950 to-blue-950/40 p-5 shadow-xl space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white shadow-md shadow-blue-600/30">
+                    ✈
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                      {siteConfig.resolvedTelegramCardTitle}
+                    </h4>
+                    <p className="text-[11px] text-blue-400 font-semibold">Instant Episode Alerts</p>
+                  </div>
                 </div>
+
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Join our official channel to get release alerts, updates, and community discussions.
+                </p>
+
+                {siteConfig.telegramChannelUrl && (
+                  <a
+                    href={siteConfig.telegramChannelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
+                  >
+                    Join Channel Now →
+                  </a>
+                )}
+
+                {siteConfig.telegramBotUrl && (
+                  <a
+                    href={siteConfig.telegramBotUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-center rounded-xl border border-sky-700/60 bg-sky-950/40 py-2 text-xs font-bold text-sky-300 hover:bg-sky-900/40 transition"
+                  >
+                    🤖 Open Telegram Bot →
+                  </a>
+                )}
               </div>
-
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Join our official channel to get direct 4K video downloads, release alerts, and community discussions.
-              </p>
-
-              <a
-                href="https://t.me/AnimeDonghuo"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block text-center rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-blue-600/30 hover:bg-blue-500 transition"
-              >
-                Join Channel Now →
-              </a>
-            </div>
+            )}
 
             {/* Android APK Banner */}
-            <div className="rounded-2xl border border-orange-950/80 bg-gradient-to-br from-zinc-950 via-zinc-950 to-orange-950/30 p-5 shadow-xl space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-orange-600 to-red-600 text-sm font-bold text-white shadow-md shadow-orange-600/30">
-                  📱
-                </span>
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                    Official Android App
-                  </h4>
-                  <p className="text-[11px] text-orange-400 font-semibold">TWA / Signed APK</p>
+            {siteConfig.apkDownloadUrl && (
+              <div className="rounded-2xl border border-orange-950/80 bg-gradient-to-br from-zinc-950 via-zinc-950 to-orange-950/30 p-5 shadow-xl space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-orange-600 to-red-600 text-sm font-bold text-white shadow-md shadow-orange-600/30">
+                    📱
+                  </span>
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                      Official Android App
+                    </h4>
+                    <p className="text-[11px] text-orange-400 font-semibold">TWA / Signed APK</p>
+                  </div>
                 </div>
+
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Enjoy ad-free streaming, picture-in-picture mini player, and smooth mobile playback on your Android device.
+                </p>
+
+                <Link
+                  href={siteConfig.apkDownloadUrl}
+                  className="block text-center rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:bg-orange-500 transition"
+                >
+                  Download App →
+                </Link>
               </div>
-
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Enjoy ad-free streaming, picture-in-picture mini player, and background downloads on your Android device.
-              </p>
-
-              <Link
-                href="/download"
-                className="block text-center rounded-xl bg-orange-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-600/30 hover:bg-orange-500 transition"
-              >
-                Download App →
-              </Link>
-            </div>
+            )}
           </aside>
         </div>
       )}
@@ -513,9 +587,21 @@ export default async function HomePage({ searchParams }) {
  * Shows: Poster, Title, Release year, Ongoing/completed/upcoming status,
  * Episode count or latest episode, Rating, Content type.
  */
-function ContentCard({ item }) {
+function formatSubtitleBadge(subtitle) {
+  const raw = String(subtitle || "English").trim();
+  const lower = raw.toLowerCase();
+  if (!raw || lower === "english" || lower === "eng") return "Eng Sub";
+  if (lower === "indonesian" || lower === "indo") return "Indo Sub";
+  if (lower === "both" || lower.includes("&") || (lower.includes("eng") && lower.includes("indo"))) {
+    return "Eng & Indo Sub";
+  }
+  return /\bsub\b/i.test(raw) ? raw : `${raw} Sub`;
+}
+
+function ContentCard({ item, hideEpisodeBadge = false }) {
   const isMovie = item.contentType === "movie" || item.type === "Movie";
   const epCount = (item.episodes || []).length;
+  const subBadge = formatSubtitleBadge(item.subtitle);
 
   return (
     <Link
@@ -545,15 +631,27 @@ function ContentCard({ item }) {
           {isMovie ? "Movie" : "3D"}
         </span>
 
-        {/* Status or Episode badge */}
+        {/* Status badge */}
         <span className="absolute bottom-2 left-2 rounded-md bg-zinc-950/90 border border-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300">
           {item.status}
         </span>
 
-        {!isMovie && epCount > 0 && (
-          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            {epCount} eps
+        {/* Subtitle badge (e.g. "Eng Sub" / "Indo Sub" / "Eng & Indo Sub") instead of episode number on Ongoing cards */}
+        {hideEpisodeBadge ? (
+          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
+            {subBadge}
           </span>
+        ) : isMovie && epCount > 1 ? (
+          <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            {epCount} Parts
+          </span>
+        ) : (
+          !isMovie &&
+          epCount > 0 && (
+            <span className="absolute bottom-2 right-2 rounded-md bg-orange-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {epCount} eps
+            </span>
+          )
         )}
       </div>
 
@@ -562,8 +660,8 @@ function ContentCard({ item }) {
           {item.title}
         </h3>
         <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
-          <span>{item.releaseYear || "2026"}</span>
-          <span className="truncate max-w-[80px]">{(item.genres || []).slice(0, 1).join("")}</span>
+          <span>{item.releaseYear || new Date().getFullYear()}</span>
+          <span className="truncate max-w-[85px]">{(item.genres || []).slice(0, 1).join("")}</span>
         </div>
       </div>
     </Link>

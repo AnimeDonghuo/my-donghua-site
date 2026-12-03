@@ -30,10 +30,15 @@ const EpisodeSchema = new mongoose.Schema(
     subtitle: { type: String, default: "English" }, // "English", "Indonesian", "Both"
     quality: { type: String, default: "4K" }, // "480p", "720p", "1080p", "4K"
     synopsis: { type: String, default: "" },
+    views: { type: Number, default: 0 },
     servers: { type: [ServerSchema], default: [] },
     downloadServers: { type: [DownloadServerSchema], default: [] },
     telegramAnnounced: { type: Boolean, default: false },
     telegramMessageId: { type: String, default: "" },
+    addedAt: { type: Date, default: Date.now },
+    // Episodes imported in bulk (mass batch / backfill) are old content: they are
+    // kept out of "Latest Releases" so an old show never jumps back to the top.
+    hiddenFromLatest: { type: Boolean, default: false },
   },
   { _id: false }
 );

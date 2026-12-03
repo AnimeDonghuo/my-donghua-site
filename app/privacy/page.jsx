@@ -1,9 +1,18 @@
-export const metadata = {
-  title: "Privacy Policy — Anime Donghuo",
-  description: "Learn how Anime Donghuo collects, uses, and safeguards user information.",
-};
+import { getPublicSiteConfig } from "@/lib/site-config";
 
-export default function PrivacyPage() {
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata() {
+  const site = await getPublicSiteConfig();
+  return {
+    title: `Privacy Policy — ${site.siteName}`,
+    description: `Learn how ${site.siteName} collects, uses, and safeguards user information.`,
+  };
+}
+
+export default async function PrivacyPage() {
+  const site = await getPublicSiteConfig();
+
   return (
     <div className="mx-auto max-w-4xl space-y-8 rounded-3xl border border-zinc-800 bg-zinc-950 p-6 sm:p-10 shadow-2xl text-zinc-300">
       <div className="border-b border-zinc-800 pb-4">
@@ -16,7 +25,7 @@ export default function PrivacyPage() {
       <section className="space-y-3 text-xs sm:text-sm leading-relaxed">
         <h2 className="text-base font-bold text-white uppercase tracking-wider">1. Overview</h2>
         <p>
-          Anime Donghuo (&quot;we&quot;, &quot;us&quot;, &quot;our&quot;) is committed to protecting your privacy. This Privacy Policy describes how we handle information when you visit our website, install our Progressive Web Application (PWA), or access our content services.
+          {site.siteName} (&quot;we&quot;, &quot;us&quot;, &quot;our&quot;) is committed to protecting your privacy. This Privacy Policy describes how we handle information when you visit our website, install our Progressive Web Application (PWA), or access our content services.
         </p>
       </section>
 
@@ -35,7 +44,7 @@ export default function PrivacyPage() {
       <section className="space-y-3 text-xs sm:text-sm leading-relaxed">
         <h2 className="text-base font-bold text-white uppercase tracking-wider">3. Third-Party Services &amp; Embeds</h2>
         <p>
-          Our platform may link to or embed media players from third-party hosting providers (such as YouTube, Vimeo, Dailymotion, or Telegram). When you play embedded media or click download links, those external services may process data in accordance with their respective privacy policies.
+          Our platform may link to or embed media players from third-party hosting providers (such as YouTube, Vimeo, Dailymotion, Odysee, Rumble, or Telegram). When you play embedded media or click download links, those external services may process data in accordance with their respective privacy policies.
         </p>
       </section>
 

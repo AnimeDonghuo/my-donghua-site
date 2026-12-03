@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
-import { searchAniList, searchMyAnimeList } from "@/lib/metadata-importer";
+import { searchMetadata } from "@/lib/metadata-importer";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   if (!(await isAdmin(request))) {
@@ -10,7 +11,7 @@ export async function GET(request) {
   }
 
   const { searchParams } = new URL(request.url);
-  const provider = searchParams.get("provider") || "anilist";
+  const provider = searchParams.get("provider") || "all";
   const query = searchParams.get("q") || "";
 
   if (!query.trim()) {
@@ -18,13 +19,7 @@ export async function GET(request) {
   }
 
   try {
-    let results = [];
-    if (provider.toLowerCase() === "mal" || provider.toLowerCase() === "myanimelist") {
-      results = await searchMyAnimeList(query);
-    } else {
-      results = await searchAniList(query);
-    }
-
+    const results = await searchMetadata(provider, query);
     return NextResponse.json({ results });
   } catch (e) {
     console.error("Metadata import API error:", e.message);

@@ -1,1 +1,162 @@
 @import "tailwindcss";
+
+/* ============================================================================
+   THEME ENGINE:
+   - Default theme is ALWAYS Black / Dark (`html.dark`, no class needed).
+   - When the user picks "White" (or "System" while OS is in light mode),
+     `html.light-theme` activates clean high-contrast light surfaces while
+     keeping video players, poster overlays, and orange/brand buttons crisp!
+   ============================================================================ */
+
+html {
+  color-scheme: dark;
+}
+
+html.light-theme {
+  color-scheme: light;
+  --color-zinc-950: #f8fafc;
+  --color-zinc-900: #ffffff;
+  --color-zinc-800: #e2e8f0;
+  --color-zinc-700: #cbd5e1;
+  --color-zinc-600: #64748b;
+  --color-zinc-500: #475569;
+  --color-zinc-400: #334155;
+  --color-zinc-300: #1e293b;
+  --color-zinc-200: #0f172a;
+  --color-zinc-100: #09090b;
+}
+
+html.light-theme body {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+}
+
+/* Turn standalone `text-white` headings/paragraphs on cards & nav into crisp dark ink in White mode,
+   while preserving pure white text inside solid colored buttons, badges, hero banners, and video players! */
+html.light-theme .text-white:not([class*="bg-orange-"]):not([class*="bg-red-"]):not([class*="bg-blue-"]):not([class*="bg-emerald-"]):not([class*="bg-purple-"]):not([class*="bg-rose-"]):not([class*="bg-pink-"]):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="from-orange-"]):not([class*="from-red-"]) {
+  color: #0f172a;
+}
+
+/* Keep text white inside dark cinema video containers, poster image overlays, and solid brand buttons */
+html.light-theme .keep-dark,
+html.light-theme [data-keep-dark="true"] {
+  --color-zinc-950: #09090b;
+  --color-zinc-900: #18181b;
+  --color-zinc-800: #27272a;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-100: #f4f4f5;
+  color-scheme: dark;
+}
+
+html.light-theme .keep-dark .text-white,
+html.light-theme [data-keep-dark="true"] .text-white,
+html.light-theme [class*="bg-orange-"] .text-white,
+html.light-theme [class*="bg-red-"] .text-white,
+html.light-theme [class*="bg-blue-"] .text-white,
+html.light-theme [class*="bg-emerald-"] .text-white,
+html.light-theme [class*="from-orange-"] .text-white {
+  color: #ffffff !important;
+}
+
+/* Soft tinted status/accent boxes in light mode so pale text stays super readable */
+html.light-theme [class*="bg-orange-950"] {
+  background-color: #fff7ed !important;
+  border-color: #fdba74 !important;
+}
+html.light-theme .text-orange-400,
+html.light-theme .text-orange-300 {
+  color: #c2410c !important;
+}
+
+html.light-theme [class*="bg-blue-950"] {
+  background-color: #eff6ff !important;
+  border-color: #93c5fd !important;
+}
+html.light-theme .text-blue-400,
+html.light-theme .text-sky-400 {
+  color: #1d4ed8 !important;
+}
+
+html.light-theme [class*="bg-emerald-950"] {
+  background-color: #ecfdf5 !important;
+  border-color: #6ee7b7 !important;
+}
+html.light-theme .text-emerald-400,
+html.light-theme .text-emerald-300 {
+  color: #047857 !important;
+}
+
+html.light-theme [class*="bg-amber-950"] {
+  background-color: #fffbeb !important;
+  border-color: #fcd34d !important;
+}
+html.light-theme .text-amber-400,
+html.light-theme .text-amber-300 {
+  color: #b45309 !important;
+}
+
+html.light-theme [class*="bg-red-950"] {
+  background-color: #fef2f2 !important;
+  border-color: #fca5a5 !important;
+}
+html.light-theme .text-red-400 {
+  color: #b91c1c !important;
+}
+
+/* Subtle card elevation in White mode */
+html.light-theme header {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+  border-bottom-color: #e2e8f0 !important;
+}
+html.light-theme footer {
+  background-color: #ffffff !important;
+  border-top-color: #e2e8f0 !important;
+}
+
+/* Prevent casual drag/save on media & posters while keeping inputs/search editable */
+img,
+video {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+
+/* ---------------------------------------------------------------------------
+ * Video player shell — rotation / fullscreen
+ *
+ * The player must fill the screen in landscape and never clip the embedded
+ * player's own control bar (Dailymotion's rotate + volume buttons used to
+ * overlap when the page stayed portrait-locked).
+ * ------------------------------------------------------------------------- */
+.player-shell:fullscreen,
+.player-shell:-webkit-full-screen {
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.player-shell:fullscreen iframe,
+.player-shell:fullscreen video,
+.player-shell:-webkit-full-screen iframe,
+.player-shell:-webkit-full-screen video {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Short landscape screens (phone turned sideways): let the player use the
+   viewport instead of a letterboxed 16:9 box with dead space around it. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .player-shell:not(:fullscreen):not(:-webkit-full-screen) {
+    aspect-ratio: auto;
+    height: calc(100dvh - 84px);
+    min-height: 210px;
+  }
+}
