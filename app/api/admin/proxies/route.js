@@ -11,6 +11,7 @@ import {
   checkAllProxies,
   checkProxy,
   checkProxyList,
+  checkSavedProxiesSliced,
   checkProxyTunnel,
   checkDirectProbe,
   normalizeProxyUrl,
@@ -104,37 +105,29 @@ export async function POST(request) {
     // Re-check every saved proxy now — in slices, so a big pool reports progress
     // instead of timing out with a JSON error.
     if (action === "check_all") {
-      const pool = await loadDmPool();
-      const urls = [...new Set((pool.proxies || []).map((p) => p.url).filter(Boolean))];
-      if (!urls.length) {
+      const out = await checkSavedProxiesSliced({
+        urls: Array.isArray(body.urls) ? body.urls : null,
+        start: Number(body.start) || 0,
+        sliceMs: CHECK_CHUNK_MS,
+      });
+      if (!out.total) {
         return NextResponse.json({ ok: true, message: "No proxy saved yet.", checked: 0, remaining: 0, proxies: [] });
       }
-      const run = await checkProxyList(urls, { sliceMs: CHECK_CHUNK_MS });
-
-      const rows = run.checked.map((url) => {
-        const r = run.results.get(url) || {};
-        return {
-          url,
-          reachable: Boolean(r.reachable),
-          latencyMs: r.latencyMs || 0,
-          reason: r.reason || "",
-          error: r.error || "",
-        };
-      });
-      const batch = await recordProxyBatch(rows);
-      const online = (batch.pool.proxies || []).filter((p) => p.status === "online").length;
-      const remaining = run.remaining.length;
-
       return NextResponse.json({
         ok: true,
-        checked: rows.length,
-        remaining,
-        online,
-        total: batch.total,
-        message: remaining
-          ? `Checked ${rows.length} of ${urls.length} — ${online} online so far, continuing…`
-          : `Checked all ${urls.length} proxy${urls.length === 1 ? "" : "es"}: ${online} online.`,
-        proxies: batch.pool.proxies,
+        checked: out.checked,
+        checkedTotal: out.done ? out.total : out.total - out.remaining,
+        nextIndex: out.nextIndex,
+        remaining: out.remaining,
+        done: out.done,
+        online: out.online,
+        total: out.total,
+        // The panel echoes these back so each call continues where the last ended.
+        urls: out.done ? undefined : out.urls,
+        message: out.done
+          ? `Checked all ${out.total} proxy${out.total === 1 ? "" : "es"}: ${out.online} online.`
+          : `Checked ${out.total - out.remaining} of ${out.total} — ${out.online} online so far, continuing…`,
+        proxies: out.pool.proxies,
       });
     }
 

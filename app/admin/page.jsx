@@ -2939,7 +2939,13 @@ export default function AdminPage() {
   async function recheckAllSaved() {
     setDmBusy(true);
     setDmProgress(null);
+    setDmNote(null);
     let guard = 0;
+    // The list and the cursor travel with each request: without them the server
+    // kept re-checking the first slice over and over.
+    let urls = null;
+    let start = 0;
+    let lastLeft = Infinity;
     try {
       for (;;) {
         guard += 1;
@@ -2947,29 +2953,55 @@ export default function AdminPage() {
         const res = await fetch("/api/admin/proxies", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "check_all" }),
+          body: JSON.stringify({ action: "check_all", urls, start }),
         });
         // eslint-disable-next-line no-await-in-loop
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "Re-check failed");
-        const list = data.proxies || data.pool?.proxies || [];
-        const online = list.filter((x) => x.status === "online").length;
+
+        if (!urls && Array.isArray(data.urls)) urls = data.urls;
+        start = Number(data.nextIndex) || 0;
+
+        const total = Number(data.total) || 0;
+        const left = Number(data.remaining) || 0;
+        const online = Number(data.online) || 0;
         setDmProgress({
-          checked: Math.min(list.length, Number(data.checked) || list.length),
-          total: list.length,
+          checked: total - left,
+          total,
           saved: online,
-          failed: Math.max(0, list.length - online),
-          done: !data.remaining,
+          failed: Math.max(0, total - online),
+          done: Boolean(data.done),
+          added: 0,
         });
         await loadDmStatus();
-        // `remaining` is what actually drives the loop: if the server still has
-        // proxies it has not reached, ask for the next slice straight away.
-        if (!data.remaining || guard >= 40) {
+
+        if (data.done) {
+          setDmNote({
+            ok: true,
+            action: "check_all",
+            text: data.message || "Re-check finished.",
+            detail: `${online} online of ${total}`,
+            dropped: [],
+          });
           notify(data.message || "Re-check finished.", "success");
           break;
         }
+        // Nothing was reached twice: stop instead of spinning on a stuck slice.
+        if (left >= lastLeft) {
+          setDmNote({
+            ok: false,
+            action: "check_all",
+            text: "Re-check stopped early — the checker stopped making progress.",
+            detail: `${total - left} of ${total} done · ${online} online`,
+            dropped: [],
+          });
+          break;
+        }
+        lastLeft = left;
+        if (guard >= 200) break;
       }
     } catch (e) {
+      setDmNote({ ok: false, action: "check_all", text: e.message, detail: "", dropped: [] });
       notify(e.message, "error");
     } finally {
       setDmBusy(false);

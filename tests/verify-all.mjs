@@ -1073,6 +1073,15 @@ async function runTests() {
       /recheckAllSaved/.test(adminSrc),
       "'Re-check All' runs in parts, so it can no longer die with a JSON error"
     );
+    assert(
+      /export async function checkSavedProxiesSliced/.test(dmSrc) &&
+        /nextIndex: nextIndex >= list\.length \? 0 : nextIndex/.test(dmSrc),
+      "each Re-check slice hands back a cursor, so the next call advances instead of repeating it"
+    );
+    assert(
+      /body: JSON\.stringify\(\{ action: "check_all", urls, start \}\)/.test(adminSrc),
+      "the panel carries the list and the cursor, so a big pool is walked once"
+    );
   }
 
   // ---------------------------------------------------------------------------
