@@ -280,7 +280,12 @@ export async function POST(request) {
         message: out.blocked
           ? out.message
           : out.skipped
-          ? `Sweep not due yet — ${out.dropped.length} dead proxy(ies) discarded.`
+          ? out.dropped.length
+            ? `Not due yet, but ${out.dropped.length} proxy(ies) that had been dead for over a day were discarded: ${out.dropped
+                .slice(0, 5)
+                .map((d) => d.url)
+                .join(", ")}${out.dropped.length > 5 ? "…" : ""}.`
+            : "Nothing to tidy: no proxy has been dead for over a day, and the next full sweep is not due yet."
           : `Re-checked ${out.checked} offline proxy(ies): ${out.online} came back online, ${out.dropped.length} discarded for being dead over a day.`,
         ...out,
         proxies: pool.proxies,
