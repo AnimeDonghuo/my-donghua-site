@@ -118,24 +118,33 @@ async function readGenericSeriesPage(rawUrl) {
     return null;
   }
 
-  const episodes = [];
-  const seen = new Set();
-  const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi;
-  let m;
-  while ((m = linkRe.exec(html)) !== null) {
-    let abs = "";
-    try {
-      abs = new URL(m[1], `${origin}/`).toString();
-    } catch {
-      continue;
+  // Pass 1 accepts only an EXPLICIT episode marker in the link, so a date-based
+  // URL ("/2026/01/show/") can never be read as "episode 2026". Pass 2, used only
+  // when pass 1 found nothing, allows a bare trailing number.
+  const collect = (strict) => {
+    const episodes = [];
+    const seen = new Set();
+    const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi;
+    let m;
+    while ((m = linkRe.exec(html)) !== null) {
+      let abs = "";
+      try {
+        abs = new URL(m[1], `${origin}/`).toString();
+      } catch {
+        continue;
+      }
+      if (new URL(abs).origin !== origin) continue;
+      const number = generic.readEpisodeNumber("", abs, { strict });
+      if (!number || number <= 0 || number > 5000) continue;
+      if (seen.has(number)) continue;
+      seen.add(number);
+      episodes.push({ number, url: abs, title: `Episode ${number}` });
     }
-    if (new URL(abs).origin !== origin) continue;
-    const number = generic.readEpisodeNumber("", abs);
-    if (!number || number <= 0) continue;
-    if (seen.has(number)) continue;
-    seen.add(number);
-    episodes.push({ number, url: abs, title: `Episode ${number}` });
-  }
+    return episodes;
+  };
+
+  let episodes = collect(true);
+  if (!episodes.length) episodes = collect(false);
 
   if (!episodes.length) return null;
   episodes.sort((a, b) => a.number - b.number);

@@ -7140,18 +7140,30 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
               {/* Dailymotion Proxy Status Bar */}
               <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-orange-400">
                     📡 Dailymotion Proxy Status
                   </h3>
-                  <button
-                    type="button"
-                    onClick={recheckAllSaved}
-                    disabled={dmBusy}
-                    className="rounded bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
-                  >
-                    {dmBusy ? "Checking…" : "Re-check All"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-lg bg-zinc-800 px-2 py-1 text-[10px] font-bold text-zinc-300">
+                      {(dmStatus?.proxies || []).length} saved ·{" "}
+                      <span className="text-emerald-400">
+                        {(dmStatus?.proxies || []).filter((p) => p.status === "online").length} online
+                      </span>{" "}
+                      ·{" "}
+                      <span className="text-amber-400">
+                        {(dmStatus?.proxies || []).filter((p) => p.status !== "online").length} offline
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={recheckAllSaved}
+                      disabled={dmBusy}
+                      className="rounded bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                    >
+                      {dmBusy ? "Checking…" : "Re-check All"}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Status bar: direct + each proxy */}
@@ -7375,7 +7387,7 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                   )}
                 </div>
 
-                {dmNote && (
+              {dmNote && (
                   <div
                     className={`space-y-1 rounded-lg border px-2.5 py-2 ${
                       dmNote.ok
