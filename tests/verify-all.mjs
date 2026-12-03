@@ -1194,6 +1194,44 @@ async function runTests() {
     );
   }
 
+  console.log("\n28. Testing that a check can never hang or freeze the panel:");
+  {
+    const dmSrc = fs.readFileSync(new URL("../lib/dm-proxy.js", import.meta.url), "utf8");
+    assert(
+      /function destroyAgent/.test(dmSrc) && /await destroyAgent\(agent\)/.test(dmSrc),
+      "a proxy check tears its socket down instead of waiting for a dead proxy (the 504)"
+    );
+    assert(
+      !/await agent\.close\(\)/.test(dmSrc),
+      "neither probe calls close(), which blocks on a proxy that accepted and went silent"
+    );
+
+    const routeSrc = fs.readFileSync(new URL("../app/api/admin/proxies/route.js", import.meta.url), "utf8");
+    assert(
+      /const HARD_REQUEST_MS = 40000/.test(routeSrc) && /withDeadline\(/.test(routeSrc),
+      "every check part stops itself before the platform can kill the request"
+    );
+    assert(
+      /RUN_KEY/.test(routeSrc) && /async function readRun/.test(routeSrc) && /run: await readRun\(\)/.test(routeSrc),
+      "the live state of a run is stored, so the panel can show progress after a reload"
+    );
+
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /async function fetchJson\(url, options = \{\}, timeoutMs = 95000\)/.test(adminSrc),
+      "panel requests have a deadline, so the button can never stay on 'Checking…'"
+    );
+    assert(
+      /const runActive = dmBusy \|\| dmStatus\?\.run\?\.phase === "running"/.test(adminSrc) &&
+        /setInterval\(tick, 4000\)/.test(adminSrc),
+      "the pool refreshes itself while a check runs, like the link checker"
+    );
+    assert(
+      /if \(!retried\) \{\s*retried = true;/s.test(adminSrc),
+      "a stalled part is retried before the run gives up"
+    );
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

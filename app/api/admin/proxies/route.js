@@ -37,6 +37,52 @@ export const maxDuration = 300;
  */
 const CHECK_CHUNK_MS = 20000;
 
+// A request must always answer well inside the platform's window. If a part does
+// not finish in time we stop it ourselves and say so — the panel must never get a
+// bare 504 with the work lost.
+const HARD_REQUEST_MS = 40000;
+// Where the live state of a check lives (a Setting row, so every instance sees it).
+const RUN_KEY = "proxy_check_run";
+
+/**
+ * The live state of a check, kept in the database.
+ *
+ * The panel polls it, so the counters and the per-proxy rows move on their own
+ * (the link checker behaves the same way). It is also what makes a run resumable
+ * after a page reload or a killed request.
+ */
+async function readRun() {
+  try {
+    const doc = await Setting.findOne({ key: RUN_KEY }).lean();
+    return doc?.value ? JSON.parse(doc.value) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeRun(run) {
+  try {
+    const value = JSON.stringify({ ...run, at: Date.now() });
+    await Setting.updateOne({ key: RUN_KEY }, { $set: { key: RUN_KEY, value } }, { upsert: true });
+    return JSON.parse(value);
+  } catch {
+    return run;
+  }
+}
+
+/** Runs `work`, but never longer than `ms`; `onTimeout` supplies the answer. */
+async function withDeadline(work, ms, onTimeout) {
+  let timer = null;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(onTimeout()), ms);
+    });
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function readTgSettings() {
   const doc = await Setting.findOne({ key: "telegram_settings" }).lean();
   return doc?.value || {};
@@ -70,6 +116,8 @@ export async function GET(request) {
       claimedChatId: tg.proxyAdminChatId || "",
       siteUrl: await getSiteUrl(),
       buildId: WEBHOOK_BUILD_ID,
+      // Live progress of the current run, so the panel can update by itself.
+      run: await readRun(),
     });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
@@ -105,14 +153,34 @@ export async function POST(request) {
     // Re-check every saved proxy now — in slices, so a big pool reports progress
     // instead of timing out with a JSON error.
     if (action === "check_all") {
-      const out = await checkSavedProxiesSliced({
-        urls: Array.isArray(body.urls) ? body.urls : null,
-        start: Number(body.start) || 0,
-        sliceMs: CHECK_CHUNK_MS,
-      });
+      const startedAt = Date.now();
+      const prior = readRun();
+      const out = await withDeadline(
+        checkSavedProxiesSliced({
+          urls: Array.isArray(body.urls) ? body.urls : (prior?.urls?.length ? prior.urls : null),
+          start: Number(body.start) || (prior && !prior.done ? prior.nextIndex : 0),
+          sliceMs: CHECK_CHUNK_MS,
+        }),
+        HARD_REQUEST_MS,
+        () => ({ ...writeRun({ ...readRun(), phase: "timeout" }), timedOut: true })
+      );
       if (!out.total) {
         return NextResponse.json({ ok: true, message: "No proxy saved yet.", checked: 0, remaining: 0, proxies: [] });
       }
+      // The journal is what lets the panel refresh on its own — the same way the
+      // link checker keeps its counters live instead of waiting for a click.
+      writeRun({
+        kind: "check_all",
+        urls: out.urls,
+        nextIndex: out.nextIndex,
+        done: out.done,
+        total: out.total,
+        online: out.online,
+        checkedSoFar: out.total - out.remaining,
+        ms: Date.now() - startedAt,
+        at: Date.now(),
+        phase: out.done ? "done" : "running",
+      });
       return NextResponse.json({
         ok: true,
         checked: out.checked,
@@ -124,7 +192,10 @@ export async function POST(request) {
         total: out.total,
         // The panel echoes these back so each call continues where the last ended.
         urls: out.done ? undefined : out.urls,
-        message: out.done
+        ms: Date.now() - startedAt,
+        message: out.timedOut
+          ? `This part used its whole ${HARD_REQUEST_MS / 1000}s and was stopped early — ${out.online} online so far. Send the next part to continue.`
+          : out.done
           ? `Checked all ${out.total} proxy${out.total === 1 ? "" : "es"}: ${out.online} online.`
           : `Checked ${out.total - out.remaining} of ${out.total} — ${out.online} online so far, continuing…`,
         proxies: out.pool.proxies,
@@ -189,9 +260,24 @@ export async function POST(request) {
       }
 
       const { checkProxyList } = await import("@/lib/dm-proxy");
+      const sliceStarted = Date.now();
       // Tunnel check: fast enough to do a whole bought list, and it keeps the
       // proxies that work (the old Dailymotion probe threw away most of them).
-      const run = await checkProxyList(slice, { sliceMs: CHECK_CHUNK_MS });
+      // A hard deadline means this part always answers well inside the platform's
+      // window; anything not reached is picked up by the next part.
+      const run = await withDeadline(
+        checkProxyList(slice, { sliceMs: CHECK_CHUNK_MS }),
+        HARD_REQUEST_MS,
+        () => ({
+          results: new Map(),
+          checked: [],
+          remaining: slice,
+          done: false,
+          total: all.length,
+          reachable: 0,
+          timedOut: true,
+        })
+      );
 
       // Build the per-proxy status lines the panel shows (same wording as the
       // link checker: what happened, how fast, and whether it was saved).
@@ -228,6 +314,32 @@ export async function POST(request) {
 
       const nextIndex = start + run.checked.length;
       const done = nextIndex >= all.length;
+      if (!run.checked.length && run.timedOut) {
+        // Nothing finished in this part: report it plainly rather than pretending
+        // the list was checked.
+        return NextResponse.json({
+          ok: false,
+          timedOut: true,
+          total: all.length,
+          checked: 0,
+          checkedTotal: start,
+          nextIndex: start,
+          done: false,
+          good: 0,
+          added: 0,
+          lines,
+          error: `This part did not finish within ${HARD_REQUEST_MS / 1000}s — no proxy answered in time. Try again; the list is kept in the box.`,
+        });
+      }
+      await writeRun({
+        kind: "check_file",
+        total: all.length,
+        nextIndex,
+        done,
+        online: run.reachable,
+        ms: Date.now() - sliceStarted,
+        phase: done ? "done" : "running",
+      });
       lines.push(
         `Progress: ${nextIndex} of ${all.length} checked — ${run.reachable} working and saved${
           batch?.added ? ` (${batch.added} new)` : ""

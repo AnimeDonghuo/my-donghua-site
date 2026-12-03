@@ -385,6 +385,56 @@ export default function AdminPage() {
     setTimeout(() => setMessage({ text: "", type: "" }), 6000);
   };
 
+  // While a check is running, re-read the pool by itself so the rows and the
+  // counters update on their own — the panel must never look frozen. This is the
+  // behaviour the link checker already has.
+  const runActive = dmBusy || dmStatus?.run?.phase === "running";
+  useEffect(() => {
+    if (!runActive) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch("/api/admin/proxies", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && Array.isArray(data.proxies)) {
+            setDmStatus((prev) => ({ ...(prev || {}), ...data }));
+          }
+        }
+      } catch {
+        // a failed poll is harmless; the next one retries
+      }
+    };
+    const id = setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [runActive]);
+
+  /**
+   * A check keeps its progress in the database. When the panel opens (or the page
+   * was reloaded, or a request was killed), the last run is shown instead of a
+   * blank box — so "nothing shows" cannot happen again.
+   */
+  useEffect(() => {
+    const run = dmStatus?.run;
+    if (!run || dmBusy) return;
+    if (dmProgress && dmProgress.total) return;
+    if (!run.total) return;
+    const checked = run.kind === "check_file" ? Number(run.nextIndex) || 0 : Number(run.checkedSoFar) || 0;
+    setDmProgress({
+      checked,
+      total: Number(run.total) || 0,
+      saved: Number(run.online) || 0,
+      failed: Math.max(0, (Number(run.total) || 0) - (Number(run.online) || 0)),
+      added: 0,
+      done: Boolean(run.done),
+      error: run.phase === "timeout" ? "the last part was stopped by its deadline" : "",
+    });
+  }, [dmStatus?.run, dmBusy, dmProgress]);
+
   // Load all initial admin data
   async function loadData() {
     try {
@@ -2834,6 +2884,35 @@ export default function AdminPage() {
    * parts. The page stays responsive and the box is never flooded: the server
    * itself only opens a handful of sockets at a time.
    */
+  /**
+   * fetch with a deadline. A request that never answers is what left the panel
+   * stuck on "Checking…" forever; this always settles, with a readable error.
+   */
+  async function fetchJson(url, options = {}, timeoutMs = 95000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        // A gateway error page (504 and friends) is not JSON.
+        data = { error: `the server answered ${res.status}${text ? ` — ${String(text).slice(0, 120)}` : ""}` };
+      }
+      return { ok: res.ok, status: res.status, data };
+    } catch (e) {
+      const msg =
+        e?.name === "AbortError"
+          ? `no answer within ${Math.round(timeoutMs / 1000)}s (the server was busy or the request was killed)`
+          : e?.message || "network error";
+      return { ok: false, status: 0, data: { error: msg } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function runFileCheck(text) {
     setDmBusy(true);
     setDmResults([]);
@@ -2862,17 +2941,15 @@ export default function AdminPage() {
         // eslint-disable-next-line no-await-in-loop
         for (;;) {
           // eslint-disable-next-line no-await-in-loop
-          const res = await fetch("/api/admin/proxies", {
+          const { ok: resOk, data } = await fetchJson("/api/admin/proxies", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "check_file", text: partText, start }),
           });
-          // eslint-disable-next-line no-await-in-loop
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
+          if (!resOk) {
             // One bad part must not throw the whole run away: say what happened,
             // keep every result so far, and stop cleanly with the tallies intact.
-            const why = data.error || `the server answered ${res.status}`;
+            const why = data.error || "the server answered nothing";
             setDmProgress({
               checked: offset + start,
               total: totalAll,
@@ -2932,39 +3009,69 @@ export default function AdminPage() {
   }
 
   /**
-   * "Re-check All" used to sit on one request until the platform killed it, which
-   * is the JSON error the panel then showed. It now runs in parts like the file
-   * check, so the answer always arrives and the progress is visible.
+   * "Re-check All".
+   *
+   * One request per slice, and every request is short. Each answer refreshes the
+   * pool immediately, so the rows and the counters move while the run is going —
+   * the same live behaviour as the link checker. A slice that stalls is retried
+   * once, then reported; it never leaves the button stuck on "Checking…".
    */
   async function recheckAllSaved() {
     setDmBusy(true);
     setDmProgress(null);
     setDmNote(null);
-    let guard = 0;
-    // The list and the cursor travel with each request: without them the server
-    // kept re-checking the first slice over and over.
     let urls = null;
     let start = 0;
+    let retried = false;
+    let guard = 0;
     let lastLeft = Infinity;
+    let online = 0;
+    let total = 0;
     try {
       for (;;) {
         guard += 1;
         // eslint-disable-next-line no-await-in-loop
-        const res = await fetch("/api/admin/proxies", {
+        const { ok: resOk, data } = await fetchJson("/api/admin/proxies", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "check_all", urls, start }),
         });
-        // eslint-disable-next-line no-await-in-loop
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Re-check failed");
 
+        if (!resOk || data?.timedOut) {
+          // One stalled part is not the end of the run: try the SAME slice once
+          // more, then stop with an honest message instead of a dead button.
+          if (!retried) {
+            retried = true;
+            await loadDmStatus();
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise((r) => setTimeout(r, 1200));
+            continue;
+          }
+          setDmProgress((p) => ({
+            checked: p?.checked || 0,
+            total: p?.total || total,
+            saved: p?.saved || online,
+            failed: Math.max(0, (p?.total || total) - (p?.saved || online)),
+            done: true,
+            error: data?.error || "the server did not answer",
+          }));
+          setDmNote({
+            ok: false,
+            action: "check_all",
+            text: `Re-check stopped: ${data?.error || "the server did not answer"}.`,
+            detail: `${online} online of ${total || "?"} — press Re-check All again to continue.`,
+            dropped: [],
+          });
+          break;
+        }
+
+        retried = false;
         if (!urls && Array.isArray(data.urls)) urls = data.urls;
         start = Number(data.nextIndex) || 0;
 
-        const total = Number(data.total) || 0;
+        total = Number(data.total) || total;
         const left = Number(data.remaining) || 0;
-        const online = Number(data.online) || 0;
+        online = Number(data.online) || 0;
         setDmProgress({
           checked: total - left,
           total,
@@ -2973,6 +3080,8 @@ export default function AdminPage() {
           done: Boolean(data.done),
           added: 0,
         });
+        // Show the fresh statuses as each part lands, not only at the end.
+        // eslint-disable-next-line no-await-in-loop
         await loadDmStatus();
 
         if (data.done) {
@@ -2986,7 +3095,7 @@ export default function AdminPage() {
           notify(data.message || "Re-check finished.", "success");
           break;
         }
-        // Nothing was reached twice: stop instead of spinning on a stuck slice.
+        // No progress twice in a row: stop instead of spinning.
         if (left >= lastLeft) {
           setDmNote({
             ok: false,
@@ -7470,25 +7579,37 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                               <p className="truncate text-xs font-semibold text-white">{p.url}</p>
                               <p className="text-[11px] text-zinc-500">
                                 {p.status === "online" ? (
-                                  <span className="text-emerald-400">Online · {p.latencyMs || 0}ms</span>
+                                  <span className="font-semibold text-emerald-400">
+                                    ● reached · {p.latencyMs || 0}ms
+                                    {p.httpStatus ? ` · HTTP ${p.httpStatus}` : ""}
+                                  </span>
                                 ) : (
-                                  <>
-                                    <span className={p.status === "dead" ? "text-red-400" : "text-amber-400"}>
-                                      {p.status === "dead"
-                                        ? "Dead"
-                                        : p.lastReason === "timeout"
-                                        ? "Offline · no answer in time"
-                                        : p.lastReason === "dead"
-                                        ? "Offline · host refused the connection"
-                                        : "Offline"}
-                                    </span>
-                                    {p.failStreak > 1 ? ` · failed ${p.failStreak}× in a row` : ""}
-                                    {p.lastError ? ` · ${p.lastError}` : ""}
-                                  </>
+                                  <span className={p.status === "dead" ? "font-semibold text-red-400" : "font-semibold text-amber-400"}>
+                                    ●{" "}
+                                    {p.status === "dead"
+                                      ? "dead — gone for over a day"
+                                      : p.lastReason === "timeout"
+                                      ? "no answer in time"
+                                      : p.lastReason === "dead"
+                                      ? "connection refused"
+                                      : p.lastReason === "blocked"
+                                      ? "proxy needs a password (407)"
+                                      : p.lastReason === "invalid"
+                                      ? "not a valid http://host:port"
+                                      : "unreachable"}
+                                  </span>
                                 )}
-                                {p.lastChecked
-                                  ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago`
-                                  : ""}
+                                {p.status !== "online" && p.failStreak > 1 ? ` · failed ${p.failStreak}× in a row` : ""}
+                                {p.status !== "online" && p.lastError ? ` · ${p.lastError}` : ""}
+                                <span className="block text-[10px] text-zinc-600">
+                                  {p.lastChecked
+                                    ? `checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago`
+                                    : "never checked"}
+                                  {p.checkCount ? ` · ${p.checkCount} check${p.checkCount === 1 ? "" : "s"}` : ""}
+                                  {p.lastSuccess
+                                    ? ` · last worked ${Math.max(0, Math.round((Date.now() - p.lastSuccess) / 3600000))}h ago`
+                                    : ""}
+                                </span>
                               </p>
                             </div>
                             <button
