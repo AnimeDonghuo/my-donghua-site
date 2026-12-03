@@ -67,6 +67,29 @@ function parseEpisodeSelector(raw) {
   return out;
 }
 
+/**
+ * "https://animexin.dev/ancient-god-sovereign-episode-40-end-indonesia-english-sub/"
+ *   -> "https://animexin.dev/ancient-god-sovereign/"
+ *
+ * The series page is the only place that lists every episode, so a pasted episode
+ * link is reduced to it. A link that is already a details page is returned as is.
+ */
+function animexinSeriesUrlFromEpisode(rawUrl = "") {
+  let u;
+  try {
+    u = new URL(String(rawUrl || "").trim());
+  } catch {
+    return "";
+  }
+  if (!/animexin/i.test(u.hostname)) return "";
+  let path = u.pathname;
+  // Strip the episode part, keeping the show's own (possibly unusual) slug.
+  const m = path.match(/^(.*?)-episode-\d{1,4}(?:-end)?(?:-[^/]*)?\/?$/i) || path.match(/^(.*?)-ep\d{1,4}\/?$/i);
+  if (m) path = `${m[1]}/`;
+  else if (!path.endsWith("/")) path = `${path}/`;
+  return `https://${u.hostname}${path.replace(/\/{2,}/g, "/")}`;
+}
+
 /** "Ancient God Sovereign Episode 39 Indonesia English Sub" -> "Ancient God Sovereign" */
 function deriveSeriesTitle(pageTitle = "", url = "") {
   let t = String(pageTitle || "").trim();
@@ -281,8 +304,10 @@ export async function POST(request) {
 
       const fromNum = Math.max(1, Number(body.from) || 1);
       const toNum = Number(body.to) || 0;
-      // Hard cap keeps one run light enough for the free-tier container.
-      const limit = Math.min(Math.max(Number(body.limit) || 12, 1), 100);
+      // A run is capped for the container's sake, but "no limit given" now means
+      // "everything the page has" (up to 100) instead of a silent 12 — a show
+      // with 40 episodes used to come back with a third of them.
+      const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 100);
       // Optional explicit list: "1, 20, 500-505" -> only those episodes.
       const onlySet = parseEpisodeSelector(body.only);
 
@@ -309,7 +334,19 @@ export async function POST(request) {
             { status: 422 }
           );
         }
-        for (let n = fromNum; n <= upper && wanted.length < limit; n += 1) wanted.push(n);
+        // Prefer the numbers the page ACTUALLY links to. Walking 1..latest used
+        // to invent a URL for every gap (and missed every renamed episode), so a
+        // 40-episode show came back as 7. The page's own list is the truth; the
+        // sequential walk is only used when the page hides its list entirely.
+        const onPage = [...parsedByNumber.keys()]
+          .map(Number)
+          .filter((n) => Number.isFinite(n) && n >= fromNum && n <= upper)
+          .sort((a, b) => a - b);
+        if (onPage.length) {
+          wanted = onPage.slice(0, limit);
+        } else {
+          for (let n = fromNum; n <= upper && wanted.length < limit; n += 1) wanted.push(n);
+        }
       }
 
       // Use the page's own links where available…
@@ -392,6 +429,78 @@ export async function POST(request) {
           fromPage: !ep.constructed,
           episodeExists: existingNumbers.has(Number(ep.number)),
         })),
+      });
+    }
+
+    /**
+     * EXPAND — the fix for "I gave 5 links and it only found 7 episodes".
+     *
+     * A pasted episode link says which SHOW it belongs to; the show's details page
+     * is what lists every episode. So each pasted link is reduced to its series
+     * page, the real episode list is read there (with the real URLs, including
+     * renamed ones), and the chosen range is returned as ready-to-scan rows.
+     *
+     * The same 5-link cap still applies to pasted links; the episodes found for
+     * them are capped by `limit`.
+     */
+    if (mode === "expand") {
+      const inputs = (Array.isArray(body.urls) ? body.urls : [])
+        .map((u) => String(u || "").trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      if (!inputs.length) {
+        return NextResponse.json({ error: "Paste at least one AnimeXin episode link." }, { status: 400 });
+      }
+      const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 100);
+
+      const rows = [];
+      const failed = [];
+      for (const input of inputs) {
+        // One series per pasted link, deduplicated, so 5 links of the same show
+        // do not become 5 identical scans.
+        // eslint-disable-next-line no-await-in-loop
+        const seriesUrl = animexinSeriesUrlFromEpisode(input);
+        if (!seriesUrl) {
+          failed.push({ url: input, error: "That does not look like an AnimeXin link." });
+          continue;
+        }
+        if (rows.some((r) => r.seriesUrl === seriesUrl)) continue;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          const page = await scrapeAnimexinSeriesPage(seriesUrl, { extraPages: 5 });
+          if (!page.episodes?.length) {
+            failed.push({ url: input, seriesUrl, error: "No episode list on that series page." });
+            continue;
+          }
+          const from = Math.max(1, Number(body.from) || 1);
+          const to = Number(body.to) || 0;
+          const episodes = page.episodes
+            .filter((ep) => ep.number >= from && (!to || ep.number <= to))
+            .slice(0, limit)
+            .map((ep) => ({
+              number: ep.number,
+              url: ep.url,
+              altUrls: Array.isArray(ep.altUrls) ? ep.altUrls : [],
+              label: ep.title || `Episode ${ep.number}`,
+            }));
+          rows.push({
+            ok: true,
+            seriesUrl,
+            seriesTitle: deriveSeriesTitle(page.pageTitle, seriesUrl),
+            via: page.via || "",
+            totalOnPage: page.episodes.length,
+            episodes,
+          });
+        } catch (e) {
+          failed.push({ url: input, seriesUrl, error: publicError(e, "Could not read that series page") });
+        }
+      }
+
+      return NextResponse.json({
+        ok: rows.length > 0,
+        rows,
+        failed,
+        totalEpisodes: rows.reduce((sum, r) => sum + r.episodes.length, 0),
       });
     }
 

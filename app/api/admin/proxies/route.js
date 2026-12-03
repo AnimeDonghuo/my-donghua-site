@@ -4,20 +4,33 @@ import { isAdmin } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import Setting from "@/models/Setting";
 import { getTelegramConfig, getSiteUrl } from "@/lib/telegram";
-import { WEBHOOK_BUILD_ID, parseProxyList, checkManyAndSave } from "@/lib/telegram-webhook-handler";
+import { WEBHOOK_BUILD_ID, parseProxyList } from "@/lib/telegram-webhook-handler";
 import {
   loadDmPool,
   addAndCheckProxy,
   checkAllProxies,
+  checkProxy,
+  normalizeProxyUrl,
   removeProxy,
   clearProxies,
   checkDirect,
   setDirectStatus,
   setWebhookStatus,
   readWebhookHit,
+  sweepOfflineProxies,
 } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
+// A chunk of a big list must finish comfortably inside the platform limit.
+export const maxDuration = 300;
+
+/**
+ * A batch of proxies is checked in parts. The panel sends the whole list once
+ * (up to 50k lines); the server checks as many as fit in one short slice and
+ * hands back a cursor, so the browser keeps the run going without holding a
+ * request open and without flooding the box.
+ */
+const CHECK_CHUNK_MS = 20000;
 
 async function readTgSettings() {
   const doc = await Setting.findOne({ key: "telegram_settings" }).lean();
@@ -34,6 +47,9 @@ export async function GET(request) {
   }
   try {
     await connectDB();
+    // Fire-and-forget daily tidy-up: offline proxies are re-checked and ones that
+    // have been dead for over a day are discarded. It never blocks this response.
+    sweepOfflineProxies({ sliceMs: 8000 }).catch(() => {});
     const pool = await loadDmPool();
     const tg = await readTgSettings();
     return NextResponse.json({
@@ -133,24 +149,125 @@ export async function POST(request) {
       });
     }
 
-    // Bulk check from the panel: raw text (uploaded file or pasted lines),
-    // one proxy per line. Checks all in parallel, saves ONLY the ones that
-    // reach Dailymotion. Same engine as the bot's file flow.
+    // Bulk check from the panel: raw text (uploaded file or pasted lines), one
+    // proxy per line, ANY size. The whole list is accepted; a slice is checked
+    // per call and `nextIndex` says where the next slice starts, so 25k lines are
+    // worked through in ordered parts instead of one 30-line teaser.
     if (action === "check_file") {
-      const urls = [...new Set(parseProxyList(String(body.text || "")))];
-      if (!urls.length) {
+      const all = [...new Set(parseProxyList(String(body.text || "")))];
+      if (!all.length) {
         return NextResponse.json({ ok: false, error: "No proxy URLs found — use one per line: http://host:port" }, { status: 400 });
       }
-      const toCheck = urls.slice(0, 30);
-      const lines = await checkManyAndSave(toCheck);
-      const good = lines.filter((l) => l.startsWith("✅")).length;
+      const start = Math.max(0, Number(body.start) || 0);
+      const slice = all.slice(start);
+      if (!slice.length) {
+        return NextResponse.json({ ok: true, total: all.length, checked: 0, nextIndex: all.length, done: true, lines: [], good: 0 });
+      }
+
+      const { checkProxyList } = await import("@/lib/dm-proxy");
+      const run = await checkProxyList(slice, { sliceMs: CHECK_CHUNK_MS });
+
+      const good = [...run.results.entries()]
+        .filter(([, r]) => r.reachable)
+        .map(([url, r]) => ({ url, latencyMs: r.latencyMs }));
+
+      // Build the per-proxy status lines the panel shows (same wording as the
+      // link checker: what happened, how fast, and whether it was saved).
+      const lines = [];
+      for (const url of run.checked) {
+        const r = run.results.get(url);
+        if (r?.reachable) {
+          lines.push(`✅ ${url} — reached Dailymotion · ${r.latencyMs}ms (saved)`);
+        } else {
+          const why =
+            r?.reason === "timeout"
+              ? "no answer in time"
+              : r?.reason === "dead"
+              ? "connection refused / host down"
+              : r?.reason === "blocked"
+              ? "proxy answered but Dailymotion refused it"
+              : r?.error || "cannot reach Dailymotion";
+          lines.push(`❌ ${url} — ${why}`);
+        }
+      }
+
+      if (good.length) {
+        const { saveProxiesBatch } = await import("@/lib/dm-proxy");
+        await saveProxiesBatch(good);
+      }
+
+      const nextIndex = start + run.checked.length;
+      const done = nextIndex >= all.length;
+      lines.push(
+        `Progress: ${nextIndex} of ${all.length} checked — ${run.reachable} reached Dailymotion and were saved.${
+          done ? " Finished." : ` Continuing from #${nextIndex + 1}…`
+        }`
+      );
+
       return NextResponse.json({
         ok: true,
-        total: urls.length,
-        checked: toCheck.length,
-        good,
+        total: all.length,
+        checked: run.checked.length,
+        checkedTotal: nextIndex,
+        nextIndex,
+        done,
+        good: run.reachable,
         lines,
-        message: `Checked ${toCheck.length} proxy${toCheck.length === 1 ? "" : "es"}: ${good} reached Dailymotion and were saved.`,
+        message: done
+          ? `Checked all ${all.length} proxy${all.length === 1 ? "" : "es"}; ${run.reachable} in this last part reached Dailymotion and were saved.`
+          : `Checked ${nextIndex}/${all.length} — continuing…`,
+      });
+    }
+
+    // Self-check: does the health checker itself work from this container? If
+    // direct Dailymotion is unreachable here, every proxy would look dead and
+    // the sweep would wrongly discard good ones. The UI warns instead.
+    if (action === "self_test") {
+      const r = await checkDirect();
+      return NextResponse.json({
+        ok: true,
+        containerCanReachProbe: r.reachable,
+        latencyMs: r.latencyMs || 0,
+        error: r.error || "",
+        message: r.reachable
+          ? `The checker itself works — this server reached Dailymotion in ${r.latencyMs}ms.`
+          : "This server cannot reach Dailymotion directly, so proxy verdicts are unreliable right now. Nothing will be discarded on this basis.",
+      });
+    }
+
+    // Tidy the saved pool: re-check only the offline ones, and discard any that
+    // have been failing for more than a day.
+    if (action === "sweep") {
+      const out = await sweepOfflineProxies({ force: body.force === true });
+      const pool = await loadDmPool();
+      return NextResponse.json({
+        ok: true,
+        blocked: Boolean(out.blocked),
+        message: out.blocked
+          ? out.message
+          : out.skipped
+          ? `Sweep not due yet — ${out.dropped.length} dead proxy(ies) discarded.`
+          : `Re-checked ${out.checked} offline proxy(ies): ${out.online} came back online, ${out.dropped.length} discarded for being dead over a day.`,
+        ...out,
+        proxies: pool.proxies,
+      });
+    }
+
+    // One proxy, one verdict — used by the per-row re-check button.
+    if (action === "check_one") {
+      const url = normalizeProxyUrl(body.url);
+      if (!url) return NextResponse.json({ ok: false, error: "Invalid proxy URL" }, { status: 400 });
+      const r = await checkProxy(url);
+      return NextResponse.json({
+        ok: r.reachable,
+        url,
+        reachable: r.reachable,
+        reason: r.reason || (r.reachable ? "ok" : "error"),
+        latencyMs: r.latencyMs || 0,
+        error: r.error || "",
+        message: r.reachable
+          ? `${url} is online (${r.latencyMs}ms).`
+          : `${url} is offline — ${r.reason === "timeout" ? "no answer in time" : r.reason === "dead" ? "connection refused" : r.error || "unreachable"}.`,
       });
     }
 

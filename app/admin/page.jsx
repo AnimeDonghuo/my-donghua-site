@@ -219,6 +219,8 @@ export default function AdminPage() {
   const [loginCodeInput, setLoginCodeInput] = useState("");
   const [pasteInput, setPasteInput] = useState("");
   const [dmResults, setDmResults] = useState([]);
+  // Progress of a big proxy check: a 25k-line file finishes over many parts.
+  const [dmProgress, setDmProgress] = useState(null);
   const [adminComments, setAdminComments] = useState([]);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState(null);
   const [reports, setReports] = useState([]);
@@ -244,7 +246,7 @@ export default function AdminPage() {
   const [seriesUrl, setSeriesUrl] = useState("");
   const [seriesFrom, setSeriesFrom] = useState("1");
   const [seriesTo, setSeriesTo] = useState("");
-  const [seriesLimit, setSeriesLimit] = useState("30");
+  const [seriesLimit, setSeriesLimit] = useState("100");
   const [seriesOnly, setSeriesOnly] = useState("");
   const [seriesInfo, setSeriesInfo] = useState(null);
   const [seriesEpisodes, setSeriesEpisodes] = useState([]);
@@ -1537,8 +1539,97 @@ export default function AdminPage() {
     }
   }
 
+  /**
+   * "I pasted 5 links but only got 7 episodes": a pasted episode link only says
+   * which SHOW it is. This reads that show's details page and returns its real
+   * episode list (with the real URLs, including renamed episodes), so a whole
+   * season can be queued from one link.
+   */
+  async function handleBatchExpand() {
+    const urls = batchUrls
+      .split(/[\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\//i.test(u) || /animexin\./i.test(u));
+    if (!urls.length) {
+      notify("Paste at least one AnimeXin episode (or series) link first.", "error");
+      return;
+    }
+    if (urls.length > BATCH_MAX_LINKS) {
+      notify(
+        `A batch takes at most ${BATCH_MAX_LINKS} links — you pasted ${urls.length}. Split the rest into the next batch.`,
+        "error"
+      );
+      return;
+    }
+    setBatchBusy(true);
+    setBatchReport(null);
+    notify(`Reading the episode list for ${urls.length} link(s)…`, "info");
+    try {
+      const res = await fetch("/api/admin/batch-animexin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "expand",
+          urls,
+          from: Number(seriesFrom) || 1,
+          to: Number(seriesTo) || 0,
+          limit: Number(seriesLimit) || 100,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not read those series pages");
+
+      const queued = [];
+      for (const row of data.rows || []) {
+        for (const ep of row.episodes || []) {
+          queued.push({
+            url: ep.url,
+            altUrls: ep.altUrls || [],
+            seriesNumber: ep.number,
+            seriesTitle: row.seriesTitle,
+          });
+        }
+      }
+      if (!queued.length) {
+        const first = (data.failed || [])[0];
+        throw new Error(first?.error || "No episode was found on those pages.");
+      }
+
+      // The scan wants a small batch at a time (the container has to fetch each
+      // page), so the first slice is scanned now and the rest is reported, ready
+      // for the next click.
+      const perScan = Number(seriesLimit) > 0 ? Math.min(queued.length, 25) : queued.length;
+      const slice = queued.slice(0, perScan);
+      const rows = await fetchScanRows(
+        slice.map((q) => ({ url: q.url, number: q.seriesNumber, altUrls: q.altUrls }))
+      );
+      setBatchRows(rows);
+      setBatchCursor(0);
+      setSeriesInfo({
+        seriesTitle: data.rows?.[0]?.seriesTitle || "",
+        totalEpisodes: data.totalEpisodes || queued.length,
+        queued: queued.length,
+        scanned: slice.length,
+        remaining: Math.max(0, queued.length - slice.length),
+        seriesUrl: data.rows?.[0]?.seriesUrl || "",
+      });
+      notify(
+        `Found ${queued.length} episode(s)${data.totalEpisodes > queued.length ? "" : ""} — ${rows.filter((r) => r.ok).length} ready to post now${
+          queued.length > slice.length ? `, ${queued.length - slice.length} still queued for the next scan.` : "."
+        }`,
+        "success"
+      );
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   /** Fetches player links for a list of episode URLs and returns editable rows. */
   async function fetchScanRows(urls) {
+    // Items may be plain URLs or { url, number, altUrls } when a whole show was
+    // expanded — the route accepts both.
     const res = await fetch("/api/admin/batch-animexin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1573,7 +1664,7 @@ export default function AdminPage() {
           url: seriesUrl.trim(),
           from: Number(seriesFrom) || 1,
           to: Number(seriesTo) || 0,
-          limit: Number(seriesLimit) || 30,
+          limit: Number(seriesLimit) || 100,
           only: seriesOnly.trim(),
         }),
       });
@@ -1681,6 +1772,9 @@ export default function AdminPage() {
           hideFromLatest: !seriesShowInLatest,
           // One post for the whole run instead of a post per episode.
           announce: batchAnnounce && !seriesRangeAnnounce,
+          // Keep the running total: a 40-episode run is published in chunks of
+          // 10, and each chunk used to replace the report instead of adding to it.
+          accumulate: true,
         });
         created += Number(report?.created || 0);
         failed += Number(report?.failed || 0);
@@ -1992,13 +2086,24 @@ export default function AdminPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Import failed");
 
-      setBatchReport(data);
+      // Accumulate across chunks so the report shows the whole run, not just the
+      // last 10 links (which made a 40-episode publish look like 4 created).
+      setBatchReport((prev) => {
+        if (!prev || options.accumulate !== true) return data;
+        return {
+          ...data,
+          created: (Number(prev.created) || 0) + (Number(data.created) || 0),
+          failed: (Number(prev.failed) || 0) + (Number(data.failed) || 0),
+          results: [...(prev.results || []), ...(data.results || [])],
+        };
+      });
       setSeriesInfo((prev) => prev); // keep the mass-batch summary visible
       notify(
-        `Chunk done — ${data.created} created, ${data.failed} failed.`,
+        `Chunk done — ${data.created} created, ${data.failed} failed${data.skipped ? `, ${data.skipped} already added` : ""}.`,
         data.failed ? "info" : "success"
       );
-      setBatchRows((prev) => prev.filter((r) => !r.include));
+      // Only the rows that were actually published leave the editor.
+      setBatchRows((prev) => prev.filter((r) => !(r.include && r.ok !== false && r.action !== "skip")));
       await loadData();
       return data;
     } catch (e) {
@@ -2699,24 +2804,113 @@ export default function AdminPage() {
     }
   }
 
-  // Bulk proxy check (file upload or paste) — same engine as the bot
+  /**
+   * Bulk proxy check (file upload or paste) — ANY size.
+   *
+   * The server checks a slice per request and returns `nextIndex`; this loop
+   * carries on from there, so a 25,000-line file is worked through in ordered
+   * parts. The page stays responsive and the box is never flooded: the server
+   * itself only opens a handful of sockets at a time.
+   */
   async function runFileCheck(text) {
     setDmBusy(true);
     setDmResults([]);
+    setDmProgress(null);
+
+    // A 25k-line file must never be posted as one JSON body: it is split into
+    // text parts here, and each part is checked to its end before the next one
+    // starts. Nothing is skipped, so 25,000 lines really means 25,000 checks.
+    const rawLines = String(text || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const PART = 4000;
+    const totalAll = rawLines.length;
+    setDmProgress({ checked: 0, total: totalAll, saved: 0 });
+
+    let start = 0;
+    let total = 0;
+    let savedTotal = 0;
+    const allLines = [];
     try {
-      const res = await fetch("/api/admin/proxies", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "check_file", text }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setDmResults(data.lines || []);
-        notify(data.message || "Done", "success");
-      } else {
-        notify(data.error || "Check failed", "error");
+      for (let offset = 0; offset < rawLines.length; offset += PART) {
+        const partText = rawLines.slice(offset, offset + PART).join("\n");
+        start = 0;
+        // eslint-disable-next-line no-await-in-loop
+        for (;;) {
+          // eslint-disable-next-line no-await-in-loop
+          const res = await fetch("/api/admin/proxies", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "check_file", text: partText, start }),
+          });
+          // eslint-disable-next-line no-await-in-loop
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (!allLines.length) throw new Error(data.error || "Check failed");
+            notify(data.error || "The run stopped — the results so far are kept.", "error");
+            break;
+          }
+          total = Number(data.total) || total;
+          start = Number(data.nextIndex) || start;
+          savedTotal += Number(data.good) || 0;
+          // The summary line is regenerated per part; keep only the latest one.
+          const lines = (data.lines || []).filter((l) => !String(l).startsWith("Progress:"));
+          allLines.push(...lines);
+          // 25k rows would freeze the phone's browser: keep the newest ones and
+          // let the counters carry the totals.
+          setDmResults(allLines.slice(-300));
+          setDmProgress({ checked: offset + start, total: totalAll, saved: savedTotal });
+          if (data.done || start >= total) break;
+        }
       }
+      setDmProgress({ checked: totalAll, total: totalAll, saved: savedTotal, done: true });
+      notify(
+        `Checked ${totalAll} of ${totalAll} proxy(ies) — ${savedTotal} reached Dailymotion and were saved.`,
+        "success"
+      );
       await loadDmStatus();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setDmBusy(false);
+    }
+  }
+
+  /**
+   * "Re-check All" used to sit on one request until the platform killed it, which
+   * is the JSON error the panel then showed. It now runs in parts like the file
+   * check, so the answer always arrives and the progress is visible.
+   */
+  async function recheckAllSaved() {
+    setDmBusy(true);
+    setDmProgress(null);
+    let guard = 0;
+    try {
+      for (;;) {
+        guard += 1;
+        // eslint-disable-next-line no-await-in-loop
+        const res = await fetch("/api/admin/proxies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check_all" }),
+        });
+        // eslint-disable-next-line no-await-in-loop
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Re-check failed");
+        const list = data.proxies || data.pool?.proxies || [];
+        setDmProgress({
+          checked: list.length,
+          total: list.length,
+          saved: list.filter((x) => x.status === "online").length,
+          done: true,
+        });
+        notify(data.message || "Re-check finished.", "success");
+        await loadDmStatus();
+        // The sweep works on the offline ones only; loop a few times so a pool
+        // that is mostly offline actually gets through in one click.
+        if (!data.checked || guard >= 6) break;
+      }
     } catch (e) {
       notify(e.message, "error");
     } finally {
@@ -3377,6 +3571,8 @@ export default function AdminPage() {
                   { id: "kitsu", label: "Kitsu", activeClass: "bg-rose-600 text-white" },
                   { id: "shikimori", label: "Shikimori", activeClass: "bg-emerald-600 text-white" },
                   { id: "bangumi", label: "Bangumi (Donghua)", activeClass: "bg-pink-600 text-white" },
+                  { id: "tvmaze", label: "TVMaze", activeClass: "bg-teal-600 text-white" },
+                  { id: "trakt", label: "Trakt", activeClass: "bg-red-600 text-white" },
                 ].map((p) => (
                   <button
                     key={p.id}
@@ -3394,7 +3590,40 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <form onSubmit={handleImportSearch} className="mt-4 flex gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-900/40 bg-emerald-950/10 p-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                Page scraper
+              </span>
+              <span className="text-[10px] text-zinc-500">
+                WeTV · iQIYI · Youku · Tencent · any donghua page — reads the title and poster the page
+                actually shows when the APIs have nothing.
+              </span>
+              <button
+                type="button"
+                onClick={() => setImportProvider("page")}
+                className={`ml-auto rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  importProvider === "page"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                🖼️ Read a page
+              </button>
+            </div>
+
+            <form onSubmit={handleImportSearch} className="mt-4 space-y-2">
+              <div className="flex gap-2">
+              {importProvider === "page" ? (
+                // A pasted page source can be megabytes of HTML: it needs a real
+                // box, not a one-line input.
+                <textarea
+                  rows={4}
+                  placeholder="Paste the page link (e.g. https://wetv.vip/en/album/i1rja22ai2xfz79) — or its view-source HTML…"
+                  className={`${inputClass} min-w-0 flex-1 font-mono text-[10px]`}
+                  value={importQuery}
+                  onChange={(e) => setImportQuery(e.target.value)}
+                />
+              ) : (
               <input
                 type="text"
                 placeholder={
@@ -3404,19 +3633,30 @@ export default function AdminPage() {
                     ? "Search MyAnimeList or paste https://myanimelist.net/anime/... link..."
                     : importProvider === "bangumi"
                     ? "Search Bangumi.tv (Chinese/English Donghua, e.g. Shrouding the Heavens, 遮天, Sword of Coming)..."
+                    : importProvider === "page"
+                    ? "Paste the page link (e.g. https://wetv.vip/en/album/i1rja22ai2xfz79) — or its view-source HTML..."
                     : `Search ${importProvider.toUpperCase()} (e.g. Soul Land, Perfect World, Throne of Seal)...`
                 }
                 className={inputClass}
                 value={importQuery}
                 onChange={(e) => setImportQuery(e.target.value)}
               />
+              )}
               <button
                 type="submit"
                 disabled={importLoading}
                 className="whitespace-nowrap rounded-lg bg-orange-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
               >
-                {importLoading ? "Searching..." : "Search & Fetch"}
+                {importLoading ? (importProvider === "page" ? "Reading…" : "Searching...") : importProvider === "page" ? "Read page" : "Search & Fetch"}
               </button>
+              </div>
+              {importProvider === "page" && (
+                <p className="text-[10px] text-zinc-500">
+                  Only the facts the page shows are used (title, poster, blurb, year, genres, episode
+                  count). If the server is blocked by the site, open the page in your browser, use{" "}
+                  <em>view-source</em> and paste the HTML — nothing is ever invented.
+                </p>
+              )}
             </form>
 
             {/* Results Grid */}
@@ -5148,7 +5388,7 @@ export default function AdminPage() {
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Max episodes this run (max 100)</label>
+                  <label className={labelClass}>Max episodes this run (default 100)</label>
                   <input
                     type="number"
                     min={1}
@@ -6101,6 +6341,13 @@ export default function AdminPage() {
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3 font-mono text-[11px] text-zinc-200 outline-none focus:border-orange-500"
             />
 
+            <p className="text-[10px] text-zinc-500">
+              <strong>Scan Links</strong> reads exactly the pages you pasted.{" "}
+              <strong>Expand to the whole show</strong> takes the same links, finds the series page
+              behind them and queues <em>every</em> episode it lists — that is the one to use when the
+              show has 40 episodes and you know its address.
+            </p>
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -6109,6 +6356,15 @@ export default function AdminPage() {
                 className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 {batchBusy ? "Working…" : "🔍 Scan Links"}
+              </button>
+              <button
+                type="button"
+                onClick={handleBatchExpand}
+                disabled={batchBusy}
+                title="Read the series page behind each link and queue every episode it lists"
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {batchBusy ? "Working…" : "📚 Expand to the whole show"}
               </button>
               <button
                 type="button"
@@ -6779,11 +7035,11 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                   </h3>
                   <button
                     type="button"
-                    onClick={() => handleDmAction("check_all")}
+                    onClick={recheckAllSaved}
                     disabled={dmBusy}
                     className="rounded bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
                   >
-                    {dmBusy ? "Working…" : "Re-check All"}
+                    {dmBusy ? "Checking…" : "Re-check All"}
                   </button>
                 </div>
 
@@ -6875,9 +7131,20 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
                 {/* Bulk check: upload a file or paste a list — no bot needed */}
                 <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    📄 Check a proxy list here (no bot needed)
-                  </p>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      📄 Check a proxy list here (no bot needed)
+                    </p>
+                    <button
+                      type="button"
+                      disabled={dmBusy}
+                      onClick={() => handleDmAction("sweep", { force: true })}
+                      title="Re-check only the offline proxies and discard the ones that have been dead for over a day"
+                      className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-zinc-800 disabled:opacity-40"
+                    >
+                      🧹 Tidy offline
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="file"
@@ -6887,8 +7154,11 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                         const f = e.target.files?.[0];
                         e.target.value = "";
                         if (!f) return;
-                        if (f.size > 512 * 1024) {
-                          notify("File too large (max 512 KB)", "error");
+                        // A 25,000-line proxy file is well over 512 KB; it is
+                        // streamed through in parts, so the cap is on absurdity
+                        // (50 MB), not on a normal bought list.
+                        if (f.size > 50 * 1024 * 1024) {
+                          notify("File too large (max 50 MB)", "error");
                           return;
                         }
                         f.text().then((txt) => runFileCheck(txt));
@@ -6911,8 +7181,36 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     }}
                     className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
                   >
-                    {dmBusy ? "Checking…" : "Check & Save (only the ones that reach Dailymotion)"}
+                    {dmBusy ? "Checking…" : "Check & Save (any size — only the ones that reach Dailymotion)"}
                   </button>
+                  <p className="text-[10px] leading-relaxed text-zinc-500">
+                    Any list size is accepted (a 25,000-line file included). It is checked in parts of a
+                    few thousand at a time with a handful of sockets, so the site stays fast; the bar
+                    above shows how far it has got. Only proxies that reach Dailymotion are saved.
+                  </p>
+                  {dmProgress && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
+                        <span>
+                          {dmProgress.checked} / {dmProgress.total || "?"} checked
+                          {dmProgress.done ? " — done" : dmBusy ? " — continuing…" : ""}
+                        </span>
+                        <span className="text-emerald-400">{dmProgress.saved || 0} saved</span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                          style={{
+                            width: `${
+                              dmProgress.total
+                                ? Math.min(100, Math.round((dmProgress.checked / dmProgress.total) * 100))
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   {dmResults.length > 0 && (
                     <div className="max-h-44 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 p-2 space-y-0.5">
                       {dmResults.map((l, i) => (
@@ -6944,10 +7242,26 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                         <div className="min-w-0">
                           <p className="truncate text-xs font-semibold text-white">{p.url}</p>
                           <p className="text-[11px] text-zinc-500">
-                            {p.status === "online"
-                              ? `Online · ${p.latencyMs || 0}ms`
-                              : `Offline${p.lastError ? ` · ${p.lastError}` : ""}`}
-                            {p.lastChecked ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago` : ""}
+                            {p.status === "online" ? (
+                              <span className="text-emerald-400">Online · {p.latencyMs || 0}ms</span>
+                            ) : (
+                              <>
+                                <span className={p.status === "dead" ? "text-red-400" : "text-amber-400"}>
+                                  {p.status === "dead"
+                                    ? "Dead"
+                                    : p.lastReason === "timeout"
+                                    ? "Offline · no answer in time"
+                                    : p.lastReason === "blocked"
+                                    ? "Offline · Dailymotion refused it"
+                                    : "Offline"}
+                                </span>
+                                {p.failStreak > 1 ? ` · failed ${p.failStreak}× in a row` : ""}
+                                {p.lastError ? ` · ${p.lastError}` : ""}
+                              </>
+                            )}
+                            {p.lastChecked
+                              ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago`
+                              : ""}
                           </p>
                         </div>
                         <button

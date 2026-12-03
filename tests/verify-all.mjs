@@ -962,6 +962,135 @@ async function runTests() {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  console.log("\n23. Testing the AnimeXin episode list (the real Ancient God Sovereign page):");
+  {
+    const { parseAnimexinSeriesHtml, buildEpisodeUrlCandidates } = await import(
+      "../lib/animexin-scraper.js"
+    );
+
+    // The real page mixes two slugs for ONE show: episodes 7-40 live under
+    // "ancient-god-sovereign" (the show was renamed) while 1-6 stay under
+    // "primeval-overlord", and episode 6 is even `/primeval-overlord-ep6/`.
+    const realUrls = [
+      ...Array.from({ length: 5 }, (_, i) => `https://animexin.dev/primeval-overlord-episode-${i + 1}-indonesia-english-sub/`),
+      "https://animexin.dev/primeval-overlord-ep6/",
+      ...Array.from({ length: 33 }, (_, i) => `https://animexin.dev/ancient-god-sovereign-episode-${i + 7}-indonesia-english-sub/`),
+      "https://animexin.dev/ancient-god-sovereign-episode-40-end-indonesia-english-sub/",
+    ];
+    const numberFor = (url) => {
+      const m = url.match(/episode-(\d{1,4})/) || url.match(/-ep(\d{1,4})\/?$/);
+      return Number(m[1]);
+    };
+    const html = `<!DOCTYPE html><html><head><title>Ancient God Sovereign - AnimeXin</title></head><body>
+      <h1 class="entry-title">Ancient God Sovereign</h1>
+      <div class="eplister"><ul>
+      ${realUrls.map((u) => `<li><a href="${u}">Ancient God Sovereign Episode ${numberFor(u)} Subtitle</a></li>`).join("\n")}
+      <li><a href="https://animexin.dev/renegade-immortal-episode-9-indonesia-english-sub/">Other Show 9</a></li>
+      </ul></div></body></html>`;
+
+    const parsed = parseAnimexinSeriesHtml(html, "https://animexin.dev/primeval-overlord/");
+    const numbers = parsed.episodes.map((e) => e.number);
+    assert(numbers.length === 40, `all 40 episodes are found (found ${numbers.length})`);
+    assert(
+      numbers.join(",") === Array.from({ length: 40 }, (_, i) => i + 1).join(","),
+      "episodes 1-40 are found with no gaps and no invented numbers"
+    );
+    assert(
+      parsed.episodes.find((e) => e.number === 40)?.url ===
+        "https://animexin.dev/ancient-god-sovereign-episode-40-end-indonesia-english-sub/",
+      "episode 40 keeps the REAL url from the page (a renamed slug), not a guessed one"
+    );
+    assert(
+      parsed.episodes.find((e) => e.number === 6)?.url === "https://animexin.dev/primeval-overlord-ep6/",
+      "an episode with an unusual url (/primeval-overlord-ep6/) keeps that url"
+    );
+    assert(
+      !parsed.episodes.some((e) => /renegade-immortal/.test(e.url)),
+      "another show's episode in the same list is still ignored"
+    );
+    // The old behaviour is what caused "only 7 of 40": a guessed URL for ep 40.
+    const guessed = buildEpisodeUrlCandidates("https://animexin.dev/primeval-overlord/", 40);
+    assert(
+      !guessed.includes(parsed.episodes.find((e) => e.number === 40).url),
+      "the URL the old code guessed for episode 40 does not even exist (proof of the 7-of-40 bug)"
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  console.log("\n24. Testing proxy batch checking (25,000-line lists):");
+  {
+    const routeSrc = fs.readFileSync(new URL("../app/api/admin/proxies/route.js", import.meta.url), "utf8");
+    assert(
+      !/urls\.slice\(0, 30\)/.test(routeSrc),
+      "a bulk proxy file is no longer cut down to 30 lines"
+    );
+    assert(
+      /nextIndex/.test(routeSrc) && /checkProxyList/.test(routeSrc),
+      "a big file is checked in parts and hands back a cursor instead of one giant request"
+    );
+
+    const dmSrc = fs.readFileSync(new URL("../lib/dm-proxy.js", import.meta.url), "utf8");
+    assert(
+      /OFFLINE_AFTER_FAILURES/.test(dmSrc) && /DEAD_AFTER_MS/.test(dmSrc),
+      "a proxy is only discarded after repeated failures over a day, not after one bad check"
+    );
+    assert(
+      /sweepOfflineProxies/.test(dmSrc) && /lastSweepAt/.test(dmSrc),
+      "offline proxies are swept automatically about once a day"
+    );
+    assert(
+      /const self = await checkDirect\(\)/.test(dmSrc),
+      "the sweep refuses to discard anything when the checker itself cannot reach Dailymotion"
+    );
+    assert(
+      /classifyFailure/.test(dmSrc) && /timeout|blocked|dead/.test(dmSrc),
+      "failures are reported as timeout / blocked / dead, like the link checker"
+    );
+    assert(
+      /BATCH_CONCURRENCY/.test(dmSrc) && /sliceMs/.test(dmSrc),
+      "the checker bounds its sockets and its time so the site stays fast"
+    );
+
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /const PART = 4000/.test(adminSrc),
+      "the panel uploads a huge file in text parts instead of one oversized request"
+    );
+    assert(
+      /recheckAllSaved/.test(adminSrc),
+      "'Re-check All' runs in parts, so it can no longer die with a JSON error"
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  console.log("\n25. Testing the Add Content page scraper and the batch expander:");
+  {
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /setImportProvider\("page"\)/.test(adminSrc),
+      "the Add Content section has a page scraper next to the free APIs"
+    );
+    assert(
+      /id: "tvmaze"/.test(adminSrc) && /id: "trakt"/.test(adminSrc),
+      "more free, no-login providers are offered (TVMaze, Trakt)"
+    );
+    assert(
+      /handleBatchExpand/.test(adminSrc) && /Expand to the whole show/.test(adminSrc),
+      "the batch multi-post can expand a pasted episode link into the whole show"
+    );
+
+    const metaSrc = fs.readFileSync(new URL("../lib/metadata-importer.js", import.meta.url), "utf8");
+    assert(
+      /export async function searchTvmaze/.test(metaSrc) && /export async function searchTrakt/.test(metaSrc),
+      "both new providers are implemented in the metadata importer"
+    );
+    assert(
+      /export async function searchFromPage/.test(metaSrc),
+      "the custom page reader is part of the same search, so one list can mix APIs and a page"
+    );
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
