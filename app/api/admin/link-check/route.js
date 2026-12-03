@@ -118,10 +118,19 @@ export async function POST(request) {
 
   if (proxyUrl) {
     // SSRF guard: an admin-typed proxy must be one we already saved to the pool.
+    // The message says which proxy and what to do, instead of failing the whole
+    // sweep silently — that is what made "Recheck" look like it did nothing.
     const allowed = await isSavedPoolProxy(proxyUrl);
     if (!allowed) {
       return NextResponse.json(
-        { error: "That proxy is not in the saved pool. Add it first, then check again." },
+        {
+          ok: false,
+          proxySkipped: true,
+          proxy: proxyUrl,
+          error:
+            "This proxy is not in the saved pool (or points at a private address), so the server will not tunnel through it. Add it to the pool, then sweep again.",
+          chain: [],
+        },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }

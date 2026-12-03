@@ -174,10 +174,17 @@ export default function AdminPage() {
 
   async function lcRunSweep(targetUrl) {
     if (!targetUrl || lcAllBusy || lcBusy) return;
-    const saved = (dmStatus?.proxies || []).map((p) => p.url).filter(Boolean);
+    const pool = dmStatus?.proxies || [];
+    const saved = pool.map((p) => p.url).filter(Boolean);
     if (saved.length === 0) return;
     const wanted = Number(lcCount);
-    const list = wanted > 0 ? saved.slice(0, wanted) : saved;
+    // Fastest first, so a long sweep finds a working route early. EVERY proxy is
+    // swept unless a count is typed — offline ones included, because an offline
+    // "Dailymotion probe" result says nothing about whether it can open this link.
+    const ordered = [...pool]
+      .filter((p) => p.url)
+      .sort((a, b) => (a.status === "online" ? 0 : 1) - (b.status === "online" ? 0 : 1) || (a.latencyMs || 9999) - (b.latencyMs || 9999));
+    const list = wanted > 0 ? ordered.slice(0, wanted).map((p) => p.url) : ordered.map((p) => p.url);
     lcAbortRef.current = false;
     setLcAllBusy(true);
     setLcAll([]);
@@ -200,7 +207,14 @@ export default function AdminPage() {
             setLcSweepNote(data.error || "Proxy sweep is not allowed for this link.");
             break;
           }
-          rows.push({ proxy, ...(res.ok ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }) });
+          // A skipped proxy is still a result: it is listed with the reason so the
+          // sweep never looks like it "did nothing".
+          rows.push({
+            proxy,
+            ...(res.ok
+              ? data
+              : { ok: false, skipped: Boolean(data?.proxySkipped), error: data?.error || `HTTP ${res.status}` }),
+          });
         } catch (err) {
           rows.push({ proxy, ok: false, error: err.message });
         }
@@ -221,6 +235,14 @@ export default function AdminPage() {
   const [dmResults, setDmResults] = useState([]);
   // Progress of a big proxy check: a 25k-line file finishes over many parts.
   const [dmProgress, setDmProgress] = useState(null);
+  // Which saved proxies to show: a big pool must be browsable, and the counts
+  // must add up to the whole pool (offline ones included).
+  const [dmFilter, setDmFilter] = useState("all");
+  const [dmShowAll, setDmShowAll] = useState(false);
+  const [dmFailOnly, setDmFailOnly] = useState(false);
+  // A toast disappears after six seconds, which made "Re-check" and "Tidy offline"
+  // look like they did nothing. This stays on screen until the next action.
+  const [dmNote, setDmNote] = useState(null);
   const [adminComments, setAdminComments] = useState([]);
   const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState(null);
   const [reports, setReports] = useState([]);
@@ -1551,7 +1573,7 @@ export default function AdminPage() {
       .map((u) => u.trim())
       .filter((u) => /^https?:\/\//i.test(u) || /animexin\./i.test(u));
     if (!urls.length) {
-      notify("Paste at least one AnimeXin episode (or series) link first.", "error");
+      notify("Paste at least one episode (or series) link first — any site works.", "error");
       return;
     }
     if (urls.length > BATCH_MAX_LINKS) {
@@ -1643,7 +1665,7 @@ export default function AdminPage() {
   // ---------------- MASS BATCH (one series/details page, with a range) ----------------
   async function handleSeriesScan() {
     if (!seriesUrl.trim()) {
-      notify("Paste the AnimeXin series (details) page URL.", "error");
+      notify("Paste the series (details) page URL — any site works.", "error");
       return;
     }
     setBatchBusy(true);
@@ -2831,6 +2853,7 @@ export default function AdminPage() {
     let start = 0;
     let total = 0;
     let savedTotal = 0;
+    let addedTotal = 0;
     const allLines = [];
     try {
       for (let offset = 0; offset < rawLines.length; offset += PART) {
@@ -2847,27 +2870,58 @@ export default function AdminPage() {
           // eslint-disable-next-line no-await-in-loop
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            if (!allLines.length) throw new Error(data.error || "Check failed");
-            notify(data.error || "The run stopped — the results so far are kept.", "error");
-            break;
+            // One bad part must not throw the whole run away: say what happened,
+            // keep every result so far, and stop cleanly with the tallies intact.
+            const why = data.error || `the server answered ${res.status}`;
+            setDmProgress({
+              checked: offset + start,
+              total: totalAll,
+              saved: savedTotal,
+              failed: offset + start - savedTotal,
+              added: addedTotal,
+              done: true,
+              error: why,
+            });
+            notify(`Stopped at ${offset + start}/${totalAll}: ${why} — the results so far are kept.`, "error");
+            await loadDmStatus();
+            return;
           }
           total = Number(data.total) || total;
           start = Number(data.nextIndex) || start;
           savedTotal += Number(data.good) || 0;
+          addedTotal += Number(data.added) || 0;
           // The summary line is regenerated per part; keep only the latest one.
           const lines = (data.lines || []).filter((l) => !String(l).startsWith("Progress:"));
           allLines.push(...lines);
           // 25k rows would freeze the phone's browser: keep the newest ones and
           // let the counters carry the totals.
           setDmResults(allLines.slice(-300));
-          setDmProgress({ checked: offset + start, total: totalAll, saved: savedTotal });
+          setDmProgress({
+            checked: offset + start,
+            total: totalAll,
+            saved: savedTotal,
+            failed: offset + start - savedTotal,
+            added: addedTotal,
+          });
           if (data.done || start >= total) break;
         }
       }
-      setDmProgress({ checked: totalAll, total: totalAll, saved: savedTotal, done: true });
+      // Keep the tallies after the run: "nothing shows" must never happen again.
+      setDmProgress({
+        checked: totalAll,
+        total: totalAll,
+        saved: savedTotal,
+        failed: totalAll - savedTotal,
+        added: addedTotal,
+        done: true,
+      });
       notify(
-        `Checked ${totalAll} of ${totalAll} proxy(ies) — ${savedTotal} reached Dailymotion and were saved.`,
-        "success"
+        `Checked all ${totalAll} line${totalAll === 1 ? "" : "s"} — ${savedTotal} working proxy${
+          savedTotal === 1 ? "" : "s"
+        } saved${addedTotal ? ` (${addedTotal} new)` : ""}, ${
+          totalAll - savedTotal
+        } did not answer.`,
+        savedTotal ? "success" : "error"
       );
       await loadDmStatus();
     } catch (e) {
@@ -2899,17 +2953,21 @@ export default function AdminPage() {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "Re-check failed");
         const list = data.proxies || data.pool?.proxies || [];
+        const online = list.filter((x) => x.status === "online").length;
         setDmProgress({
-          checked: list.length,
+          checked: Math.min(list.length, Number(data.checked) || list.length),
           total: list.length,
-          saved: list.filter((x) => x.status === "online").length,
-          done: true,
+          saved: online,
+          failed: Math.max(0, list.length - online),
+          done: !data.remaining,
         });
-        notify(data.message || "Re-check finished.", "success");
         await loadDmStatus();
-        // The sweep works on the offline ones only; loop a few times so a pool
-        // that is mostly offline actually gets through in one click.
-        if (!data.checked || guard >= 6) break;
+        // `remaining` is what actually drives the loop: if the server still has
+        // proxies it has not reached, ask for the next slice straight away.
+        if (!data.remaining || guard >= 40) {
+          notify(data.message || "Re-check finished.", "success");
+          break;
+        }
       }
     } catch (e) {
       notify(e.message, "error");
@@ -2920,17 +2978,37 @@ export default function AdminPage() {
 
   async function handleDmAction(action, extra = {}) {
     setDmBusy(true);
+    setDmNote(null);
     try {
       const res = await fetch("/api/admin/proxies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, ...extra }),
       });
-      const data = await res.json();
-      if (res.ok) notify(data.message || "Done", "success");
-      else notify(data.error || "Action failed", "error");
+      const data = await res.json().catch(() => ({}));
+      const text = res.ok ? data.message || "Done" : data.error || "Action failed";
+      // Keep the outcome (and its numbers) on screen: a 6-second toast is why the
+      // buttons looked dead.
+      const dropped = Array.isArray(data.dropped) ? data.dropped : [];
+      setDmNote({
+        ok: res.ok,
+        text,
+        action,
+        detail:
+          action === "sweep" && res.ok
+            ? `Re-checked ${data.checked ?? 0} offline proxy(ies) · ${data.online ?? 0} came back online · ${
+                dropped.length
+              } discarded${data.blocked ? " (sweep was blocked)" : ""}`
+            : action === "check_all" && res.ok
+            ? `Checked ${data.checked ?? 0} · ${data.online ?? 0} online · ${data.remaining ?? 0} still to check`
+            : "",
+        dropped: dropped.slice(0, 20).map((d) => `${d.url} — ${d.reason || "unreachable"}`),
+      });
+      if (res.ok) notify(text, "success");
+      else notify(text, "error");
       await loadDmStatus();
     } catch (e) {
+      setDmNote({ ok: false, text: e.message, action, detail: "", dropped: [] });
       notify(e.message, "error");
     } finally {
       setDmBusy(false);
@@ -3628,7 +3706,7 @@ export default function AdminPage() {
                 type="text"
                 placeholder={
                   importProvider === "all"
-                    ? "Search across ALL 5 sites at once (e.g. Battle Through the Heavens, Renegade Immortal, Tales of Herding Gods)..."
+                    ? "Search across ALL free sites at once (e.g. Battle Through the Heavens, Renegade Immortal, Tales of Herding Gods)..."
                     : importProvider === "mal"
                     ? "Search MyAnimeList or paste https://myanimelist.net/anime/... link..."
                     : importProvider === "bangumi"
@@ -5273,7 +5351,7 @@ export default function AdminPage() {
           <div className="flex flex-wrap gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950/60 p-1.5">
             {[
               { id: "links", label: "🔗 Episode links (max 5)" },
-              { id: "series", label: "📚 Mass batch — AnimeXin series" },
+              { id: "series", label: "📚 Mass batch — series page (any site)" },
               { id: "anime4i", label: "🅰️ Anime4i — grouped episodes" },
             ].map((m) => (
               <button
@@ -5870,7 +5948,7 @@ export default function AdminPage() {
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3 font-mono text-[11px] text-zinc-200 outline-none focus:border-sky-500"
                   />
                   <p className="mt-1 text-[10px] text-zinc-500">
-                    An episode link works too — it is reduced to the series it belongs to.
+                    Any site works. An episode link from the same place is reduced to the series it belongs to.
                   </p>
                 </div>
 
@@ -6301,9 +6379,10 @@ export default function AdminPage() {
               <div>
                 <h3 className="text-sm font-black text-white">⚡ Batch Multi-Post</h3>
                 <p className="text-[11px] text-zinc-400">
-                  Paste up to <strong>{BATCH_MAX_LINKS}</strong> AnimeXin episode links (one per line).
-                  After scanning you edit them <strong>one episode at a time</strong> — exactly like the
-                  Episode Manager — then publish them all at once.
+                  Paste up to <strong>{BATCH_MAX_LINKS}</strong> episode links (one per line) from{" "}
+                  <strong>any site</strong> — AnimeXin, Anime4i, a WordPress donghua site, any page with a
+                  player. After scanning you edit them <strong>one episode at a time</strong> — exactly
+                  like the Episode Manager — then publish them all at once.
                 </p>
                 <p className="mt-1 text-[11px] font-semibold text-sky-300">
                   Independent of the series selected in the Episode Manager. Each episode goes to the
@@ -6337,12 +6416,12 @@ export default function AdminPage() {
               rows={4}
               value={batchUrls}
               onChange={(e) => setBatchUrls(e.target.value)}
-              placeholder={"https://animexin.dev/ancient-god-sovereign-episode-39/\nhttps://animexin.dev/perfect-world-episode-198/"}
+              placeholder={"https://anysite.com/show-name-episode-39/\nhttps://another-site.com/perfect-world-198"}
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3 font-mono text-[11px] text-zinc-200 outline-none focus:border-orange-500"
             />
 
             <p className="text-[10px] text-zinc-500">
-              <strong>Scan Links</strong> reads exactly the pages you pasted.{" "}
+              <strong>Scan Links</strong> reads exactly the pages you pasted (any site).{" "}
               <strong>Expand to the whole show</strong> takes the same links, finds the series page
               behind them and queues <em>every</em> episode it lists — that is the one to use when the
               show has 40 episodes and you know its address.
@@ -6361,7 +6440,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={handleBatchExpand}
                 disabled={batchBusy}
-                title="Read the series page behind each link and queue every episode it lists"
+                title="Read the series page behind each link and queue every episode it lists (any site)"
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
                 {batchBusy ? "Working…" : "📚 Expand to the whole show"}
@@ -7124,7 +7203,8 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     </button>
                   </div>
                   <p className="text-[11px] text-zinc-500">
-                    A proxy is saved ONLY if it can reach Dailymotion right now. Proxies feed the player
+                    A proxy is saved when it can carry a request right now (a page opened through it, not
+                    only Dailymotion — that test rejected most of a good list). Proxies feed the player
                     resolver automatically — no extra setup on content.
                   </p>
                 </div>
@@ -7190,12 +7270,18 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                   </p>
                   {dmProgress && (
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-zinc-300">
                         <span>
                           {dmProgress.checked} / {dmProgress.total || "?"} checked
                           {dmProgress.done ? " — done" : dmBusy ? " — continuing…" : ""}
                         </span>
-                        <span className="text-emerald-400">{dmProgress.saved || 0} saved</span>
+                        <span className="flex items-center gap-2">
+                          <span className="text-emerald-400">{dmProgress.saved || 0} working</span>
+                          <span className="text-red-400">{dmProgress.failed || 0} failed</span>
+                          {dmProgress.added ? (
+                            <span className="text-sky-300">{dmProgress.added} new</span>
+                          ) : null}
+                        </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-800">
                         <div
@@ -7209,74 +7295,188 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                           }}
                         />
                       </div>
+                      {dmProgress.error ? (
+                        <p className="rounded bg-red-950/50 px-2 py-1 text-[10px] font-semibold text-red-300">
+                          Stopped: {dmProgress.error}
+                        </p>
+                      ) : null}
                     </div>
                   )}
                   {dmResults.length > 0 && (
-                    <div className="max-h-44 overflow-y-auto rounded-lg bg-zinc-950 border border-zinc-800 p-2 space-y-0.5">
-                      {dmResults.map((l, i) => (
-                        <p
-                          key={i}
-                          className={`whitespace-pre-wrap text-[11px] font-mono ${
-                            l.startsWith("✅")
-                              ? "text-emerald-400"
-                              : l.startsWith("❌")
-                              ? "text-red-400"
-                              : "text-zinc-300 font-bold"
-                          }`}
-                        >
-                          {l || " "}
+                    <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                          Result lines{" "}
+                          <span className="text-white">
+                            {dmFailOnly
+                              ? dmResults.filter((l) => l.startsWith("❌")).length
+                              : dmResults.length}
+                          </span>
                         </p>
-                      ))}
+                        <label className="flex items-center gap-1 text-[10px] font-semibold text-zinc-400">
+                          <input
+                            type="checkbox"
+                            checked={dmFailOnly}
+                            onChange={(e) => setDmFailOnly(e.target.checked)}
+                            className="h-3 w-3 accent-red-500"
+                          />
+                          failures only
+                        </label>
+                      </div>
+                      <div className="max-h-72 space-y-0.5 overflow-y-auto">
+                        {(dmFailOnly ? dmResults.filter((l) => l.startsWith("❌")) : dmResults).map((l, i) => (
+                          <p
+                            key={i}
+                            className={`whitespace-pre-wrap break-all font-mono text-[11px] ${
+                              l.startsWith("✅")
+                                ? "text-emerald-400"
+                                : l.startsWith("❌")
+                                ? "text-red-400"
+                                : "font-bold text-zinc-300"
+                            }`}
+                          >
+                            {l || " "}
+                          </p>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Proxy list */}
-                {(dmStatus?.proxies || []).length > 0 && (
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                    {(dmStatus?.proxies || []).map((p) => (
-                      <div
-                        key={p.url}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-xs font-semibold text-white">{p.url}</p>
-                          <p className="text-[11px] text-zinc-500">
-                            {p.status === "online" ? (
-                              <span className="text-emerald-400">Online · {p.latencyMs || 0}ms</span>
-                            ) : (
-                              <>
-                                <span className={p.status === "dead" ? "text-red-400" : "text-amber-400"}>
-                                  {p.status === "dead"
-                                    ? "Dead"
-                                    : p.lastReason === "timeout"
-                                    ? "Offline · no answer in time"
-                                    : p.lastReason === "blocked"
-                                    ? "Offline · Dailymotion refused it"
-                                    : "Offline"}
-                                </span>
-                                {p.failStreak > 1 ? ` · failed ${p.failStreak}× in a row` : ""}
-                                {p.lastError ? ` · ${p.lastError}` : ""}
-                              </>
-                            )}
-                            {p.lastChecked
-                              ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago`
-                              : ""}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={dmBusy}
-                          onClick={() => handleDmAction("remove", { url: p.url })}
-                          className="shrink-0 rounded bg-red-950/70 px-2.5 py-1 text-[11px] font-bold text-red-400 hover:bg-red-900/60 disabled:opacity-50"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
+                {dmNote && (
+                  <div
+                    className={`space-y-1 rounded-lg border px-2.5 py-2 ${
+                      dmNote.ok
+                        ? "border-emerald-900 bg-emerald-950/40"
+                        : "border-red-900 bg-red-950/40"
+                    }`}
+                  >
+                    <p className={`text-[11px] font-bold ${dmNote.ok ? "text-emerald-300" : "text-red-300"}`}>
+                      {dmNote.ok ? "✅" : "⚠"} {dmNote.text}
+                    </p>
+                    {dmNote.detail && <p className="text-[10px] text-zinc-400">{dmNote.detail}</p>}
+                    {dmNote.dropped.length > 0 && (
+                      <details>
+                        <summary className="cursor-pointer text-[10px] font-semibold text-amber-300">
+                          {dmNote.dropped.length} discarded — tap to see which
+                        </summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {dmNote.dropped.map((d) => (
+                            <li key={d} className="break-all font-mono text-[10px] text-zinc-500">
+                              {d}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </div>
                 )}
 
+                {/* Saved proxy pool — counters that add up, and every entry reachable */}
+                {(() => {
+                  const all = dmStatus?.proxies || [];
+                  if (!all.length) return null;
+                  const online = all.filter((p) => p.status === "online");
+                  const dead = all.filter((p) => p.status === "dead");
+                  const offline = all.filter((p) => p.status !== "online" && p.status !== "dead");
+                  const shown =
+                    dmFilter === "online" ? online : dmFilter === "offline" ? offline : dmFilter === "dead" ? dead : all;
+                  const LIMIT = 60;
+                  const visible = dmShowAll ? shown : shown.slice(0, LIMIT);
+                  const chip = (id, label, count, colour) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setDmFilter(id);
+                        setDmShowAll(false);
+                      }}
+                      className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
+                        dmFilter === id ? "bg-zinc-700 text-white" : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800"
+                      }`}
+                    >
+                      {label} <span className={colour}>{count}</span>
+                    </button>
+                  );
+                  return (
+                    <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                          🗂️ Saved proxies <span className="text-white">{all.length}</span>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {chip("all", "All", all.length, "text-white")}
+                          {chip("online", "Online", online.length, "text-emerald-400")}
+                          {chip("offline", "Offline", offline.length, "text-amber-400")}
+                          {chip("dead", "Dead", dead.length, "text-red-400")}
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-zinc-500">
+                        Every saved proxy is listed here — online and offline. The player tries the fastest
+                        online ones first; offline entries are kept so a bad patch of network never loses a
+                        proxy you paid for. Only one dead for over a day is discarded.
+                      </p>
+                      <div className="max-h-96 space-y-1.5 overflow-y-auto pr-1">
+                        {visible.map((p) => (
+                          <div
+                            key={p.url}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-900 border border-zinc-800 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-white">{p.url}</p>
+                              <p className="text-[11px] text-zinc-500">
+                                {p.status === "online" ? (
+                                  <span className="text-emerald-400">Online · {p.latencyMs || 0}ms</span>
+                                ) : (
+                                  <>
+                                    <span className={p.status === "dead" ? "text-red-400" : "text-amber-400"}>
+                                      {p.status === "dead"
+                                        ? "Dead"
+                                        : p.lastReason === "timeout"
+                                        ? "Offline · no answer in time"
+                                        : p.lastReason === "dead"
+                                        ? "Offline · host refused the connection"
+                                        : "Offline"}
+                                    </span>
+                                    {p.failStreak > 1 ? ` · failed ${p.failStreak}× in a row` : ""}
+                                    {p.lastError ? ` · ${p.lastError}` : ""}
+                                  </>
+                                )}
+                                {p.lastChecked
+                                  ? ` · checked ${Math.max(0, Math.round((Date.now() - p.lastChecked) / 60000))}m ago`
+                                  : ""}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={dmBusy}
+                              onClick={() => handleDmAction("remove", { url: p.url })}
+                              className="shrink-0 rounded bg-red-950/70 px-2.5 py-1 text-[11px] font-bold text-red-400 hover:bg-red-900/60 disabled:opacity-50"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                        {!shown.length && (
+                          <p className="py-3 text-center text-[11px] text-zinc-500">
+                            No proxy in this filter.
+                          </p>
+                        )}
+                      </div>
+                      {shown.length > visible.length && (
+                        <button
+                          type="button"
+                          onClick={() => setDmShowAll(true)}
+                          className="w-full rounded-lg border border-zinc-700 bg-zinc-900 py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800"
+                        >
+                          Show all {shown.length} (showing {visible.length})
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Webhook (bot commands) + diagnostics */}
                 {/* Webhook (bot commands) + diagnostics */}
                 <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 space-y-2">
                   <div className="flex items-center justify-between">
@@ -8289,10 +8489,16 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
 
               <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
                 <span className="text-zinc-200">
-                  Saved proxies: {lcAll.length} checked of {(dmStatus?.proxies || []).length}
+                  Saved proxies: <strong>{(dmStatus?.proxies || []).length}</strong> — swept{" "}
+                  <strong>{lcAll.length}</strong> of {lcTotal || lcAll.length}
                 </span>
                 <span className="text-emerald-300">{lcAll.filter((r) => r.ok).length} reached the link</span>
-                <span className="text-red-300">{lcAll.filter((r) => !r.ok).length} failed</span>
+                <span className="text-red-300">{lcAll.filter((r) => !r.ok && !r.skipped).length} failed</span>
+                {lcAll.some((r) => r.skipped) && (
+                  <span className="text-amber-300">
+                    {lcAll.filter((r) => r.skipped).length} skipped (not in the saved pool)
+                  </span>
+                )}
                 <span className="text-sky-300">
                   {lcAll.filter((r) => lcIsDailymotion(r.finalUrl)).length} landed on a Dailymotion host
                 </span>
@@ -8306,9 +8512,13 @@ ${tgPreviewHasDownload ? "🔥 Download Link: ⚡ Added ⚡" : "🔥 Watch Onlin
                     key={row.proxy}
                     className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-[11px]"
                   >
-                    <span className={row.ok ? "text-emerald-300" : "text-red-300"}>{row.ok ? "✓" : "✕"}</span>
+                    <span className={row.ok ? "text-emerald-300" : row.skipped ? "text-amber-300" : "text-red-300"}>
+                      {row.ok ? "✓" : row.skipped ? "⚠" : "✕"}
+                    </span>
                     <span className="font-mono text-zinc-300">{row.proxy}</span>
-                    <span className="text-zinc-500">{row.status ? `HTTP ${row.status}` : row.error || ""}</span>
+                    <span className={row.skipped ? "text-amber-300" : "text-zinc-500"}>
+                      {row.status ? `HTTP ${row.status}` : row.error || ""}
+                    </span>
                     <span className="text-zinc-500">{row.ms ? `${row.ms} ms` : ""}</span>
                     {row.holdMs > 0 && row.stayActive !== null && row.stayActive !== undefined && (
                       <span className={row.stayActive ? "font-bold text-emerald-300" : "font-bold text-amber-300"}>

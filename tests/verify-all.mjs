@@ -485,7 +485,15 @@ async function runTests() {
   assert(/bg-emerald-500 transition-all/.test(adminSrc) && /bg-red-500 transition-all/.test(adminSrc), "Progress bar fills green for passes and red for failures");
   assert(/setLcRunning\(proxy\)/.test(adminSrc) && /animate-pulse/.test(adminSrc), "Proxies are shown one by one while the run is in progress");
   assert(/const \[lcCount, setLcCount\] = useState\(""\)/.test(adminSrc), "The proxy count box is blank by default (blank = the whole pool)");
-  assert(/wanted > 0 \? saved\.slice\(0, wanted\) : saved/.test(adminSrc), "An empty count sweeps every saved proxy, a number caps it");
+  assert(
+    /const list = wanted > 0 \? ordered\.slice\(0, wanted\)/.test(adminSrc) &&
+      /: ordered\.map\(\(p\) => p\.url\)/.test(adminSrc),
+    "An empty count sweeps every saved proxy, a number caps it"
+  );
+  assert(
+    /a\.status === "online" \? 0 : 1/.test(adminSrc),
+    "The sweep tries the proxies known to be online first, offline ones after"
+  );
   assert(!/Math\.min\(60/.test(adminSrc), "No hidden 60-proxy cap in the UI");
   const libSrc2 = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
   assert(/animedonghua\.nx\.kg/.test(adminSrc) && /animedonghua\.nx\.kg/.test(libSrc2), "UI host list and server host list agree on our own domain");
@@ -1040,8 +1048,12 @@ async function runTests() {
       "offline proxies are swept automatically about once a day"
     );
     assert(
-      /const self = await checkDirect\(\)/.test(dmSrc),
-      "the sweep refuses to discard anything when the checker itself cannot reach Dailymotion"
+      /const self = await checkDirectProbe\(\)/.test(dmSrc),
+      "the sweep refuses to discard anything when the checker itself cannot reach its probe"
+    );
+    assert(
+      /ADMIN_PROBE_URL/.test(dmSrc) && /checkDirectProbe/.test(dmSrc),
+      "the self-check probes the same URL as the per-proxy check, so the two verdicts cannot disagree"
     );
     assert(
       /classifyFailure/.test(dmSrc) && /timeout|blocked|dead/.test(dmSrc),
@@ -1088,6 +1100,88 @@ async function runTests() {
     assert(
       /export async function searchFromPage/.test(metaSrc),
       "the custom page reader is part of the same search, so one list can mix APIs and a page"
+    );
+  }
+
+  console.log("\n26. Testing that batch work is not tied to one site:");
+  {
+    const routeSrc = fs.readFileSync(
+      new URL("../app/api/admin/batch-animexin/route.js", import.meta.url),
+      "utf8"
+    );
+    assert(
+      /readAnySourcePage/.test(routeSrc),
+      "the batch reader falls back to a site-independent page reader"
+    );
+    assert(
+      /readGenericSeriesPage/.test(routeSrc),
+      "a series page from any site can be expanded into its episode list"
+    );
+    assert(
+      !/That does not look like an AnimeXin link/.test(routeSrc),
+      "the batch no longer rejects links just because they are not AnimeXin"
+    );
+
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /episode links \(one per line\) from/.test(adminSrc) && /any site/.test(adminSrc),
+      "the panel tells the admin that any site's links can be pasted"
+    );
+    assert(
+      !/Mass batch — AnimeXin series/.test(adminSrc),
+      "the mass batch is no longer labelled AnimeXin-only"
+    );
+
+    const generic = await import("../lib/generic-page-reader.js");
+    const page = generic.extractPlayersFromPage(
+      `<html><body><select><option value="https://ok.ru/videoembed/1">Ok.ru</option></select>
+       <iframe src="https://player.streamwish.com/e/abc"></iframe>
+       <a href="/genres/action/">Action</a></body></html>`,
+      "https://example.com/show-episode-12/"
+    );
+    assert(
+      page.length === 2 && page.some((p) => p.name === "Ok.ru"),
+      "players are read from any page's real embeds, named by their host"
+    );
+    assert(
+      generic.readEpisodeNumber("", "https://example.com/show-episode-12/") === 12,
+      "the episode number is read from the page's own URL"
+    );
+    assert(
+      generic.extractPlayersFromPage("<html><body><p>nothing</p></body></html>", "https://e.com/x/")
+        .length === 0,
+      "a page with no player yields no players (nothing is invented)"
+    );
+  }
+
+  console.log("\n27. Testing that every saved proxy stays visible:");
+  {
+    const dmSrc = fs.readFileSync(new URL("../lib/dm-proxy.js", import.meta.url), "utf8");
+    assert(
+      /export async function recordProxyBatch/.test(dmSrc),
+      "a bulk check records offline results on their entries instead of dropping them"
+    );
+    assert(
+      /an offline saved proxy is kept|existing\) \{\s*applyResult/.test(dmSrc),
+      "an offline proxy is kept and marked, not deleted after one bad check"
+    );
+
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /Saved proxies <span className="text-white">/.test(adminSrc),
+      "the saved list shows a total count, so it cannot look empty"
+    );
+    assert(
+      /chip\("online"/.test(adminSrc) && /chip\("offline"/.test(adminSrc),
+      "the saved list can be filtered to the online and the offline proxies"
+    );
+    assert(
+      /max-h-96/.test(adminSrc) && /max-h-72/.test(adminSrc) && /failures only/.test(adminSrc),
+      "the saved list and the result log are tall enough to read on a phone, with a failures filter"
+    );
+    assert(
+      /Stopped: \{dmProgress\.error\}/.test(adminSrc),
+      "a run that stops says why, and keeps the results it already has"
     );
   }
 

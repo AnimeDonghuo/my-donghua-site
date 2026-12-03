@@ -17,6 +17,7 @@ import {
 import { publicError } from "@/lib/public-data";
 import { canonicalServerName } from "@/lib/server-names";
 import { fetchBestMetadata, searchMetadata } from "@/lib/metadata-importer";
+import { readAnySourcePage } from "@/lib/generic-page-reader";
 
 /** [1,2,3,60] -> "1-3, 60" (compact label used by the range announcement). */
 function formatEpisodeRange(numbers = []) {
@@ -81,6 +82,8 @@ function animexinSeriesUrlFromEpisode(rawUrl = "") {
   } catch {
     return "";
   }
+  // Only AnimeXin has a slug->series convention we can rely on. Any other site
+  // is handed back untouched and read as a page (its own episode links).
   if (!/animexin/i.test(u.hostname)) return "";
   let path = u.pathname;
   // Strip the episode part, keeping the show's own (possibly unusual) slug.
@@ -88,6 +91,60 @@ function animexinSeriesUrlFromEpisode(rawUrl = "") {
   if (m) path = `${m[1]}/`;
   else if (!path.endsWith("/")) path = `${path}/`;
   return `https://${u.hostname}${path.replace(/\/{2,}/g, "/")}`;
+}
+
+/**
+ * A details page from ANY site -> its episode list.
+ *
+ * The site's own links are the truth: every anchor that carries an episode
+ * marker ("-episode-12", "/ep-7", "?ep=12") and sits on the same host is kept
+ * with its REAL URL, so renamed episodes and unusual slugs both survive. Nothing
+ * is built by guessing. Returns null when the page cannot be read at all.
+ */
+async function readGenericSeriesPage(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return null;
+  const { fetchSourcePage } = await import("@/lib/source-reader");
+  const generic = await import("@/lib/generic-page-reader");
+
+  const page = await fetchSourcePage(url);
+  const html = String(page?.text || "");
+  if (!html || html.length < 200) return null;
+
+  let origin = "";
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return null;
+  }
+
+  const episodes = [];
+  const seen = new Set();
+  const linkRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,300}?)<\/a>/gi;
+  let m;
+  while ((m = linkRe.exec(html)) !== null) {
+    let abs = "";
+    try {
+      abs = new URL(m[1], `${origin}/`).toString();
+    } catch {
+      continue;
+    }
+    if (new URL(abs).origin !== origin) continue;
+    const number = generic.readEpisodeNumber("", abs);
+    if (!number || number <= 0) continue;
+    if (seen.has(number)) continue;
+    seen.add(number);
+    episodes.push({ number, url: abs, title: `Episode ${number}` });
+  }
+
+  if (!episodes.length) return null;
+  episodes.sort((a, b) => a.number - b.number);
+  return {
+    pageTitle: generic.readSeriesTitle(html, url),
+    episodes,
+    url,
+    via: page?.via || "",
+  };
 }
 
 /** "Ancient God Sovereign Episode 39 Indonesia English Sub" -> "Ancient God Sovereign" */
@@ -232,22 +289,55 @@ export async function POST(request) {
           let data = null;
           let usedUrl = url;
           let lastError = null;
-          for (const candidate of candidates) {
-            try {
-              // eslint-disable-next-line no-await-in-loop
-              const attempt = await scrapeAnimexinPage(candidate);
-              if (Array.isArray(attempt.selectedServers) && attempt.selectedServers.length > 0) {
-                data = attempt;
-                usedUrl = candidate;
-                break;
+          // 1. The AnimeXin reader first — it understands that site best.
+          if (/animexin\./i.test(url)) {
+            for (const candidate of candidates) {
+              try {
+                // eslint-disable-next-line no-await-in-loop
+                const attempt = await scrapeAnimexinPage(candidate);
+                if (Array.isArray(attempt.selectedServers) && attempt.selectedServers.length > 0) {
+                  data = attempt;
+                  usedUrl = candidate;
+                  break;
+                }
+                lastError = new Error("No player found on that page.");
+              } catch (err) {
+                lastError = err;
               }
-              lastError = new Error("No player found on that page.");
-            } catch (err) {
-              lastError = err;
+            }
+          }
+
+          // 2. Any other site (or an AnimeXin page that yielded nothing): read the
+          //    page generically. A pasted link may come from ANY source, so the
+          //    batch must not depend on one site's markup.
+          if (!data) {
+            for (const candidate of candidates) {
+              try {
+                // eslint-disable-next-line no-await-in-loop
+                const generic = await readAnySourcePage(candidate);
+                if (generic.ok && generic.servers.length) {
+                  data = {
+                    pageTitle: generic.title ? `${generic.title} Episode ${generic.episodeNumber || ""}`.trim() : "",
+                    seriesTitle: generic.title || "",
+                    detectedEpisodeNumber: generic.episodeNumber || null,
+                    selectedServers: generic.servers,
+                    allMirrors: generic.servers,
+                    via: `generic (${generic.via || "page"})`,
+                  };
+                  usedUrl = candidate;
+                  break;
+                }
+                lastError = new Error(generic.error || "No player found on that page.");
+              } catch (err) {
+                lastError = err;
+              }
             }
           }
           if (!data) throw lastError || new Error("Could not read that episode page.");
-          const seriesTitle = deriveSeriesTitle(data.pageTitle, usedUrl);
+          const seriesTitle =
+            deriveSeriesTitle(data.pageTitle, usedUrl) ||
+            String(data.seriesTitle || "").trim() ||
+            deriveSeriesTitle("", usedUrl);
           const slug = slugify(seriesTitle);
           const match = bySlug.get(slug);
           const detectedEp =
@@ -297,7 +387,7 @@ export async function POST(request) {
 
     /* ---------------- SERIES SCAN (one details page -> episode links) ---------------- */
     if (mode === "series-scan") {
-      const url = String(body.url || "").trim();
+      let url = String(body.url || "").trim();
       if (!url) {
         return NextResponse.json({ error: "Paste the AnimeXin series (details) page URL." }, { status: 400 });
       }
@@ -311,9 +401,26 @@ export async function POST(request) {
       // Optional explicit list: "1, 20, 500-505" -> only those episodes.
       const onlySet = parseEpisodeSelector(body.only);
 
-      // Read the series page (plus a few paginated pages: AnimeXin lazy-loads
-      // older episodes, so the first HTML only holds the newest ones).
-      const page = await scrapeAnimexinSeriesPage(url, { extraPages: 3 });
+      // Read the series page. AnimeXin has a dedicated reader (it lazy-loads older
+      // episodes, so several pages are read); any OTHER site is read generically,
+      // because a mass batch may start from any source.
+      let page;
+      if (/animexin\./i.test(url)) {
+        page = await scrapeAnimexinSeriesPage(url, { extraPages: 3 });
+      } else {
+        const generic = await readGenericSeriesPage(url);
+        if (!generic) {
+          return NextResponse.json(
+            {
+              error:
+                "That page could not be opened or lists no episodes. Paste an episode link instead (the batch can read any site), or check the URL.",
+            },
+            { status: 422 }
+          );
+        }
+        page = generic;
+        url = generic.url || url;
+      }
       const parsedByNumber = new Map((page.episodes || []).map((ep) => [Number(ep.number), ep]));
       const latestKnown = page.episodes?.length
         ? Math.max(...page.episodes.map((ep) => Number(ep.number)))
@@ -459,17 +566,21 @@ export async function POST(request) {
         // One series per pasted link, deduplicated, so 5 links of the same show
         // do not become 5 identical scans.
         // eslint-disable-next-line no-await-in-loop
-        const seriesUrl = animexinSeriesUrlFromEpisode(input);
-        if (!seriesUrl) {
-          failed.push({ url: input, error: "That does not look like an AnimeXin link." });
+        // AnimeXin links are reduced to the show's slug; any other site is asked
+        // for its own episode list on the SAME page (the links it really prints).
+        const seriesUrl = animexinSeriesUrlFromEpisode(input) || String(input).trim();
+        if (!/^https?:\/\//i.test(seriesUrl)) {
+          failed.push({ url: input, error: "That is not a link." });
           continue;
         }
         if (rows.some((r) => r.seriesUrl === seriesUrl)) continue;
         try {
           // eslint-disable-next-line no-await-in-loop
-          const page = await scrapeAnimexinSeriesPage(seriesUrl, { extraPages: 5 });
-          if (!page.episodes?.length) {
-            failed.push({ url: input, seriesUrl, error: "No episode list on that series page." });
+          const page = /animexin\./i.test(seriesUrl)
+            ? await scrapeAnimexinSeriesPage(seriesUrl, { extraPages: 5 })
+            : await readGenericSeriesPage(seriesUrl);
+          if (!page?.episodes?.length) {
+            failed.push({ url: input, seriesUrl, error: "No episode list on that page." });
             continue;
           }
           const from = Math.max(1, Number(body.from) || 1);

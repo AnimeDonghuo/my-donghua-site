@@ -10,6 +10,9 @@ import {
   addAndCheckProxy,
   checkAllProxies,
   checkProxy,
+  checkProxyList,
+  checkProxyTunnel,
+  checkDirectProbe,
   normalizeProxyUrl,
   removeProxy,
   clearProxies,
@@ -18,6 +21,7 @@ import {
   setWebhookStatus,
   readWebhookHit,
   sweepOfflineProxies,
+  recordProxyBatch,
 } from "@/lib/dm-proxy";
 
 export const runtime = "nodejs";
@@ -80,30 +84,57 @@ export async function POST(request) {
     const body = await request.json();
     const { action } = body;
 
-    // Add a proxy — auto-saves ONLY if it can reach Dailymotion right now
+    // Add a proxy — auto-saves ONLY if it can tunnel a request right now
     if (action === "add") {
       const result = await addAndCheckProxy(body.url);
       if (!result.saved) {
         return NextResponse.json({
           ok: false,
-          error: result.error || `Proxy rejected: cannot reach Dailymotion (${result.result?.error || "unknown"})`,
+          error: result.error || `Proxy rejected: cannot tunnel a request (${result.result?.error || "unknown"})`,
           result,
         });
       }
       return NextResponse.json({
         ok: true,
-        message: `Proxy saved — reaches Dailymotion in ${result.result.latencyMs}ms.`,
+        message: `Proxy saved — tunnel works (${result.result.latencyMs}ms).`,
         entry: result.entry,
       });
     }
 
-    // Re-check every saved proxy now
+    // Re-check every saved proxy now — in slices, so a big pool reports progress
+    // instead of timing out with a JSON error.
     if (action === "check_all") {
-      const { pool, online, total } = await checkAllProxies();
+      const pool = await loadDmPool();
+      const urls = [...new Set((pool.proxies || []).map((p) => p.url).filter(Boolean))];
+      if (!urls.length) {
+        return NextResponse.json({ ok: true, message: "No proxy saved yet.", checked: 0, remaining: 0, proxies: [] });
+      }
+      const run = await checkProxyList(urls, { sliceMs: CHECK_CHUNK_MS });
+
+      const rows = run.checked.map((url) => {
+        const r = run.results.get(url) || {};
+        return {
+          url,
+          reachable: Boolean(r.reachable),
+          latencyMs: r.latencyMs || 0,
+          reason: r.reason || "",
+          error: r.error || "",
+        };
+      });
+      const batch = await recordProxyBatch(rows);
+      const online = (batch.pool.proxies || []).filter((p) => p.status === "online").length;
+      const remaining = run.remaining.length;
+
       return NextResponse.json({
         ok: true,
-        message: `Checked ${total} proxy${total === 1 ? "" : "es"}: ${online} online, ${total - online} offline.`,
-        proxies: pool.proxies,
+        checked: rows.length,
+        remaining,
+        online,
+        total: batch.total,
+        message: remaining
+          ? `Checked ${rows.length} of ${urls.length} — ${online} online so far, continuing…`
+          : `Checked all ${urls.length} proxy${urls.length === 1 ? "" : "es"}: ${online} online.`,
+        proxies: batch.pool.proxies,
       });
     }
 
@@ -165,19 +196,26 @@ export async function POST(request) {
       }
 
       const { checkProxyList } = await import("@/lib/dm-proxy");
+      // Tunnel check: fast enough to do a whole bought list, and it keeps the
+      // proxies that work (the old Dailymotion probe threw away most of them).
       const run = await checkProxyList(slice, { sliceMs: CHECK_CHUNK_MS });
-
-      const good = [...run.results.entries()]
-        .filter(([, r]) => r.reachable)
-        .map(([url, r]) => ({ url, latencyMs: r.latencyMs }));
 
       // Build the per-proxy status lines the panel shows (same wording as the
       // link checker: what happened, how fast, and whether it was saved).
       const lines = [];
+      const rows = [];
       for (const url of run.checked) {
         const r = run.results.get(url);
+        rows.push({
+          url,
+          reachable: Boolean(r?.reachable),
+          latencyMs: r?.latencyMs || 0,
+          httpStatus: r?.httpStatus || 0,
+          reason: r?.reason || "",
+          error: r?.error || "",
+        });
         if (r?.reachable) {
-          lines.push(`✅ ${url} — reached Dailymotion · ${r.latencyMs}ms (saved)`);
+          lines.push(`✅ ${url} — tunnel works · ${r.httpStatus || "?"} · ${r.latencyMs}ms (saved)`);
         } else {
           const why =
             r?.reason === "timeout"
@@ -185,23 +223,22 @@ export async function POST(request) {
               : r?.reason === "dead"
               ? "connection refused / host down"
               : r?.reason === "blocked"
-              ? "proxy answered but Dailymotion refused it"
-              : r?.error || "cannot reach Dailymotion";
+              ? r?.error || "the proxy refused the request"
+              : r?.error || "unreachable";
           lines.push(`❌ ${url} — ${why}`);
         }
       }
 
-      if (good.length) {
-        const { saveProxiesBatch } = await import("@/lib/dm-proxy");
-        await saveProxiesBatch(good);
-      }
+      // EVERY result is written down: winners are saved, failures update the
+      // entry they already had (never silently dropped).
+      const batch = rows.length ? await recordProxyBatch(rows) : null;
 
       const nextIndex = start + run.checked.length;
       const done = nextIndex >= all.length;
       lines.push(
-        `Progress: ${nextIndex} of ${all.length} checked — ${run.reachable} reached Dailymotion and were saved.${
-          done ? " Finished." : ` Continuing from #${nextIndex + 1}…`
-        }`
+        `Progress: ${nextIndex} of ${all.length} checked — ${run.reachable} working and saved${
+          batch?.added ? ` (${batch.added} new)` : ""
+        }.${done ? " Finished." : ` Continuing from #${nextIndex + 1}…`}`
       );
 
       return NextResponse.json({
@@ -212,9 +249,11 @@ export async function POST(request) {
         nextIndex,
         done,
         good: run.reachable,
+        added: batch?.added || 0,
+        savedTotal: batch?.total || 0,
         lines,
         message: done
-          ? `Checked all ${all.length} proxy${all.length === 1 ? "" : "es"}; ${run.reachable} in this last part reached Dailymotion and were saved.`
+          ? `Checked all ${all.length}: ${run.reachable} in this last part work and were saved.`
           : `Checked ${nextIndex}/${all.length} — continuing…`,
       });
     }
@@ -223,15 +262,17 @@ export async function POST(request) {
     // direct Dailymotion is unreachable here, every proxy would look dead and
     // the sweep would wrongly discard good ones. The UI warns instead.
     if (action === "self_test") {
-      const r = await checkDirect();
+      // Report the probe the per-proxy checks ACTUALLY use, otherwise the
+      // diagnostic disagrees with the results it is meant to explain.
+      const r = await checkDirectProbe();
       return NextResponse.json({
         ok: true,
         containerCanReachProbe: r.reachable,
         latencyMs: r.latencyMs || 0,
         error: r.error || "",
         message: r.reachable
-          ? `The checker itself works — this server reached Dailymotion in ${r.latencyMs}ms.`
-          : "This server cannot reach Dailymotion directly, so proxy verdicts are unreliable right now. Nothing will be discarded on this basis.",
+          ? `The checker itself works — this server reached the probe in ${r.latencyMs}ms.`
+          : "This server cannot reach its own probe, so proxy verdicts are unreliable right now. Nothing will be discarded on this basis.",
       });
     }
 
@@ -257,7 +298,9 @@ export async function POST(request) {
     if (action === "check_one") {
       const url = normalizeProxyUrl(body.url);
       if (!url) return NextResponse.json({ ok: false, error: "Invalid proxy URL" }, { status: 400 });
-      const r = await checkProxy(url);
+      // Same probe as the bulk paths: a proxy that can open a plain page is
+      // usable, and refusing it here made the rows contradict the list.
+      const r = await checkProxyTunnel(url);
       return NextResponse.json({
         ok: r.reachable,
         url,
