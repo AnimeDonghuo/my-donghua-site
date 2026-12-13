@@ -36,18 +36,6 @@ const IFRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-downloads " +
   "allow-storage-access-by-user-activation";
 
-/**
- * The player's own host, from its address — used to ask the server to carry the
- * page through a proxy when the visitor's network cannot reach it.
- */
-function embedHostOf(rawUrl) {
-  try {
-    return new URL(unwrapIframeSrc(rawUrl)).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* Multi-Provider Donghua Video Player                                 */
 /*                                                                     */
@@ -729,14 +717,6 @@ export default function VideoPlayer({
   });
 
   // Odysee state (defaults to "direct" native MP4/HLS via `/api/player/odysee` so Odysee's 404 SPA screen never appears!)
-  // Generic third-party embeds (any host that is not one of the known providers).
-  // A host can refuse to render for a visitor (block page, geo gate, cookie
-  // check) while being perfectly fine for our server — so the player can carry
-  // the very same embed page through a saved proxy.
-  const [embedRelay, setEmbedRelay] = useState("direct"); // direct | relayed
-  const [embedProbing, setEmbedProbing] = useState(false);
-  const [embedNote, setEmbedNote] = useState("");
-
   const [jwMode, setJwMode] = useState("direct");
   const [jwState, setJwState] = useState({ loading: false, data: null, error: "" });
 
@@ -1026,20 +1006,15 @@ export default function VideoPlayer({
     resumeTimeRef.current = 0;
     setUseProxySegments(false);
     setAutoRefreshCount(0);
-    // If our own HD stream ALREADY failed for this video in this session, the
-    // viewer must land on the Studio player that works — not watch the spinner
-    // and leave again. A success clears the memory, so a fixed proxy restores it.
-    let directBroken = false;
-    try {
-      directBroken = sessionStorage.getItem(`dm_direct_failed:${dmId || currentSrc}`) === "1";
-    } catch {}
-    setDmMode(directBroken ? "embed" : "direct");
+    // Dailymotion ALWAYS opens on the official Studio player — for every video,
+    // new or old. It is the player that actually works, so nobody lands on a
+    // spinner first. "Own Player" stays one click away in the toolbar for anyone
+    // who wants our native HD route.
+    setDmMode("embed");
     setRumbleMode("direct");
     setOkruMode("direct");
     setJwMode("direct");
     setOdyseeMode("direct");
-    setEmbedRelay("direct");
-    setEmbedNote("");
   }, [currentSrc, activeIndex, dmId]);
 
   // ---------------- ODYSEE RESOLUTION (`odysee.com/...` -> Direct MP4/HLS + Canonical Claim ID Embed) ----------------
@@ -1349,26 +1324,17 @@ export default function VideoPlayer({
             streamInfo: { ...data, streamUrl: bustUrl },
             error: "",
           });
-          try {
-            sessionStorage.removeItem(`dm_direct_failed:${dmId}`);
-          } catch {}
         } else {
           setDmDirectState({
             loading: false,
             streamInfo: null,
             error: data?.error || "Direct stream unavailable",
           });
-          try {
-            sessionStorage.setItem(`dm_direct_failed:${dmId}`, "1");
-          } catch {}
           setDmMode("embed");
         }
       } catch {
         if (cancelled) return;
         setDmDirectState({ loading: false, streamInfo: null, error: "Direct stream timed out" });
-        try {
-          sessionStorage.setItem(`dm_direct_failed:${dmId}`, "1");
-        } catch {}
         setDmMode("embed");
       } finally {
         clearTimeout(timer);
@@ -1423,55 +1389,6 @@ export default function VideoPlayer({
     };
   }, [needsPidUpgrade, dmId, slug, reloadNonce]);
 
-  // ---------------- GENERIC EMBED RELAY (`any host` -> through a saved proxy) ----------------
-  // Which hosts have their own dedicated player above; everything else is a
-  // generic iframe, and that is where "content is blocked" comes from.
-  const isGenericEmbed = Boolean(
-    currentServer && currentSrc && !isDmServer && !isRumbleServer && !isOkruServer && !isOdyseeServer && !isJwServer
-  );
-  const embedHost = isGenericEmbed ? embedHostOf(currentSrc) : "";
-
-  // Ask the server to fetch the embed page directly first. If OUR server can read
-  // it, the address is fine and the visitor's problem is local — which is exactly
-  // when relaying it through a proxy fixes playback.
-  useEffect(() => {
-    let cancelled = false;
-    if (!isGenericEmbed || !currentSrc) {
-      setEmbedRelay("direct");
-      setEmbedNote("");
-      return undefined;
-    }
-
-    // Deliberately NO auto-relay from memory: the direct player must get its own
-    // chance every time (a relayed page is a copy, and a site that needs its own
-    // origin, e.g. for Dailymotion tokens, cannot work through a copy). The viewer
-    // chooses the relay with the button, which is always visible.
-    setEmbedProbing(true);
-    // A tiny probe through our own server: if the embed answers OUR request, the
-    // address is healthy and any block the visitor sees is local to them — which
-    // is exactly the case a proxy relay fixes.
-    (async () => {
-      try {
-        const res = await fetch(`/api/player/embed?probe=1&u=${encodeURIComponent(currentSrc)}`, {
-          cache: "no-store",
-        });
-        if (cancelled) return;
-        const data = await res.json().catch(() => ({}));
-        if (data?.reachable === false) {
-          setEmbedNote("This player's server is not answering right now.");
-        }
-      } catch {
-        // no note: the direct attempt still gets its chance
-      } finally {
-        if (!cancelled) setEmbedProbing(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isGenericEmbed, currentSrc, embedHost]);
-
   // Build final embed URL for iframe mode
   let embedSrc = currentServer ? toEmbedUrl(currentSrc) : "";
   if (isDmServer && needsPidUpgrade && upgradedDmUrl) {
@@ -1486,12 +1403,6 @@ export default function VideoPlayer({
     }
   } else if (isOdyseeServer && odyseeState.data?.embedUrl) {
     embedSrc = odyseeState.data.embedUrl;
-  }
-
-  // The generic embed, optionally carried by our own server through a saved proxy.
-  const relaySrc = isGenericEmbed ? `/api/player/embed?u=${encodeURIComponent(embedSrc || currentSrc)}` : "";
-  if (isGenericEmbed && embedRelay === "relayed" && relaySrc) {
-    embedSrc = relaySrc;
   }
 
   // MEGA: a share link without its decryption key renders MEGA's own
@@ -1910,39 +1821,17 @@ export default function VideoPlayer({
               </div>
             )
           ) : (
-            <div className="relative h-full w-full bg-black">
-              <iframe
-                ref={iframeRef}
-                key={`${embedSrc}-${reloadNonce}`}
-                src={embedSrc}
-                title={currentServer.name || `${siteName} Video Player`}
-                className="h-full w-full border-0"
-                referrerPolicy="origin"
-                sandbox={IFRAME_SANDBOX}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen; storage-access"
-                allowFullScreen
-                onLoad={() => {
-                  if (isGenericEmbed && embedRelay === "relayed") setEmbedNote("Playing through our proxy.");
-                }}
-              />
-              {/* A player that answers "content is blocked" gives the iframe no
-                  error we can read, so the fix is offered instead of guessed. */}
-              {isGenericEmbed && embedRelay === "direct" && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center pb-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmbedRelay("relayed");
-                      setEmbedNote("Opening this player through our proxy…");
-                    }}
-                    className="pointer-events-auto rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-[10px] font-semibold text-zinc-300 opacity-70 shadow transition hover:border-orange-500 hover:text-white hover:opacity-100"
-                    title="If this player says the content is blocked, carry it through our proxy"
-                  >
-                    {embedProbing ? "Checking this player…" : "Player says blocked? Play it through our proxy"}
-                  </button>
-                </div>
-              )}
-            </div>
+            <iframe
+              ref={iframeRef}
+              key={`${embedSrc}-${reloadNonce}`}
+              src={embedSrc}
+              title={currentServer.name || `${siteName} Video Player`}
+              className="h-full w-full border-0"
+              referrerPolicy="origin"
+              sandbox={IFRAME_SANDBOX}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+              allowFullScreen
+            />
           )
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center text-zinc-400">
@@ -1974,27 +1863,6 @@ export default function VideoPlayer({
               Open on MEGA ↗
             </a>
           )}
-        </div>
-      )}
-
-      {/* What the relay is doing, in plain words (no silent failures) */}
-      {isGenericEmbed && (embedNote || embedRelay === "relayed") && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-sky-800/60 bg-sky-950/30 px-4 py-2.5 text-[12px] text-sky-200">
-          <span className="font-bold">{embedRelay === "relayed" ? "🛰️ Proxy relay" : "ℹ️ Player"}</span>
-          <span className="text-sky-300/90">
-            {embedNote ||
-              "This player is carried through our own server, so a block on your network cannot stop it."}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setEmbedRelay((m) => (m === "relayed" ? "direct" : "relayed"));
-              setEmbedNote("");
-            }}
-            className="ml-auto rounded-lg border border-sky-700/60 px-3 py-1 font-bold text-sky-100 hover:bg-sky-900/50"
-          >
-            {embedRelay === "relayed" ? "Try the direct player" : "Relay again"}
-          </button>
         </div>
       )}
 
@@ -2032,9 +1900,13 @@ export default function VideoPlayer({
                   ? "border-orange-500/60 bg-orange-950/50 text-orange-300 hover:bg-orange-900/50"
                   : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-orange-500 hover:text-white"
               }`}
-              title="Switch between Official Studio Player and Proxy Direct HLS"
+              title={
+                dmMode === "embed"
+                  ? "Studio Player is playing. Switch to our own HD stream (needs the proxy pool)."
+                  : "Own HD stream is playing. Switch back to the Studio Player."
+              }
             >
-              {dmMode === "direct" ? "🎬 Studio Player" : "⚡ Own Player (Volume + Fullscreen)"}
+              {dmMode === "embed" ? "⚡ Proxy HD stream" : "🎬 Studio Player"}
             </button>
           )}
 

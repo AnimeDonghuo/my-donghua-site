@@ -1232,28 +1232,24 @@ async function runTests() {
     );
   }
 
-  console.log("\n29. Testing the embed relay, the Studio fallback and honest view counts:");
+  console.log("\n29. Testing the player defaults and honest view counts:");
   {
     const playerSrc = fs.readFileSync(new URL("../components/VideoPlayer.jsx", import.meta.url), "utf8");
     assert(
       /allow-storage-access-by-user-activation/.test(playerSrc),
-      "third-party players may use their own storage, which is what a 'content is blocked' page needs"
+      "third-party players may use their own storage, which a 'content is blocked' page needs"
     );
     assert(
-      /\/api\/player\/embed\?u=/.test(playerSrc),
-      "a blocked embed can be carried through our own server"
+      /setDmMode\("embed"\);/.test(playerSrc),
+      "Dailymotion always opens on the Studio player, so nobody lands on a spinner first"
     );
     assert(
-      /Player says blocked\? Play it through our proxy/.test(playerSrc),
-      "the viewer is offered the proxy when a player refuses to render"
+      !/directBroken|dm_direct_failed/.test(playerSrc),
+      "no remembered failure decides the player any more — Studio is the default for every video"
     );
     assert(
-      /dm_direct_failed/.test(playerSrc),
-      "a Dailymotion HD stream that already failed is not attempted again, so no endless spinner"
-    );
-    assert(
-      /setDmMode\(directBroken \? "embed" : "direct"\)/.test(playerSrc),
-      "the working Studio player is chosen straight away after a failure"
+      !/embedRelay|Player says blocked/.test(playerSrc),
+      "the proxy relay button and its message are gone, since the normal player works"
     );
 
     const cfgSrc = fs.readFileSync(new URL("../next.config.mjs", import.meta.url), "utf8");
@@ -1265,39 +1261,17 @@ async function runTests() {
       /"object-src 'none'"/.test(cfgSrc) && /"form-action 'self'"/.test(cfgSrc),
       "relaxing frame-src did not relax scripts, objects or form targets"
     );
-    assert(
-      !/readEmbedMemory|writeEmbedMemory/.test(playerSrc),
-      "the relay is a viewer choice, never an automatic replacement of the player"
-    );
 
-    const dmStreamSrc = fs.readFileSync(new URL("../app/api/player/dm-stream/route.js", import.meta.url), "utf8");
+    const embedSrc = fs.readFileSync(new URL("../lib/embed-url.js", import.meta.url), "utf8");
     assert(
-      /DIRECT_DOWN_MS/.test(dmStreamSrc) && /searchParams\.get\("status"\)/.test(dmStreamSrc),
-      "the HD route remembers being down and can be asked cheaply before a spinner"
-    );
-    assert(
-      /status\?=1|status=1&video=/.test(playerSrc),
-      "the player asks that question first, so a known-broken route never spins again"
-    );
-
-    const routeSrc = fs.readFileSync(new URL("../app/api/player/embed/route.js", import.meta.url), "utf8");
-    assert(
-      /isOwnInfrastructureUrl\(target\)/.test(routeSrc) && /assertPublicTarget\(target\)/.test(routeSrc),
-      "the relay refuses our own site and private addresses"
-    );
-    assert(
-      /isSavedPoolProxy\(proxyUrl\)/.test(routeSrc),
-      "the relay only uses a proxy from the saved pool (no visitor-chosen SSRF)"
-    );
-    assert(
-      /not an HTML page/.test(routeSrc) && /MAX_BYTES/.test(routeSrc),
-      "only HTML is relayed, and only up to a sane size"
+      /return `https:\/\/geo\.dailymotion\.com\/player\/\$\{DEFAULT_DM_PLAYER_ID\}\.html\?video=\$\{dmId\}`;/.test(embedSrc),
+      "every Dailymotion video gets the same canonical Studio address, new or old"
     );
 
     const linkSrc = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
     assert(
       /hosts\.add\("animedonghua\.nx\.kg"\)/.test(linkSrc),
-      "our own domain is always recognised, so a sweep or relay can never loop the site"
+      "our own domain is always recognised, so a sweep can never loop the site"
     );
 
     const viewSrc = fs.readFileSync(new URL("../app/api/episodes/views/route.js", import.meta.url), "utf8");
