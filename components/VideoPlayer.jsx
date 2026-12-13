@@ -1310,6 +1310,23 @@ export default function VideoPlayer({
 
     (async () => {
       try {
+        // Ask first (cheap, no upstream work): if the server already knows our HD
+        // route is down, open the Studio player immediately instead of showing a
+        // spinner for 8 seconds on every visit.
+        try {
+          const statusRes = await fetch(`/api/player/dm-stream?status=1&video=${encodeURIComponent(dmId)}`, {
+            cache: "no-store",
+          });
+          const status = await statusRes.json().catch(() => ({}));
+          if (!cancelled && status?.directDown) {
+            setDmDirectState({ loading: false, streamInfo: null, error: "" });
+            setDmMode("embed");
+            return;
+          }
+        } catch {
+          // the full attempt below still gets its chance
+        }
+
         const qs = new URLSearchParams();
         qs.set("video", dmId);
         if (reloadNonce > 0 || autoRefreshCount > 0) qs.set("refresh", "1");

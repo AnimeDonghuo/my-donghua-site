@@ -27,6 +27,11 @@ function rateLimitPlayer(request) {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// How long the player trusts "the HD stream is down" before trying again.
+// Short on purpose: a freshly fixed proxy must bring HD back quickly.
+const DIRECT_DOWN_MS = 10 * 60 * 1000;
+let directDownUntil = 0;
+
 /**
  * GET /api/player/dm-stream?video=<id_or_url>&refresh=0|1
  * or GET /api/player/dm-stream?vtt=<encoded_subtitle_url>
@@ -83,16 +88,34 @@ export async function GET(request) {
       return NextResponse.json({ ok: false, error: "Invalid Dailymotion video ID" }, { status: 400 });
     }
 
+    // `status=1` is the cheap question the player asks before it shows the
+    // spinner: is our own HD route worth trying at all?
+    if (searchParams.get("status")) {
+      return NextResponse.json({
+        ok: true,
+        directDown: directDownUntil > Date.now(),
+        retryInMs: Math.max(0, directDownUntil - Date.now()),
+      });
+    }
+
     const extracted = await extractDailymotionStream(videoId, { forceRefresh });
     if (!extracted || !extracted.ok) {
+      // Remember that the HD stream is not obtainable from this server right now.
+      // The player asks this first, so a viewer is sent straight to the Studio
+      // player instead of watching a spinner until it times out — the "never
+      // works, users leave" complaint. Short memory: a fixed pool retries quickly.
+      directDownUntil = Date.now() + DIRECT_DOWN_MS;
       return NextResponse.json(
         {
           ok: false,
-          error: "Could not extract Dailymotion stream (check Admin -> Telegram proxy pool if server IP is blocked).",
+          directDown: true,
+          error:
+            "The HD stream is not reachable from our server right now — use the Studio player (it works without our proxy).",
         },
         { status: 502 }
       );
     }
+    directDownUntil = 0;
 
     const subtitles = (extracted.subtitles || []).map((sub) => {
       const p = new URLSearchParams();

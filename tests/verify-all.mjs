@@ -1270,6 +1270,16 @@ async function runTests() {
       "the relay is a viewer choice, never an automatic replacement of the player"
     );
 
+    const dmStreamSrc = fs.readFileSync(new URL("../app/api/player/dm-stream/route.js", import.meta.url), "utf8");
+    assert(
+      /DIRECT_DOWN_MS/.test(dmStreamSrc) && /searchParams\.get\("status"\)/.test(dmStreamSrc),
+      "the HD route remembers being down and can be asked cheaply before a spinner"
+    );
+    assert(
+      /status\?=1|status=1&video=/.test(playerSrc),
+      "the player asks that question first, so a known-broken route never spins again"
+    );
+
     const routeSrc = fs.readFileSync(new URL("../app/api/player/embed/route.js", import.meta.url), "utf8");
     assert(
       /isOwnInfrastructureUrl\(target\)/.test(routeSrc) && /assertPublicTarget\(target\)/.test(routeSrc),
