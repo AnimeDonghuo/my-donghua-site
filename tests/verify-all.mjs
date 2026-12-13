@@ -1291,6 +1291,40 @@ async function runTests() {
     );
   }
 
+  console.log("\n30. Testing that no player can be saved with only half a URL:");
+  {
+    const embedSrc = fs.readFileSync(new URL("../lib/embed-url.js", import.meta.url), "utf8");
+    assert(
+      /export function isIncompletePlayerUrl/.test(embedSrc) && /export function keepPlayableServers/.test(embedSrc),
+      "an address missing its id is recognised and refused"
+    );
+    for (const file of ["series", "episodes"]) {
+      const src = fs.readFileSync(new URL(`../app/api/admin/${file}/route.js`, import.meta.url), "utf8");
+      assert(
+        /keepPlayableServers\(cleaned\)\.players/.test(src),
+        `saving ${file} can never store an id-less player`
+      );
+    }
+    for (const file of ["batch-animexin", "anime4i"]) {
+      const src = fs.readFileSync(new URL(`../app/api/admin/${file}/route.js`, import.meta.url), "utf8");
+      assert(
+        /keepPlayableServers/.test(src),
+        `the ${file} import path refuses an id-less player`
+      );
+    }
+
+    const scraperSrc = fs.readFileSync(new URL("../lib/animexin-scraper.js", import.meta.url), "utf8");
+    assert(
+      /value\|data-em\|data-video\|data-src\|data-embed/.test(scraperSrc) &&
+        /valueCandidates/.test(scraperSrc),
+      "an <option value=\"\" data-src=\"…\"> player is read from its real attribute, not dropped"
+    );
+    assert(
+      /data-lazy-src\|data-litespeed-src/.test(scraperSrc),
+      "lazy-loaded iframes are read too"
+    );
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

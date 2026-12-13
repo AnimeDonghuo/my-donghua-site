@@ -18,6 +18,7 @@ import { publicError } from "@/lib/public-data";
 import { canonicalServerName } from "@/lib/server-names";
 import { fetchBestMetadata, searchMetadata } from "@/lib/metadata-importer";
 import { readAnySourcePage } from "@/lib/generic-page-reader";
+import { keepPlayableServers } from "@/lib/embed-url";
 
 /** [1,2,3,60] -> "1-3, 60" (compact label used by the range announcement). */
 function formatEpisodeRange(numbers = []) {
@@ -227,7 +228,8 @@ async function cleanServers(list) {
       if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
-  return cleaned;
+  // A player whose address has no id can never play (the "half URL" bug).
+  return keepPlayableServers(cleaned).players;
 }
 
 /**

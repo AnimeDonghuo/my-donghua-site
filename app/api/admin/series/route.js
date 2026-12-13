@@ -11,6 +11,7 @@ import {
 import { resolvePlayerUrl } from "@/lib/player-resolver";
 import { invalidateCatalogCache } from "@/data/catalog";
 import { canonicalServerName } from "@/lib/server-names";
+import { keepPlayableServers } from "@/lib/embed-url";
 
 export const runtime = "nodejs";
 
@@ -46,7 +47,8 @@ async function cleanServers(list) {
       if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
-  return cleaned;
+  // A player whose address has no id can never play (the "half URL" bug).
+  return keepPlayableServers(cleaned).players;
 }
 
 function cleanDownloads(list) {

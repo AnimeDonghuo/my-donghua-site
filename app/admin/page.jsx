@@ -1,5 +1,6 @@
 "use client";
 
+import { isIncompletePlayerUrl } from "@/lib/embed-url";
 import { useState, useEffect, useId, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -3176,6 +3177,16 @@ export default function AdminPage() {
     return matchQ && matchType && matchStatus;
   });
 
+  /**
+   * Players already stored whose address has no id — they can never play. The
+   * Episode Manager flags them so the half-URL rows can be found and repaired
+   * instead of silently showing "Not found" to visitors.
+   */
+  function brokenPlayerCount(ep) {
+    const list = Array.isArray(ep?.servers) ? ep.servers : [];
+    return list.filter((sv) => String(sv?.embedUrl || "").trim() && isIncompletePlayerUrl(sv.embedUrl)).length;
+  }
+
   const inputClass =
     "w-full rounded-lg border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500 transition";
   const labelClass = "block text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-1.5";
@@ -5003,6 +5014,14 @@ export default function AdminPage() {
                         <span className="truncate text-xs font-bold text-white">
                           {ep.title || `Episode ${ep.number}`}
                         </span>
+                        {brokenPlayerCount(ep) > 0 && (
+                          <span
+                            className="shrink-0 rounded bg-red-950 px-1.5 py-0.5 text-[9px] font-black text-red-300"
+                            title="These player links have no video id, so they cannot play. Open the episode and paste the full link."
+                          >
+                            {brokenPlayerCount(ep)} broken
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 text-[11px] text-zinc-400">
                         {(() => {
@@ -5330,17 +5349,28 @@ export default function AdminPage() {
                         setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
                       }}
                     />
-                    <input
-                      type="url"
-                      placeholder="Video link (Dailymotion auto-converted)"
-                      className="flex-1 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white"
-                      value={srv.embedUrl}
-                      onChange={(e) => {
-                        const copy = [...currentEpisodeForm.servers];
-                        copy[idx].embedUrl = e.target.value;
-                        setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
-                      }}
-                    />
+                    <div className="flex-1 space-y-1">
+                      <input
+                        type="url"
+                        placeholder="Video link (Dailymotion auto-converted)"
+                        className={`w-full rounded-lg border bg-zinc-950 px-3 py-2 text-xs text-white ${
+                          isIncompletePlayerUrl(srv.embedUrl) ? "border-red-600" : "border-zinc-800"
+                        }`}
+                        value={srv.embedUrl}
+                        onChange={(e) => {
+                          const copy = [...currentEpisodeForm.servers];
+                          copy[idx].embedUrl = e.target.value;
+                          setCurrentEpisodeForm((p) => ({ ...p, servers: copy }));
+                        }}
+                      />
+                      {/* The "half URL" is shown while it is being typed, so an
+                          id-less player is never saved by accident. */}
+                      {isIncompletePlayerUrl(srv.embedUrl) && (
+                        <p className="text-[10px] font-semibold text-red-400">
+                          This link has no video id, so it cannot play — paste the full link.
+                        </p>
+                      )}
+                    </div>
                     {currentEpisodeForm.servers.length > 1 && (
                       <button
                         type="button"

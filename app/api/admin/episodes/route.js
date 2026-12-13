@@ -13,6 +13,7 @@ import { invalidateCatalogCache } from "@/data/catalog";
 import { parseAdminReleaseInput } from "@/lib/release-time";
 import { publicError } from "@/lib/public-data";
 import { canonicalServerName } from "@/lib/server-names";
+import { keepPlayableServers } from "@/lib/embed-url";
 
 export const runtime = "nodejs";
 
@@ -40,7 +41,9 @@ async function cleanServers(list) {
       if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
-  return cleaned;
+  // A player whose address has no id can never play (the "half URL" bug): it is
+  // never stored, so an episode can never show a broken player.
+  return keepPlayableServers(cleaned).players;
 }
 
 /**

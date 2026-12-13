@@ -23,6 +23,7 @@ import { planUnitNumbers, unitLabel, unitRangeText } from "@/lib/scrape-units";
 import { sendTelegramAnnouncement, getTelegramConfig, hasRealDownloadLinks } from "@/lib/telegram";
 import { fetchBestMetadata } from "@/lib/metadata-importer";
 import { readCustomSource, detectSourceKind } from "@/lib/custom-source-reader";
+import { keepPlayableServers } from "@/lib/embed-url";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,7 +74,8 @@ async function cleanServers(list) {
       if (resolved && String(resolved).trim()) s.embedUrl = String(resolved).trim();
     })
   );
-  return cleaned;
+  // A player whose address has no id can never play (the "half URL" bug).
+  return keepPlayableServers(cleaned).players;
 }
 
 /** "Episode 1-10" -> { start: 1, end: 10 }; anything else -> null. */
