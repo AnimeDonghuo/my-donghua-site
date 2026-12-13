@@ -318,6 +318,10 @@ export default function AdminPage() {
   const [mergeSource, setMergeSource] = useState("");
   const [mergeTarget, setMergeTarget] = useState("");
   const [mergeBusy, setMergeBusy] = useState(false);
+  // Player repair: episodes already saved with a player that has no video id.
+  const [repairBusy, setRepairBusy] = useState(false);
+  const [repairScan, setRepairScan] = useState(null); // { count, broken: [...] }
+  const [repairResult, setRepairResult] = useState(null);
   const [epShowPasteHtml, setEpShowPasteHtml] = useState(false);
   const [epPasteHtml, setEpPasteHtml] = useState("");
 
@@ -871,6 +875,71 @@ export default function AdminPage() {
       notify(e.message, "error");
     } finally {
       setMergeBusy(false);
+    }
+  }
+
+  /**
+   * Finds every stored player whose address has no video id (the "half URL"
+   * rows). Nothing is written here — it is a list the admin can act on.
+   */
+  async function handleRepairScan() {
+    setRepairBusy(true);
+    setRepairResult(null);
+    try {
+      const res = await fetch("/api/admin/repair-players", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "scan" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not check the players");
+      setRepairScan({ count: data.count || 0, broken: data.broken || [] });
+      notify(
+        data.count
+          ? `${data.count} stored player(s) have no video id. Press Repair to re-read their pages.`
+          : "Every stored player has a video id. Nothing to repair.",
+        data.count ? "info" : "success"
+      );
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setRepairBusy(false);
+    }
+  }
+
+  /**
+   * Re-reads the page each broken episode came from and, when the id can be known
+   * for certain, saves it. A page with several possible players is reported
+   * instead of guessed, so a wrong episode can never be attached.
+   */
+  async function handleRepairRun() {
+    const broken = repairScan?.broken || [];
+    if (!broken.length) {
+      notify("Press Scan first — there is nothing to repair yet.", "error");
+      return;
+    }
+    setRepairBusy(true);
+    try {
+      const items = broken.map((row) => ({
+        slug: row.slug,
+        episodeNumber: row.episodeNumber,
+      }));
+      const res = await fetch("/api/admin/repair-players", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "repair", items }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Repair failed");
+      setRepairResult(data);
+      notify(data.message || "Repair finished", data.repaired > 0 ? "success" : "info");
+      await loadData();
+      // Rescan so the list only shows what is still broken.
+      await handleRepairScan();
+    } catch (e) {
+      notify(e.message, "error");
+    } finally {
+      setRepairBusy(false);
     }
   }
 
@@ -3594,6 +3663,91 @@ export default function AdminPage() {
                   >
                     🧹 Clean links &amp; player names
                   </button>
+                </div>
+
+                {/* PLAYER REPAIR — half URLs are found, never silently played */}
+                <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[11px] font-bold text-white">🎬 Players with no video id</p>
+                    <span className="text-[11px] text-zinc-500">
+                      An address like <code className="text-zinc-400">geo.dailymotion.com/player/</code> can
+                      never play — this re-reads the page each episode came from and fills in the real id.
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRepairScan}
+                      disabled={repairBusy}
+                      className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                    >
+                      {repairBusy ? "Working…" : "🔍 Scan for half URLs"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRepairRun}
+                      disabled={repairBusy || !repairScan?.count}
+                      className="rounded-lg bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                    >
+                      🔧 Repair {repairScan?.count ? `${repairScan.count} player(s)` : "them"}
+                    </button>
+                    {repairScan && (
+                      <span
+                        className={`text-[11px] font-bold ${
+                          repairScan.count ? "text-red-400" : "text-emerald-400"
+                        }`}
+                      >
+                        {repairScan.count
+                          ? `${repairScan.count} player(s) in ${new Set(
+                              repairScan.broken.map((b) => b.slug)
+                            ).size} series cannot play`
+                          : "No half URLs stored — every player has an id"}
+                      </span>
+                    )}
+                  </div>
+
+                  {repairScan?.count > 0 && (
+                    <div className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-red-900/40 bg-red-950/10 p-2">
+                      {repairScan.broken.slice(0, 60).map((row) => (
+                        <p key={`${row.slug}-${row.episodeNumber}-${row.serverIndex}`} className="text-[11px] text-zinc-300">
+                          <span className="font-bold text-white">{row.title}</span> · Episode{" "}
+                          {row.episodeNumber} · {row.serverName || "player"} —{" "}
+                          <code className="text-red-300">{row.embedUrl}</code>
+                        </p>
+                      ))}
+                      {repairScan.broken.length > 60 && (
+                        <p className="mt-1 text-[11px] text-zinc-500">
+                          …and {repairScan.broken.length - 60} more (they are repaired all the same).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {repairResult && !repairBusy && (
+                    <div className="mt-2 rounded-lg border border-zinc-800 bg-black/40 p-2">
+                      <p className="text-[11px] font-bold text-white">{repairResult.message}</p>
+                      {(repairResult.results || [])
+                        .filter((r) => r.ok && r.repaired?.length)
+                        .slice(0, 20)
+                        .map((r) => (
+                          <p key={`fixed-${r.slug}-${r.episodeNumber}`} className="text-[11px] text-emerald-400">
+                            ✓ {r.title} · Episode {r.episodeNumber}: {r.repaired.length} player(s) filled in
+                          </p>
+                        ))}
+                      {(repairResult.results || [])
+                        .filter((r) => r.skipped?.length || (!r.ok && r.error))
+                        .slice(0, 20)
+                        .map((r) => (
+                          <p key={`manual-${r.slug}-${r.episodeNumber}`} className="text-[11px] text-amber-300">
+                            ! {r.title || r.slug} · Episode {r.episodeNumber}:{" "}
+                            {r.skipped?.[0]?.reason || r.error}{" "}
+                            <span className="text-zinc-500">
+                              — open it in the Episode Manager and paste the full link.
+                            </span>
+                          </p>
+                        ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

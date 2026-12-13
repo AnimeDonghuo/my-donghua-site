@@ -1325,6 +1325,121 @@ async function runTests() {
     );
   }
 
+  console.log("\n31. Testing the half-URL cause and the one-click repair:");
+  {
+    const url = (raw) => new URL(raw, import.meta.url).href;
+    const { parseAnimexinHtml } = await import(url("../lib/animexin-scraper.js"));
+    const embed = await import(url("../lib/embed-url.js"));
+    const repair = await import(url("../lib/player-repair.js"));
+    const page = (body) =>
+      parseAnimexinHtml(`<h1 class="entry-title">Show Episode 1-10</h1>${body}`, "https://anime4i.com/show-episode-1-10-english-subtitles");
+
+    // a) The exact shape that produced "https://geo.dailymotion.com/player/":
+    //    the option holds the player PREFIX, the id sits in another attribute.
+    const realFetch31 = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new Error("no network in this test");
+    };
+    const split = page(
+      '<select class="mirror"><option value="https://geo.dailymotion.com/player/" data-video="x9f8k2p">Dailymotion</option></select>'
+    );
+    assert(
+      split.allMirrors.length === 1 &&
+        embed.getDailymotionVideoId(split.allMirrors[0].embedUrl) === "x9f8k2p",
+      "a player split across two attributes is joined into one real address"
+    );
+    assert(
+      !split.allMirrors.some((m) => embed.isIncompletePlayerUrl(m.embedUrl)),
+      "the imported player always carries its video id"
+    );
+
+    const noId = page(
+      '<select class="mirror"><option value="https://geo.dailymotion.com/player/">Dailymotion</option></select>'
+    );
+    assert(
+      noId.allMirrors.length === 0,
+      "a player with no id anywhere is not offered at all, instead of being stored half"
+    );
+
+    const okruSplit = page(
+      '<select class="mirror"><option value="https://ok.ru/videoembed" data-video="7034710002228">Ok.ru</option></select>'
+    );
+    assert(
+      okruSplit.allMirrors[0]?.embedUrl === "https://ok.ru/videoembed/7034710002228",
+      "an OK.ru prefix is completed with its numeric id"
+    );
+
+    // b) The repair never guesses: same label wins, one candidate is enough,
+    //    a choice between several is refused and reported.
+    const brokenRow = {
+      embedUrl: "https://geo.dailymotion.com/player/",
+      serverName: "Dailymotion (Fast HD)",
+      provider: "dailymotion",
+    };
+    const dmA = { embedUrl: "https://geo.dailymotion.com/player/x8lr5.html?video=aaa111", name: "Dailymotion", provider: "dailymotion" };
+    const dmB = { embedUrl: "https://geo.dailymotion.com/player/x8lr5.html?video=bbb222", name: "Dailymotion 2", provider: "dailymotion" };
+    const okruMirror = { embedUrl: "https://ok.ru/videoembed/123456789", name: "Ok.ru", provider: "okru" };
+
+    assert(repair.pickRepairUrl(brokenRow, [okruMirror, dmA]).url === dmA.embedUrl, "a single matching player on the page repairs the row");
+    assert(repair.pickRepairUrl(brokenRow, [dmA]).url === dmA.embedUrl, "the only player of that kind is accepted");
+    const ambiguous = repair.pickRepairUrl({ ...brokenRow, serverName: "Unknown" }, [dmA, dmB]);
+    assert(ambiguous.url === "" && /pick one by hand/i.test(ambiguous.reason), "two different players and no label match is refused, not guessed");
+    assert(repair.pickRepairUrl(brokenRow, [okruMirror]).url === "", "a different provider is never used as a replacement");
+
+    // c) Scanning the whole catalogue finds exactly the rows that cannot play.
+    const docs = [
+      {
+        slug: "show",
+        title: "Show",
+        episodes: [
+          {
+            number: 2,
+            servers: [
+              { name: "Dailymotion", embedUrl: "https://geo.dailymotion.com/player/" },
+              { name: "Ok.ru", embedUrl: "https://ok.ru/videoembed/123456789" },
+            ],
+          },
+          { number: 3, servers: [{ name: "Dailymotion", embedUrl: dmA.embedUrl }] },
+        ],
+      },
+    ];
+    const broken = repair.findBrokenPlayers(docs);
+    assert(
+      broken.length === 1 && broken[0].episodeNumber === 2 && broken[0].serverIndex === 0,
+      "the scan reports the exact episode and server that cannot play"
+    );
+    assert(repair.isCompletePlayerUrl(dmA.embedUrl) && !repair.isCompletePlayerUrl("https://geo.dailymotion.com/player/"), "a complete address is told apart from half of one");
+
+    // d) Repairs are applied only to the row they were planned for.
+    const applied = repair.applyRepairsToServers(
+      [{ embedUrl: "https://geo.dailymotion.com/player/" }, { embedUrl: "https://ok.ru/videoembed/123456789" }],
+      { 0: dmA.embedUrl }
+    );
+    assert(
+      applied.servers[0].embedUrl === dmA.embedUrl &&
+        applied.servers[1].embedUrl === "https://ok.ru/videoembed/123456789" &&
+        applied.applied.length === 1,
+      "only the broken row is rewritten, the working one is untouched"
+    );
+
+    // e) The admin has the tool, and it is wired to the route.
+    const adminSrc = fs.readFileSync(new URL("../app/admin/page.jsx", import.meta.url), "utf8");
+    assert(
+      /handleRepairScan/.test(adminSrc) && /\/api\/admin\/repair-players/.test(adminSrc),
+      "the admin can scan for half URLs from the panel"
+    );
+    assert(
+      /async function handleRepairRun\(\)/.test(adminSrc) && /mode: "repair"/.test(adminSrc),
+      "scanning and repairing are two separate, explicit steps"
+    );
+    const routeSrc = fs.readFileSync(new URL("../app/api/admin/repair-players/route.js", import.meta.url), "utf8");
+    assert(
+      /pickRepairUrl/.test(routeSrc) && /isAdmin\(request\)/.test(routeSrc),
+      "the repair route decides replacements itself and is admin-only"
+    );
+    globalThis.fetch = realFetch31;
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }
