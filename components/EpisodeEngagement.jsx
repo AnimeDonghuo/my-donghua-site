@@ -28,23 +28,57 @@ export function EpisodeStatsBar({
     if (!slug) return;
     let cancelled = false;
 
-    fetch("/api/episodes/views", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify({
-        slug,
-        episodeNumber: Number(episodeNumber || 1),
-        seriesOnly: Boolean(seriesOnly),
-      }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (cancelled || !data) return;
+    // One attempt per browser session, per episode. Scrolling, re-rendering or
+    // navigating back to the page in the same tab never sends another view — the
+    // server also refuses repeats, so the two together make a count trustworthy.
+    const ep = Number(episodeNumber || 1);
+    const marker = `view_sent:${slug}:${seriesOnly ? "series" : ep}`;
+    let alreadySent = false;
+    try {
+      alreadySent = sessionStorage.getItem(marker) === "1";
+    } catch {
+      alreadySent = false;
+    }
+
+    const send = async () => {
+      try {
+        const r = await fetch("/api/episodes/views", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ slug, episodeNumber: ep, seriesOnly: Boolean(seriesOnly) }),
+        });
+        if (!r.ok) return false;
+        const data = await r.json().catch(() => null);
+        if (cancelled || !data) return true;
         if (typeof data.views === "number") setViews(data.views);
         if (typeof data.seriesViews === "number") setSeriesViews(data.seriesViews);
-      })
-      .catch(() => {});
+        try {
+          sessionStorage.setItem(marker, "1");
+        } catch {}
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Never marked, or a previous attempt failed (nothing to lose by retrying).
+    if (!alreadySent) {
+      send().then((okCounted) => {
+        // A network blip must not cost the view: try once more, quietly.
+        if (!okCounted && !cancelled) setTimeout(() => !cancelled && send(), 2500);
+      });
+    } else {
+      // Already counted in this session: read the number, do not add to it.
+      fetch(`/api/episodes/views?slug=${encodeURIComponent(slug)}&ep=${ep}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (cancelled || !data) return;
+          if (typeof data.views === "number") setViews(data.views);
+          if (typeof data.seriesViews === "number") setSeriesViews(data.seriesViews);
+        })
+        .catch(() => {});
+    }
 
     return () => {
       cancelled = true;

@@ -1232,6 +1232,67 @@ async function runTests() {
     );
   }
 
+  console.log("\n29. Testing the embed relay, the Studio fallback and honest view counts:");
+  {
+    const playerSrc = fs.readFileSync(new URL("../components/VideoPlayer.jsx", import.meta.url), "utf8");
+    assert(
+      /allow-storage-access-by-user-activation/.test(playerSrc),
+      "third-party players may use their own storage, which is what a 'content is blocked' page needs"
+    );
+    assert(
+      /\/api\/player\/embed\?u=/.test(playerSrc),
+      "a blocked embed can be carried through our own server"
+    );
+    assert(
+      /Player says blocked\? Play it through our proxy/.test(playerSrc),
+      "the viewer is offered the proxy when a player refuses to render"
+    );
+    assert(
+      /dm_direct_failed/.test(playerSrc),
+      "a Dailymotion HD stream that already failed is not attempted again, so no endless spinner"
+    );
+    assert(
+      /setDmMode\(directBroken \? "embed" : "direct"\)/.test(playerSrc),
+      "the working Studio player is chosen straight away after a failure"
+    );
+
+    const routeSrc = fs.readFileSync(new URL("../app/api/player/embed/route.js", import.meta.url), "utf8");
+    assert(
+      /isOwnInfrastructureUrl\(target\)/.test(routeSrc) && /assertPublicTarget\(target\)/.test(routeSrc),
+      "the relay refuses our own site and private addresses"
+    );
+    assert(
+      /isSavedPoolProxy\(proxyUrl\)/.test(routeSrc),
+      "the relay only uses a proxy from the saved pool (no visitor-chosen SSRF)"
+    );
+    assert(
+      /not an HTML page/.test(routeSrc) && /MAX_BYTES/.test(routeSrc),
+      "only HTML is relayed, and only up to a sane size"
+    );
+
+    const linkSrc = fs.readFileSync(new URL("../lib/link-check.js", import.meta.url), "utf8");
+    assert(
+      /hosts\.add\("animedonghua\.nx\.kg"\)/.test(linkSrc),
+      "our own domain is always recognised, so a sweep or relay can never loop the site"
+    );
+
+    const viewSrc = fs.readFileSync(new URL("../app/api/episodes/views/route.js", import.meta.url), "utf8");
+    assert(
+      /claimView\(slug, ep, viewerKey\)/.test(viewSrc) && /VIEW_MEMORY_MS/.test(viewSrc),
+      "a view is counted once per person per episode, remembered in the database"
+    );
+    const viewModel = fs.readFileSync(new URL("../models/View.js", import.meta.url), "utf8");
+    assert(
+      /unique: true/.test(viewModel) && /expireAfterSeconds: 0/.test(viewModel),
+      "two tabs cannot both add a view, and old rows expire on their own"
+    );
+    const engagementSrc = fs.readFileSync(new URL("../components/EpisodeEngagement.jsx", import.meta.url), "utf8");
+    assert(
+      /sessionStorage\.getItem\(marker\)/.test(engagementSrc) && /view_sent:/.test(engagementSrc),
+      "the page itself sends a view only once per session"
+    );
+  }
+
   console.log(`\n=== Verification Results: ${passed} Passed, ${failed} Failed ===`);
   if (failed > 0) process.exit(1);
 }

@@ -3,9 +3,49 @@ import { publicError } from "@/lib/public-data";
 import { connectDB } from "@/lib/db";
 import Series from "@/models/Series";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { viewerKeyFromHeaders } from "@/lib/client-ip";
+import View from "@/models/View";
 import { applyViewIncrementToCache, getSeriesBySlug, getSeriesTotalViews } from "@/data/catalog";
 
 export const runtime = "nodejs";
+
+/**
+ * How long one person's look at the same episode is remembered.
+ *
+ * Seven days, stored in the database: opening the same episode again — or the
+ * same page after a reload, or after a redeploy — does NOT add another view.
+ * The old in-memory 15-minute limiter was wiped by every restart, which is why
+ * the count went up on every visit and gave fake numbers.
+ */
+const VIEW_MEMORY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Marks this viewer as counted, atomically. Returns true only for the request
+ * that actually won the insert, so two tabs cannot both add a view.
+ */
+async function claimView(slug, ep, viewerKey) {
+  const now = Date.now();
+  try {
+    // Drop our own expired row first: the TTL monitor runs about once a minute,
+    // so a stale row could otherwise block a legitimate new view.
+    await View.collection.deleteOne({ slug, ep, key: viewerKey, expiresAt: { $lte: new Date(now) } });
+    await View.collection.insertOne({
+      slug,
+      ep,
+      key: viewerKey,
+      expiresAt: new Date(now + VIEW_MEMORY_MS),
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    });
+    return true;
+  } catch (e) {
+    // Duplicate key = this person was already counted -> not a new view.
+    if (e && (e.code === 11000 || e.code === 11001)) return false;
+    // If the bookkeeping store itself fails we prefer NOT to add a view: a
+    // missing view is far better than fake ones.
+    return false;
+  }
+}
 
 /**
  * GET /api/episodes/views?slug=<slug>&ep=<number>
@@ -78,10 +118,12 @@ export async function POST(request) {
 
     const ip = getClientIp(request);
     const rateKey = seriesOnly ? `series_view:${ip}:${slug}` : `ep_view:${ip}:${slug}:${ep}`;
-    // Count at most 1 view per IP per episode/post every 15 minutes
-    const rate = checkRateLimit(rateKey, 1, 15 * 60 * 1000);
+    // Fast in-memory guard first (cheap, per instance), then the persistent one.
+    const rate = checkRateLimit(rateKey, 1, 60 * 1000);
+    const viewerKey = viewerKeyFromHeaders(request.headers);
+    const alreadyCounted = rate.allowed ? !(await claimView(slug, ep, viewerKey)) : true;
 
-    if (!rate.allowed) {
+    if (alreadyCounted) {
       // Serve directly from in-memory `getSeriesBySlug` cache (0 MongoDB load on repeat refreshes!)
       const cachedDoc = await getSeriesBySlug(slug);
       if (!cachedDoc) {
