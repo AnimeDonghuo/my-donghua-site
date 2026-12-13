@@ -37,33 +37,6 @@ const IFRAME_SANDBOX =
   "allow-storage-access-by-user-activation";
 
 /**
- * A previously served iframe address for this exact page, kept for the session.
- * A player that already worked once is not asked to clear itself again.
- */
-const EMBED_MEMORY_KEY = "donghua_embed_v1";
-
-function readEmbedMemory() {
-  try {
-    return JSON.parse(sessionStorage.getItem(EMBED_MEMORY_KEY) || "{}") || {};
-  } catch {
-    return {};
-  }
-}
-
-function writeEmbedMemory(key, src) {
-  try {
-    const all = readEmbedMemory();
-    all[key] = src;
-    const keys = Object.keys(all);
-    // Keep the store tiny; oldest entries fall off first.
-    if (keys.length > 40) delete all[keys[0]];
-    sessionStorage.setItem(EMBED_MEMORY_KEY, JSON.stringify(all));
-  } catch {
-    // storage can be blocked; the player still works without the hint
-  }
-}
-
-/**
  * The player's own host, from its address — used to ask the server to carry the
  * page through a proxy when the visitor's network cannot reach it.
  */
@@ -763,7 +736,6 @@ export default function VideoPlayer({
   const [embedRelay, setEmbedRelay] = useState("direct"); // direct | relayed
   const [embedProbing, setEmbedProbing] = useState(false);
   const [embedNote, setEmbedNote] = useState("");
-  const [embedReloadKind, setEmbedReloadKind] = useState("");
 
   const [jwMode, setJwMode] = useState("direct");
   const [jwState, setJwState] = useState({ loading: false, data: null, error: "" });
@@ -1442,9 +1414,6 @@ export default function VideoPlayer({
   );
   const embedHost = isGenericEmbed ? embedHostOf(currentSrc) : "";
 
-  // Per page+episode+host: what we learned about this embed a moment ago.
-  const embedMemKey = `${slug || ""}:${episodeNumber || 1}:${embedHost}`;
-
   // Ask the server to fetch the embed page directly first. If OUR server can read
   // it, the address is fine and the visitor's problem is local — which is exactly
   // when relaying it through a proxy fixes playback.
@@ -1456,13 +1425,10 @@ export default function VideoPlayer({
       return undefined;
     }
 
-    const remembered = readEmbedMemory()[embedMemKey];
-    if (remembered) {
-      setEmbedRelay("relayed");
-      setEmbedNote("Opened through our proxy — this player was blocked on the direct address.");
-      return undefined;
-    }
-
+    // Deliberately NO auto-relay from memory: the direct player must get its own
+    // chance every time (a relayed page is a copy, and a site that needs its own
+    // origin, e.g. for Dailymotion tokens, cannot work through a copy). The viewer
+    // chooses the relay with the button, which is always visible.
     setEmbedProbing(true);
     // A tiny probe through our own server: if the embed answers OUR request, the
     // address is healthy and any block the visitor sees is local to them — which
@@ -1487,7 +1453,7 @@ export default function VideoPlayer({
     return () => {
       cancelled = true;
     };
-  }, [isGenericEmbed, currentSrc, embedMemKey]);
+  }, [isGenericEmbed, currentSrc, embedHost]);
 
   // Build final embed URL for iframe mode
   let embedSrc = currentServer ? toEmbedUrl(currentSrc) : "";
@@ -1939,12 +1905,7 @@ export default function VideoPlayer({
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen; storage-access"
                 allowFullScreen
                 onLoad={() => {
-                  // A relayed page that loaded proves the proxy route works.
-                  if (isGenericEmbed && embedRelay === "relayed" && embedSrc.startsWith("/api/player/embed")) {
-                    setEmbedNote("Playing through our proxy.");
-                    writeEmbedMemory(embedMemKey, embedSrc);
-                  }
-                  setEmbedReloadKind("");
+                  if (isGenericEmbed && embedRelay === "relayed") setEmbedNote("Playing through our proxy.");
                 }}
               />
               {/* A player that answers "content is blocked" gives the iframe no
@@ -2010,17 +1971,8 @@ export default function VideoPlayer({
           <button
             type="button"
             onClick={() => {
-              if (embedRelay === "relayed") {
-                setEmbedRelay("direct");
-                setEmbedNote("");
-                try {
-                  const all = readEmbedMemory();
-                  delete all[embedMemKey];
-                  sessionStorage.setItem("donghua_embed_v1", JSON.stringify(all));
-                } catch {}
-              } else {
-                setEmbedRelay("relayed");
-              }
+              setEmbedRelay((m) => (m === "relayed" ? "direct" : "relayed"));
+              setEmbedNote("");
             }}
             className="ml-auto rounded-lg border border-sky-700/60 px-3 py-1 font-bold text-sky-100 hover:bg-sky-900/50"
           >

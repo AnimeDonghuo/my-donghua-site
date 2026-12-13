@@ -106,11 +106,17 @@ const nextConfig = {
               "font-src 'self' data:",
               // hls.js fetches playlists/segments over XHR/fetch, and provider
               // CDNs change often, so the data plane keeps https: (script-src,
-              // frame-src and object-src stay locked down).
+              // object-src, base-uri and form-action all stay locked down).
               "connect-src 'self' blob: data: https:",
-              // Only the video hosts that are actually supported can be framed.
-              // MEGA only ever appears through our own /embed/ normaliser.
-              "frame-src 'self' blob: https://geo.dailymotion.com https://www.dailymotion.com https://*.dmcdn.net https://ok.ru https://*.ok.ru https://*.okcdn.ru https://rumble.com https://*.rumble.com https://odysee.com https://*.odysee.com https://mega.nz https://*.mega.nz https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://drive.google.com https://*.jwplayer.com https://*.jwplatform.com https://*.googleusercontent.com https://*.gvideo.com https://*.dood.so https://*.playmogo.com https://d.tube https://*.dtube.video https://*.animixplay.com https://*.animix.com.in https://*.aniwaves.org https://*.vk.com https://*.telegram.org https://*.blogger.com",
+              // Any https host may be framed, because a streaming server is chosen
+              // when an episode is added — a new mirror would otherwise show the
+              // browser's "Blocked by Content Security Policy" instead of a player,
+              // with no way for the admin to fix it from the panel. Only origin is
+              // relaxed: scripts, styles, objects and form targets stay locked to
+              // this site, and every sandboxed player still runs without pop-ups,
+              // top-level navigation or modals. MEGA only ever appears through our
+              // own /embed/ normaliser.
+              "frame-src 'self' blob: https:",
               "worker-src 'self' blob:",
               "child-src 'self' blob:",
               "object-src 'none'",

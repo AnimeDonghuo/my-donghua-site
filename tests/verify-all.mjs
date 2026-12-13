@@ -1256,6 +1256,20 @@ async function runTests() {
       "the working Studio player is chosen straight away after a failure"
     );
 
+    const cfgSrc = fs.readFileSync(new URL("../next.config.mjs", import.meta.url), "utf8");
+    assert(
+      /"frame-src 'self' blob: https:"/.test(cfgSrc),
+      "any https mirror may be framed, so a new host is not blocked by our own CSP"
+    );
+    assert(
+      /"object-src 'none'"/.test(cfgSrc) && /"form-action 'self'"/.test(cfgSrc),
+      "relaxing frame-src did not relax scripts, objects or form targets"
+    );
+    assert(
+      !/readEmbedMemory|writeEmbedMemory/.test(playerSrc),
+      "the relay is a viewer choice, never an automatic replacement of the player"
+    );
+
     const routeSrc = fs.readFileSync(new URL("../app/api/player/embed/route.js", import.meta.url), "utf8");
     assert(
       /isOwnInfrastructureUrl\(target\)/.test(routeSrc) && /assertPublicTarget\(target\)/.test(routeSrc),
