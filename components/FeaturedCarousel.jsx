@@ -90,7 +90,7 @@ export default function FeaturedCarousel({ items = [] }) {
           transform: `translate3d(-${translatePct}%, 0, 0)`,
         }}
       >
-        {slides.map((item) => {
+        {slides.map((item, slideIndex) => {
           const isMovie = item.contentType === "movie" || item.type === "Movie";
           const hasLatestEpNum =
             !isMovie &&
@@ -134,6 +134,9 @@ export default function FeaturedCarousel({ items = [] }) {
               <img
                 src={item.banner || item.cover || "https://placehold.co/1200x600/111111/ea580c?text=Anime+Donghuo"}
                 alt={item.title}
+                loading={slideIndex === 0 ? "eager" : "lazy"}
+                fetchPriority={slideIndex === 0 ? "high" : "auto"}
+                decoding="async"
                 className="absolute inset-0 h-full w-full object-cover object-center opacity-90 brightness-100 contrast-105 saturate-110 pointer-events-none"
               />
 

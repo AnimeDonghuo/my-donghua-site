@@ -77,9 +77,11 @@ export default async function RootLayout({ children }) {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <link rel="preconnect" href="https://geo.dailymotion.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://geo.dailymotion.com" />
-        <link rel="dns-prefetch" href="https://api.dailymotion.com" />
+        {/* Homepage LCP art comes from the catalogue image CDNs; the Dailymotion
+            hosts are only needed on watch pages, so do not spend an early
+            connection on them on every route. */}
+        <link rel="preconnect" href="https://i.ibb.co" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://s4.anilist.co" crossOrigin="anonymous" />
         {/* Instant pre-paint theme boot: defaults strictly to Black ('dark') unless user chose White or System */}
         <script
           dangerouslySetInnerHTML={{
