@@ -29,7 +29,6 @@ export default async function robots() {
           "/my-list",
           "/trap/",
           "/honeypot/",
-          "/_next/",
         ],
       },
       { userAgent: "Googlebot", allow: "/", disallow: ["/admin", "/api/", "/my-list", "/trap/"] },
